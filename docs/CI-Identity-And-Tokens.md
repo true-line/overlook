@@ -113,6 +113,13 @@ ready branch through the update-branch API. The resulting `synchronize` event
 runs the complete suite. Strict required checks prevent auto-merge from landing
 stale evidence; the audit below records their verified restoration.
 
+Exact-head preflight reuse skips expensive lanes, but the ready-transition run
+still executes Docs governance. Skipping a reusable workflow caller omits its
+`Docs governance / docs-gov` child check from that run and can leave the required
+check waiting despite a successful earlier manual run (#1515). The aggregate CI
+verdict requires fresh docs-governance success even when preflight is reused;
+failed, cancelled, skipped, or missing docs results cannot pass that path.
+
 The final merge commit has a new SHA, so it is not treated as the validated PR
 head. Its `main` push therefore runs the complete-suite fallback plus
 default-branch CodeQL. The `merge_group` lane and the shared policy action's

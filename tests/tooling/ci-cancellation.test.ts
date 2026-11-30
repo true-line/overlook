@@ -37,7 +37,11 @@ function runs(name: string, full: boolean, postMerge: boolean, validated: boolea
 test('worker predicates retain required work across intentionally skipped dependencies', () => {
   for (const worker of workers) {
     assert.equal(runs(worker, true, false, false), true, `${worker}: ordinary PR/manual/full run`);
-    assert.equal(runs(worker, true, false, true), false, `${worker}: exact preflight reused`);
+    assert.equal(
+      runs(worker, true, false, true),
+      worker === 'docs-gov',
+      `${worker}: reused preflight still publishes required docs child check`,
+    );
     assert.equal(runs(worker, false, true, false), worker !== 'windows-tests', `${worker}: post-merge fallback`);
     assert.equal(runs(worker, false, true, true), worker === 'codeql', `${worker}: validated merge still needs CodeQL`);
     assert.equal(runs(worker, false, false, false), false, `${worker}: no authorized work`);
@@ -124,6 +128,13 @@ test('aggregate verdict fails closed for cancelled workflows and required jobs',
     }
   }
   assert.equal(verdict({ PREFLIGHT: 'success', PREFLIGHT_VALIDATED: 'true', COMPLETE: 'skipped' }), 0);
+  for (const DOCS_GOV of ['failure', 'cancelled', 'skipped', '']) {
+    assert.notEqual(
+      verdict({ PREFLIGHT: 'success', PREFLIGHT_VALIDATED: 'true', COMPLETE: 'skipped', DOCS_GOV }),
+      0,
+      `reused preflight cannot replace fresh docs governance: ${DOCS_GOV}`,
+    );
+  }
   for (const MODE of ['full', 'manual', 'queue']) {
     for (const DML_ARM64 of ['failure', 'cancelled', 'skipped', '']) {
       assert.notEqual(verdict({ MODE, DML_ARM64 }), 0, `${MODE}: DirectML ${DML_ARM64}`);

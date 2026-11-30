@@ -133,7 +133,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Run zizmor
-        uses: zizmorcore/zizmor-action@45d7276c9ca790aabd705e31ca99c6185c3e76dd # v0.8.1
+        uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
 
   # Explicit cancellation status still permits intentionally skipped evidence jobs.
   # always() here would keep superseded work alive after cancellation (#1246).
@@ -621,12 +621,14 @@ jobs:
   # include globs, indexes, token budgets, ADR Status field, stale-path scope — live in
   # docs-gov.config.json at the repo root (the workflow's default config path). A
   # deterministic gate like lint/format, so every complete suite includes it.
+  # A skipped reusable caller omits its required child check on the PR run;
+  # publish docs-gov even when the expensive lanes reuse exact-head preflight.
   docs-gov:
     name: Docs governance
     needs: [policy, merge-evidence, preflight-evidence]
     if: >-
       !cancelled() && needs.policy.result == 'success' &&
-      ((needs.policy.outputs.run_full == 'true' && needs.preflight-evidence.outputs.validated != 'true') ||
+      (needs.policy.outputs.run_full == 'true' ||
       (needs.policy.outputs.run_post_merge == 'true' && needs.merge-evidence.outputs.validated != 'true'))
     uses: true-line/trueline-agent-docs-gov/.github/workflows/docs-governance.yml@67db7dc9c20bc29222fb605b7ff9432fd58a2a3f # qwts-agent-docs-gov 2026-09-15
     with:
@@ -751,13 +753,13 @@ jobs:
           case "$MODE" in
             full)
               test "$DML_ARM64" = "$DML_EXPECTED"
+              test "$DOCS_GOV" = success
               if [ "$PREFLIGHT_VALIDATED" = true ]; then
                 test "$PREFLIGHT" = success
               else
                 test "$COMPLETE" = success
                 test "$WINDOWS_TESTS" = success
                 test "$E2E_GATE" = success
-                test "$DOCS_GOV" = success
                 test "$CODEQL" = success
               fi
               ;;
