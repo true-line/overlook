@@ -13,7 +13,7 @@ components; their full license texts ship inside the Electron distribution at
 
 | Package | Version | License |
 | ------- | ------- | ------- |
-| `@anthropic-ai/sdk` | 1.13.0 | Apache-2.0 |
+| `@anthropic-ai/sdk` | 1.14.0 | Apache-2.0 |
 | `@babel/runtime` | 7.29.7 | MIT |
 | `@emnapi/runtime` | 1.11.3 | MIT |
 | `@img/colour` | 1.1.0 | MIT |
@@ -69,7 +69,7 @@ components; their full license texts ship inside the Electron distribution at
 | `object-keys` | 1.1.1 | MIT |
 | `onnxruntime-common` | 1.31.1 | MIT |
 | `onnxruntime-node` | 1.31.1 | MIT |
-| `openai` | 7.63.0 | Apache-2.0 |
+| `openai` | 7.64.0 | Apache-2.0 |
 | `saxes` | 6.0.0 | ISC |
 | `semver` | 7.8.5 | ISC |
 | `serialize-error` | 8.1.0 | MIT |
@@ -91,7 +91,7 @@ components; their full license texts ship inside the Electron distribution at
 
 ---
 
-## @anthropic-ai/sdk 1.13.0
+## @anthropic-ai/sdk 1.14.0
 
 License: Apache-2.0
 
@@ -1902,7 +1902,7 @@ _Optional/platform-specific package; its full license text ships alongside the b
 
 ---
 
-## openai 7.63.0
+## openai 7.64.0
 
 License: Apache-2.0
 
