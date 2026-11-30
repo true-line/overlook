@@ -6,7 +6,14 @@ import type { BackupManifestEditRevisionV11 } from '../backup/backup-manifest-ed
 import type { BlobStore } from '../blobs/blob-store.js';
 import type { ProtectedBlobStore } from '../blobs/protected-blob-store.js';
 import type { PhotosRepository } from '../db/photos-repository.js';
-import { variantDerivativeKey } from '../db/variant-repository.js';
+import {
+  prepareUnprotectItems,
+  unprotectBatchLayout,
+  copyUnprotectTarget,
+  verifyUnprotectOriginal,
+  cleanupUnprotectTarget,
+  type UnprotectItemLayout,
+} from './unprotect-target.js';
 import type {
   OrdinaryAlbumRestoration,
   ProtectedMigrationJournal,
@@ -24,60 +31,6 @@ import {
 } from './protected-photo-metadata.js';
 import type { PhotoInsert, PhotoRecord } from '../../shared/library/types.js';
 
-interface UnprotectItemLayout {
-  readonly ownerPhotoId: string;
-  readonly derivativeKey: string;
-}
-
-interface PreparedUnprotectSource {
-  readonly photoId: string;
-  readonly sourceBlobRef: string;
-  readonly contentHash: string;
-  readonly sealedMetadata: Buffer;
-  readonly metadata: ProtectedPhotoMetadata;
-  readonly hasThumb: boolean;
-  readonly hasMid: boolean;
-}
-
-function chooseBatchOwnerId(group: readonly PreparedUnprotectSource[]): string {
-  const sorted = [...group].sort((a, b) => a.photoId.localeCompare(b.photoId));
-  const groupIds = new Set(sorted.map((entry) => entry.photoId));
-  const explicitRoot = sorted.find(
-    (entry) =>
-      entry.metadata.version === 2 && entry.metadata.photo.variantSourceId === null && (entry.metadata.photo.assetOwnerId ?? null) === null,
-  );
-  if (explicitRoot !== undefined) return explicitRoot.photoId;
-  const externalAncestor = sorted.find(
-    (entry) =>
-      entry.metadata.version === 2 &&
-      entry.metadata.photo.variantSourceId !== undefined &&
-      (entry.metadata.photo.variantSourceId === null || !groupIds.has(entry.metadata.photo.variantSourceId)),
-  );
-  return (externalAncestor ?? sorted[0]!).photoId;
-}
-
-function unprotectBatchLayout(items: readonly ProtectedMigrationItem[]): ReadonlyMap<string, UnprotectItemLayout> {
-  const ownerByHash = new Map<string, string>();
-  const layout = new Map<string, UnprotectItemLayout>();
-  for (const item of items) {
-    if (item.sourceAssetOwnerId !== undefined && item.sourceDerivativeRef !== undefined) {
-      layout.set(item.photoId, { ownerPhotoId: item.sourceAssetOwnerId, derivativeKey: item.sourceDerivativeRef });
-      continue;
-    }
-    const existingOwner = ownerByHash.get(item.targetBlobRef);
-    if (existingOwner === undefined) {
-      ownerByHash.set(item.targetBlobRef, item.photoId);
-      layout.set(item.photoId, { ownerPhotoId: item.photoId, derivativeKey: item.targetBlobRef });
-    } else {
-      layout.set(item.photoId, {
-        ownerPhotoId: existingOwner,
-        derivativeKey: variantDerivativeKey(item.photoId, item.targetBlobRef),
-      });
-    }
-  }
-  return layout;
-}
-
 function metadataSidecars(metadata: ProtectedPhotoMetadata): readonly ProtectedSidecarMetadata[] {
   return metadata.version === 2 ? (metadata.sidecars ?? []) : [];
 }
@@ -87,6 +40,7 @@ export interface ProtectedMigrationAuthority {
   readonly targetAlbumKey?: Buffer;
   readonly libraryResolver?: KeyResolver;
   readonly targetLibraryKey?: EnvelopeKey;
+  readonly libraryMigrationKey?: (id: number) => EnvelopeKey | undefined;
   readonly ordinaryAlbum?: OrdinaryAlbumRestoration;
 }
 
@@ -223,63 +177,13 @@ export class ProtectedPhotoMigrationService {
   prepareUnprotect(input: { readonly albumId: string; readonly albumKey: Buffer; readonly photoIds: readonly string[] }): string {
     const albumKey = requireAlbumKey(input.albumKey, 'source album');
     const migrationId = this.options.createMigrationId?.() ?? randomUUID();
-    const opened: PreparedUnprotectSource[] = input.photoIds.map((photoId) => {
-      const source = this.options.migrations.getProtected(photoId);
-      if (source === undefined || source.albumId !== input.albumId) {
-        throw new ProtectedPhotoMigrationServiceError(`protected photo ${photoId} is unavailable`);
-      }
-      const metadata = openProtectedPhotoMetadata(
-        { libraryId: this.options.libraryId, albumId: input.albumId, photoId },
-        albumKey,
-        source.sealedMetadata,
-      );
-      if (this.options.photos.hasContentHash(metadata.photo.contentHash)) {
-        throw new ProtectedPhotoMigrationServiceError(
-          `ordinary domain already contains content hash ${metadata.photo.contentHash} while unprotecting ${photoId}`,
-        );
-      }
-      return {
-        photoId,
-        sourceBlobRef: source.blobRef,
-        contentHash: metadata.photo.contentHash,
-        sealedMetadata: source.sealedMetadata,
-        metadata,
-        hasThumb: source.hasThumb,
-        hasMid: source.hasMid,
-      };
-    });
-    const groupsByHash = new Map<string, PreparedUnprotectSource[]>();
-    for (const entry of opened) {
-      const group = groupsByHash.get(entry.contentHash) ?? [];
-      group.push(entry);
-      groupsByHash.set(entry.contentHash, group);
-    }
-    const ownerByHash = new Map<string, string>();
-    for (const [contentHash, group] of groupsByHash) {
-      ownerByHash.set(contentHash, chooseBatchOwnerId(group));
-    }
-    const usedDerivativeKeys = new Set<string>(ownerByHash.keys());
-    const items = opened.map((entry) => {
-      const ownerPhotoId = ownerByHash.get(entry.contentHash)!;
-      const savedKey = entry.metadata.version === 2 ? entry.metadata.photo.derivativeKey : undefined;
-      const derivativeKey =
-        entry.photoId === ownerPhotoId
-          ? entry.contentHash
-          : savedKey !== undefined && !usedDerivativeKeys.has(savedKey)
-            ? savedKey
-            : variantDerivativeKey(entry.photoId, entry.contentHash);
-      usedDerivativeKeys.add(derivativeKey);
-      return {
-        photoId: entry.photoId,
-        sourceBlobRef: entry.sourceBlobRef,
-        sourceAssetOwnerId: ownerPhotoId,
-        sourceDerivativeRef: derivativeKey,
-        targetBlobRef: entry.contentHash,
-        sealedTargetMetadata: entry.sealedMetadata,
-        hasThumb: entry.hasThumb,
-        hasMid: entry.hasMid,
-      };
-    });
+    const items = prepareUnprotectItems(
+      { ...input, albumKey },
+      this.options.libraryId,
+      migrationId,
+      this.options.migrations,
+      this.options.ordinaryBlobs,
+    );
     this.options.migrations.prepare({
       migrationId,
       operation: 'unprotect',
@@ -355,7 +259,7 @@ export class ProtectedPhotoMigrationService {
         break;
       case 'verify':
         await this.verifyTarget(journal, authority);
-        this.commit(journal, authority);
+        this.commit(this.options.migrations.get(migrationId)!, authority);
         this.options.oweManifest();
         break;
       case 'commit':
@@ -461,52 +365,18 @@ export class ProtectedPhotoMigrationService {
     const albumKey = requireAlbumKey(authority.sourceAlbumKey, 'source album');
     const targetKey = authority.targetLibraryKey;
     if (targetKey === undefined) throw new ProtectedPhotoMigrationServiceError('ordinary library write authority is required');
-    const metadata = this.metadata(journal, item, authority);
-    if (item.photoId === itemLayout.ownerPhotoId) {
-      const written = await this.options.ordinaryBlobs.putOriginal(
-        this.options.protectedBlobs.getStream(albumId, item.sourceBlobRef, 'original', albumKey),
-        targetKey,
-        itemLayout.ownerPhotoId,
-      );
-      if (written.contentHash !== item.targetBlobRef || written.keyId !== targetKey.id) {
-        throw new ProtectedPhotoMigrationServiceError('ordinary target did not use the active library key');
-      }
-    } else {
-      const validSource = await this.options.protectedBlobs.verify(albumId, item.sourceBlobRef, 'original', albumKey, item.targetBlobRef);
-      if (!validSource) throw new ProtectedPhotoMigrationServiceError('protected source original failed verification');
-    }
-    await this.options.ordinaryBlobs.putThumb(
-      this.options.protectedBlobs.getStream(albumId, item.sourceBlobRef, 'thumb', albumKey),
+    await copyUnprotectTarget(
+      { ordinary: this.options.ordinaryBlobs, protected: this.options.protectedBlobs, migrations: this.options.migrations },
+      journal.migrationId,
+      albumId,
+      albumKey,
+      item,
+      itemLayout,
+      this.metadata(journal, item, authority),
       targetKey,
-      item.photoId,
-      itemLayout.derivativeKey,
-      'thumb',
+      authority.libraryResolver,
+      authority.libraryMigrationKey,
     );
-    await this.options.ordinaryBlobs.putThumb(
-      this.options.protectedBlobs.getStream(albumId, item.sourceBlobRef, 'mid', albumKey),
-      targetKey,
-      item.photoId,
-      itemLayout.derivativeKey,
-      'mid',
-    );
-    const fallback = authority.libraryResolver;
-    const resolver: KeyResolver = (keyId) => (keyId === targetKey.id ? targetKey.key : fallback?.(keyId));
-    for (const sidecar of metadataSidecars(metadata)) {
-      const writtenSidecar = await this.options.ordinaryBlobs.putSidecar(
-        this.options.protectedBlobs.getSidecarStream(albumId, item.sourceBlobRef, sidecar.contentHash, albumKey),
-        targetKey,
-        itemLayout.ownerPhotoId,
-      );
-      if (writtenSidecar.contentHash !== sidecar.contentHash) {
-        throw new ProtectedPhotoMigrationServiceError('ordinary target sidecar content hash changed');
-      }
-      if (
-        writtenSidecar.keyId !== targetKey.id &&
-        !(await this.options.ordinaryBlobs.verifySidecar(itemLayout.ownerPhotoId, sidecar.contentHash, resolver))
-      ) {
-        throw new ProtectedPhotoMigrationServiceError('ordinary target sidecar failed verification');
-      }
-    }
   }
 
   private async copyMove(
@@ -557,9 +427,14 @@ export class ProtectedPhotoMigrationService {
         if (targetKey === undefined) throw new ProtectedPhotoMigrationServiceError('ordinary library write authority is required');
         const fallback = authority.libraryResolver;
         const resolver: KeyResolver = (keyId) => (keyId === targetKey.id ? targetKey.key : fallback?.(keyId));
-        const validOriginal = await this.options.ordinaryBlobs.verifyOriginal(item.targetBlobRef, resolver, itemLayout.ownerPhotoId);
+        const authenticatedKeyId = await verifyUnprotectOriginal(this.options.ordinaryBlobs, item, itemLayout, resolver);
+        // Pre-53 journals did not persist the copy generation. Recover it from
+        // authenticated custody rather than relabel it with today's active key.
+        if (item.targetWriteKeyId === undefined) {
+          this.options.migrations.recordTargetWriteKey(journal.migrationId, authenticatedKeyId);
+        }
         const validThumbs = await this.options.ordinaryBlobs.verifyThumbs(itemLayout.derivativeKey, resolver, item.photoId);
-        if (!validOriginal || !validThumbs) throw new ProtectedPhotoMigrationServiceError('ordinary destination failed verification');
+        if (!validThumbs) throw new ProtectedPhotoMigrationServiceError('ordinary destination failed verification');
         for (const sidecar of metadataSidecars(metadata)) {
           if (!(await this.options.ordinaryBlobs.verifySidecar(itemLayout.ownerPhotoId, sidecar.contentHash, resolver))) {
             throw new ProtectedPhotoMigrationServiceError('ordinary destination failed verification');
@@ -621,12 +496,14 @@ export class ProtectedPhotoMigrationService {
         ? null
         : savedSourceId !== undefined && savedSourceId !== null && unprotectedIds.has(savedSourceId)
           ? savedSourceId
-          : itemLayout.ownerPhotoId;
+          : savedSourceId === null
+            ? null
+            : itemLayout.ownerPhotoId;
       const { deletedAt: _deletedAt, ...photo } = metadata.photo;
       restorations.set(item.photoId, {
         photo: {
           ...photo,
-          keyId: targetKey.id,
+          keyId: item.sharedOriginalKeyId ?? item.targetWriteKeyId ?? targetKey.id,
           derivativeKey: itemLayout.derivativeKey,
           variantSourceId: restoredVariantSourceId,
           assetOwnerId: isBatchOwner ? null : itemLayout.ownerPhotoId,
@@ -692,16 +569,11 @@ export class ProtectedPhotoMigrationService {
     for (const item of journal.items) {
       if (journal.operation === 'unprotect') {
         const itemLayout = unprotectLayout!.get(item.photoId)!;
-        if (this.options.migrations.countOrdinaryBlobOwners(item.targetBlobRef) === 0) {
-          await this.options.ordinaryBlobs.deleteOriginal(item.targetBlobRef);
-          await this.options.ordinaryBlobs.deleteThumbs(item.targetBlobRef);
-        }
-        if (itemLayout.derivativeKey !== item.targetBlobRef) {
-          await this.options.ordinaryBlobs.deleteThumbs(itemLayout.derivativeKey);
-        }
-        if (!this.options.migrations.hasOrdinarySidecarOwner(itemLayout.ownerPhotoId)) {
-          await this.options.ordinaryBlobs.deleteSidecars(itemLayout.ownerPhotoId);
-        }
+        await cleanupUnprotectTarget(
+          { ordinary: this.options.ordinaryBlobs, protected: this.options.protectedBlobs, migrations: this.options.migrations },
+          item,
+          itemLayout,
+        );
       } else if (this.options.migrations.countProtectedBlobOwners(journal.targetAlbumId!, item.targetBlobRef) === 0) {
         await this.options.protectedBlobs.deleteBlob(journal.targetAlbumId!, item.targetBlobRef);
       }
