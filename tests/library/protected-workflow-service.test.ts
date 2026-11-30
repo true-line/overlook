@@ -28,13 +28,14 @@ import { PhotosRepository } from '../../src/main/db/photos-repository.js';
 import { ProtectedAlbumRepository } from '../../src/main/db/protected-album-repository.js';
 import { ProtectedPhotoMigrationRepository } from '../../src/main/db/protected-photo-migration-repository.js';
 import { run } from '../../src/main/db/sql.js';
+import { VariantRepository } from '../../src/main/db/variant-repository.js';
 import { ProtectedWorkflowService, type ProtectedWorkflowProgress } from '../../src/main/library/protected-workflow-service.js';
 
 const LIBRARY_ID = '01JZZZZZZZZZZZZZZZZZZZZZZZ';
 const PHOTO_ID = 'photo-private';
 const PASSWORD = 'correct horse battery staple';
 
-async function world() {
+async function world(activeKeyId = 1) {
   const dataDir = mkdtempSync(join(tmpdir(), 'overlook-protected-workflow-'));
   const db = openLibraryDatabase({ path: join(dataDir, 'library.db'), dbKey: randomBytes(32) });
   const ordinary = new BlobStore({ dataDir });
@@ -44,6 +45,9 @@ async function world() {
   const libraryKey = randomBytes(32);
   const masterKey = randomBytes(32);
   run(db, `INSERT INTO keys (id, wrapped_key, created_at) VALUES (1, 'wrapped', '2026-07-16T12:00:00.000Z')`);
+  const activeKey = activeKeyId === 1 ? libraryKey : randomBytes(32);
+  if (activeKeyId !== 1)
+    run(db, `INSERT INTO keys (id, wrapped_key, created_at) VALUES (?, 'wrapped', '2026-09-20T12:00:00.000Z')`, activeKeyId);
   const photos = new PhotosRepository(db);
   photos.createAlbum('ordinary-private', 'Private album');
   const original = Buffer.from('private workflow original');
@@ -102,7 +106,8 @@ async function world() {
     photos,
     masterKey: () => Buffer.from(masterKey),
     resolveLibraryKey: () => (keyId) => (keyId === 1 ? libraryKey : undefined),
-    currentLibraryKey: () => ({ id: 1, key: libraryKey }),
+    currentLibraryKey: () => ({ id: activeKeyId, key: activeKey }),
+    libraryMigrationKey: (id) => (id === 1 ? { id, key: libraryKey } : id === activeKeyId ? { id, key: activeKey } : undefined),
     progress: (value) => {
       progress.push(value);
       if (`${value.operation}:${value.stage}` === cancelOn) workflow.cancel();
@@ -129,6 +134,7 @@ async function world() {
     original,
     contentHash,
     libraryKey,
+    activeKey,
     masterKey,
     changes: () => changes,
     ordinaryChanges,
@@ -445,3 +451,44 @@ describe('ProtectedWorkflowService (#329)', () => {
     value.db.close();
   });
 });
+
+for (const missing of [false, true])
+  test(`album ceremony cancels and retries shared old-generation return with original ${missing ? 'missing' : 'present'} (#1183)`, async () => {
+    const value = await world(2);
+    try {
+      const siblingId = 'ordinary-sibling';
+      const source = value.photos.get(PHOTO_ID);
+      assert.ok(source);
+      new VariantRepository(value.db).duplicate(source, siblingId, '2026-09-20T12:00:00.000Z');
+      value.photos.removeFromAlbum('ordinary-private', [siblingId]);
+      const sibling = value.photos.get(siblingId);
+      assert.ok(sibling);
+      for (const kind of ['thumb', 'mid'] as const) {
+        await value.ordinary.putThumb(
+          Readable.from(`sibling ${kind}`),
+          { id: 1, key: value.libraryKey },
+          siblingId,
+          sibling.derivativeKey,
+          kind,
+        );
+      }
+      assert.equal((await value.workflow.protect('ordinary-private', PASSWORD)).ok, true);
+      if (missing) await value.ordinary.deleteOriginal(value.contentHash);
+      value.cancelOn('unprotect:verifying');
+      assert.deepEqual(await value.workflow.unprotect('protected-private', PASSWORD), { ok: false, reason: 'cancelled' });
+      const resolver = (id: number) => (id === 1 ? value.libraryKey : id === 2 ? value.activeKey : undefined);
+      assert.equal(await value.ordinary.verifyOriginal(value.contentHash, resolver, PHOTO_ID), true);
+      assert.equal(await value.ordinary.verifyThumbs(sibling.derivativeKey, resolver, siblingId), true);
+      assert.equal(value.photos.get(PHOTO_ID), undefined);
+      assert.equal(value.albumRecords.get('protected-private')?.migrationState, 'active');
+      value.cancelOn(null);
+      assert.deepEqual(await value.workflow.unprotect('protected-private', PASSWORD), { ok: true, albumId: 'protected-private' });
+      const returned = value.photos.get(PHOTO_ID);
+      assert.ok(returned);
+      assert.equal(returned.keyId, 1);
+      assert.equal(await value.ordinary.verifyThumbs(returned.derivativeKey, resolver, PHOTO_ID), true);
+      assert.equal(await value.ordinary.verifyThumbs(sibling.derivativeKey, resolver, siblingId), true);
+    } finally {
+      value.db.close();
+    }
+  });

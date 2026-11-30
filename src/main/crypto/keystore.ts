@@ -364,6 +364,13 @@ export class KeyStore {
     return this.envelopeKey(active.id, key);
   }
 
+  /** Journaled unprotect may repair shared custody or resume a prior copy
+   * generation. Preserve its durable nonce allocator, including retired keys. */
+  migrationKey(id: number): EnvelopeKey | undefined {
+    const key = this.keys.get(id);
+    return key === undefined ? undefined : this.envelopeKey(id, key);
+  }
+
   /** Resolver for decrypt streams — retired keys keep decrypting. */
   resolver(): KeyResolver {
     return (keyId) => this.keys.get(keyId);
