@@ -18,6 +18,7 @@ import { migrateFingerprintCandidateIndex, migratePerceptualFingerprints } from 
 import { migrateBackupCoverage } from './coverage-migration.js';
 import { migrateLibraryKeyring } from './keyring-migration.js';
 import { migratePurgeCleanup } from './purge-cleanup-migration.js';
+import { migrateSharedUnprotectCustody } from './shared-unprotect-migration.js';
 import { migrateProtectedVariantSources } from './protected-variant-migration.js';
 import { migrateDisclosurePolicy } from './disclosure-migration.js';
 import { migrateConfirmedPreviewAbsence, migratePreviewRepairDebt } from './preview-repair-migration.js';
@@ -74,4 +75,5 @@ export const COLLECTION_MIGRATIONS: readonly {
   { version: 50, name: 'excluded-local-custody-integrity', up: migrateLocalCustodyIntegrity },
   { version: 51, name: 'fingerprint-candidate-index', up: migrateFingerprintCandidateIndex },
   { version: 52, name: 'embedding-eligibility-index', up: migrateEmbeddingEligibilityIndex },
+  { version: 53, name: 'shared-unprotect-custody', up: migrateSharedUnprotectCustody },
 ];

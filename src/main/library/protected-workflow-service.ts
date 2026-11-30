@@ -34,6 +34,7 @@ export interface ProtectedWorkflowServiceOptions {
   readonly masterKey: () => Buffer;
   readonly resolveLibraryKey: () => KeyResolver;
   readonly currentLibraryKey: () => EnvelopeKey;
+  readonly libraryMigrationKey?: (id: number) => EnvelopeKey | undefined;
   readonly progress: (progress: ProtectedWorkflowProgress) => void;
   readonly changed: () => void;
   readonly ordinaryChanged: (photoIds: readonly string[]) => void;
@@ -197,6 +198,8 @@ export class ProtectedWorkflowService {
       const authority: ProtectedMigrationAuthority = {
         sourceAlbumKey: albumKey,
         targetLibraryKey,
+        libraryResolver: this.options.resolveLibraryKey(),
+        ...(this.options.libraryMigrationKey === undefined ? {} : { libraryMigrationKey: this.options.libraryMigrationKey }),
         ordinaryAlbum: { ...restoration, name: metadata.name },
       };
       await this.advanceUntilCommitted(migrationId, 'unprotect', photoIds.length, authority);
@@ -253,6 +256,8 @@ export class ProtectedWorkflowService {
       await this.advanceAll(migrationId, 'unprotect', metadata.members.length, {
         sourceAlbumKey: albumKey,
         targetLibraryKey: this.options.currentLibraryKey(),
+        libraryResolver: this.options.resolveLibraryKey(),
+        ...(this.options.libraryMigrationKey === undefined ? {} : { libraryMigrationKey: this.options.libraryMigrationKey }),
         ordinaryAlbum: { ...restoration, name: metadata.name },
       });
       this.finishRemoval(

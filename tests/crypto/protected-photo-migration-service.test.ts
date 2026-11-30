@@ -20,7 +20,7 @@ import { openLibraryDatabase } from '../../src/main/db/database.js';
 import { PhotosRepository } from '../../src/main/db/photos-repository.js';
 import { ProtectedPhotoMigrationRepository } from '../../src/main/db/protected-photo-migration-repository.js';
 import { VariantRepository } from '../../src/main/db/variant-repository.js';
-import { run, runNamed } from '../../src/main/db/sql.js';
+import { queryAll, run, runNamed } from '../../src/main/db/sql.js';
 
 const LIBRARY_ID = 'library-a';
 const PHOTO_ID = 'photo-a';
@@ -286,10 +286,12 @@ describe('ProtectedPhotoMigrationService', () => {
             (await bytes(w.ordinary.getThumbStream(w.contentHash, 'thumb', w.protectAuthority.libraryResolver!, PHOTO_ID))).toString(),
             'thumb bytes',
           );
-          assert.throws(
-            () => w.service.prepareUnprotect({ albumId: 'protected-a', albumKey: w.albumKeyA, photoIds: [duplicateId] }),
-            /already contains content hash/u,
-          );
+          const unprotectId = w.service.prepareUnprotect({ albumId: 'protected-a', albumKey: w.albumKeyA, photoIds: [duplicateId] });
+          await w.service.runToCompletion(unprotectId, { sourceAlbumKey: w.albumKeyA, targetLibraryKey: { id: 1, key: w.libraryKey } });
+          const restored = w.photos.get(duplicateId)!;
+          assert.equal(restored.assetOwnerId, PHOTO_ID);
+          assert.deepEqual(revisions.snapshot(new Set([duplicateId])), savedHistory);
+          assert.equal(await w.ordinary.verifyThumbs(restored.derivativeKey, w.protectAuthority.libraryResolver!, duplicateId), true);
         } else {
           const unprotectId = w.service.prepareUnprotect({ albumId: 'protected-a', albumKey: w.albumKeyA, photoIds: [duplicateId] });
           await w.service.runToCompletion(unprotectId, { sourceAlbumKey: w.albumKeyA, targetLibraryKey: { id: 1, key: w.libraryKey } });
@@ -513,4 +515,274 @@ describe('ProtectedPhotoMigrationService', () => {
       w.db.close();
     }
   });
+});
+
+function required<T>(value: T | null | undefined): T {
+  assert.ok(value !== undefined && value !== null);
+  return value;
+}
+
+async function sharedWorld() {
+  const w = await world();
+  const ids = ['return-a', 'return-b'];
+  const variants = new VariantRepository(w.db);
+  for (const id of ids) {
+    variants.duplicate(required(w.photos.get(PHOTO_ID)), id, '2026-09-20T12:00:00.000Z');
+    const row = required(w.photos.get(id));
+    for (const kind of ['thumb', 'mid'] as const) {
+      await w.ordinary.putThumb(Readable.from(`${id} ${kind}`), { id: 1, key: w.libraryKey }, id, row.derivativeKey, kind);
+    }
+  }
+  run(w.db, "UPDATE photos SET variant_source_id = NULL WHERE id = 'return-b'");
+  const protectId = w.service.prepareProtect({ albumId: 'protected-a', albumKey: w.albumKeyA, photoIds: ids });
+  await w.service.runToCompletion(protectId, w.protectAuthority);
+  const activeKey = randomBytes(32);
+  run(w.db, `INSERT INTO keys (id, wrapped_key, created_at) VALUES (2, 'wrapped', '2026-09-20T12:00:00.000Z')`);
+  const resolver = (id: number) => (id === 1 ? w.libraryKey : id === 2 ? activeKey : undefined);
+  const authority = {
+    sourceAlbumKey: w.albumKeyA,
+    targetLibraryKey: { id: 2, key: activeKey },
+    libraryResolver: resolver,
+    libraryMigrationKey: (id: number) => {
+      const key = resolver(id);
+      return key === undefined ? undefined : { id, key };
+    },
+  };
+  return { ...w, ids, resolver, authority };
+}
+
+describe('shared ordinary custody on unprotect (#1183)', () => {
+  test('reuses old-generation ciphertext with importing owner removed and independent histories/previews', async () => {
+    const w = await sharedWorld();
+    try {
+      // Only a surviving sibling remembers the original importing identity.
+      new VariantRepository(w.db).duplicate(required(w.photos.get(PHOTO_ID)), 'survivor', '2026-09-20T12:00:00.000Z');
+      run(w.db, 'DELETE FROM photos WHERE id = ?', PHOTO_ID);
+      const before = await bytes(w.ordinary.getEncryptedStream(w.contentHash));
+      const migrationId = w.service.prepareUnprotect({ albumId: 'protected-a', albumKey: w.albumKeyA, photoIds: w.ids });
+      await w.service.runToCompletion(migrationId, w.authority);
+      assert.deepEqual(await bytes(w.ordinary.getEncryptedStream(w.contentHash)), before);
+      const returned = w.ids.map((id) => required(w.photos.get(id)));
+      assert.equal(required(returned[1]).variantSourceId, null, 'independent root remains independent while sharing asset custody');
+      assert.equal(new Set(returned.map((row) => row.derivativeKey)).size, 2);
+      for (const row of returned) {
+        assert.equal(row.assetOwnerId, PHOTO_ID);
+        assert.equal(row.keyId, 1, 'records original generation, not active derivative generation');
+        assert.equal(await w.ordinary.verifyOriginal(w.contentHash, w.resolver, row.assetOwnerId), true);
+        assert.equal(
+          (await bytes(w.ordinary.getThumbStream(row.derivativeKey, 'thumb', w.resolver, row.id))).toString(),
+          `${row.id} thumb`,
+        );
+        assert.deepEqual(queryAll(w.db, 'SELECT key_id FROM retained_photo_keys WHERE photo_id = @id', { id: row.id }), [{ key_id: 2 }]);
+      }
+    } finally {
+      w.db.close();
+    }
+  });
+
+  for (const missing of [false, true])
+    for (let advances = 0; advances <= 4; advances += 1) {
+      test(`recovery at boundary ${String(advances)} with shared original ${missing ? 'missing' : 'present'}`, async () => {
+        const w = await sharedWorld();
+        try {
+          const siblingThumb = await readFile(join(w.dataDir, 'thumbs', w.contentHash.slice(0, 2), `${w.contentHash}.thumb`));
+          const original = await bytes(w.ordinary.getEncryptedStream(w.contentHash));
+          if (missing) await w.ordinary.deleteOriginal(w.contentHash);
+          const migrationId = w.service.prepareUnprotect({ albumId: 'protected-a', albumKey: w.albumKeyA, photoIds: w.ids });
+          const keys = required(w.migrations.get(migrationId)).items.map((item) => required(item.sourceDerivativeRef));
+          for (let i = 0; i < advances; i += 1) await w.service.advance(migrationId, w.authority);
+          const recovery = await w.service.repairStartup();
+          if (advances < 3) {
+            assert.deepEqual(recovery.rolledBack, [migrationId]);
+            for (const id of w.ids) assert.ok(w.migrations.getProtected(id));
+            for (const key of keys) assert.equal(w.ordinary.hasThumbs(key), false);
+            assert.equal(
+              w.ordinary.hasOriginal(w.contentHash),
+              !missing || advances >= 2,
+              'cancellation retains borrowed custody and any completed repair',
+            );
+            if (w.ordinary.hasOriginal(w.contentHash))
+              assert.equal(await w.ordinary.verifyOriginal(w.contentHash, w.resolver, PHOTO_ID), true);
+            // Retry uses new derivative targets, not partially copied addresses.
+            const retry = w.service.prepareUnprotect({ albumId: 'protected-a', albumKey: w.albumKeyA, photoIds: w.ids });
+            await w.service.runToCompletion(retry, w.authority);
+          } else {
+            assert.deepEqual(recovery.awaitingAuthority, [migrationId]);
+            await assert.rejects(w.service.runToCompletion(migrationId, {}), /authority/);
+            await w.service.runToCompletion(migrationId, w.authority);
+          }
+          assert.equal(await w.ordinary.verifyOriginal(w.contentHash, w.resolver, PHOTO_ID), true);
+          if (!missing) assert.deepEqual(await bytes(w.ordinary.getEncryptedStream(w.contentHash)), original);
+          assert.deepEqual(await readFile(join(w.dataDir, 'thumbs', w.contentHash.slice(0, 2), `${w.contentHash}.thumb`)), siblingThumb);
+        } finally {
+          w.db.close();
+        }
+      });
+    }
+
+  test('partial derivative failure cleans only return targets; repeated recovery and retry preserve siblings', async () => {
+    const w = await sharedWorld();
+    try {
+      const original = await bytes(w.ordinary.getEncryptedStream(w.contentHash));
+      const migrationId = w.service.prepareUnprotect({ albumId: 'protected-a', albumKey: w.albumKeyA, photoIds: w.ids });
+      const put = w.ordinary.putThumb.bind(w.ordinary);
+      let calls = 0;
+      w.ordinary.putThumb = async (...args) => {
+        if (++calls === 2) throw new Error('disk full');
+        return put(...args);
+      };
+      await assert.rejects(w.service.runToCompletion(migrationId, w.authority), /disk full/);
+      const keys = required(w.migrations.get(migrationId)).items.map((item) => required(item.sourceDerivativeRef));
+      await w.service.repairStartup();
+      await w.service.repairStartup();
+      for (const key of keys) assert.equal(w.ordinary.hasThumbs(key), false);
+      assert.deepEqual(await bytes(w.ordinary.getEncryptedStream(w.contentHash)), original);
+      assert.equal(await w.ordinary.verifyThumbs(w.contentHash, w.resolver, PHOTO_ID), true);
+      w.ordinary.putThumb = put;
+      const retry = w.service.prepareUnprotect({ albumId: 'protected-a', albumKey: w.albumKeyA, photoIds: w.ids });
+      await w.service.runToCompletion(retry, w.authority);
+    } finally {
+      w.db.close();
+    }
+  });
+
+  test('corrupt original, generation mismatch or unavailable key fails without purging either source', async () => {
+    for (const failure of ['corrupt', 'generation', 'missing-key']) {
+      const w = await sharedWorld();
+      try {
+        if (failure === 'generation') run(w.db, 'UPDATE photos SET key_id = 2 WHERE id = ?', PHOTO_ID);
+        if (failure === 'corrupt')
+          await writeFile(join(w.dataDir, 'blobs', w.contentHash.slice(0, 2), w.contentHash.slice(2, 4), w.contentHash), 'broken');
+        const migrationId = w.service.prepareUnprotect({ albumId: 'protected-a', albumKey: w.albumKeyA, photoIds: w.ids });
+        await assert.rejects(
+          w.service.runToCompletion(
+            migrationId,
+            failure !== 'missing-key'
+              ? w.authority
+              : {
+                  ...w.authority,
+                  libraryResolver: () => undefined,
+                },
+          ),
+        );
+        await w.service.repairStartup();
+        assert.equal(w.ordinary.hasOriginal(w.contentHash), true);
+        for (const id of w.ids) assert.ok(w.migrations.getProtected(id));
+      } finally {
+        w.db.close();
+      }
+    }
+  });
+
+  test('overlapping same-hash returns reserve custody until rollback', async () => {
+    const w = await sharedWorld();
+    try {
+      w.service.prepareUnprotect({ albumId: 'protected-a', albumKey: w.albumKeyA, photoIds: [required(w.ids[0])] });
+      assert.throws(
+        () => w.service.prepareUnprotect({ albumId: 'protected-a', albumKey: w.albumKeyA, photoIds: [required(w.ids[1])] }),
+        /pending migration/,
+      );
+      await w.service.repairStartup();
+      const retry = w.service.prepareUnprotect({ albumId: 'protected-a', albumKey: w.albumKeyA, photoIds: w.ids });
+      await w.service.runToCompletion(retry, w.authority);
+    } finally {
+      w.db.close();
+    }
+  });
+});
+
+test('shared unprotect retains the copy generation across active-key changes before commit', async () => {
+  const w = await sharedWorld();
+  try {
+    const migrationId = w.service.prepareUnprotect({ albumId: 'protected-a', albumKey: w.albumKeyA, photoIds: w.ids });
+    await w.service.advance(migrationId, w.authority);
+    await w.service.advance(migrationId, w.authority);
+    const nextKey = randomBytes(32);
+    run(w.db, `INSERT INTO keys (id, wrapped_key, created_at) VALUES (3, 'wrapped', '2026-09-21T12:00:00.000Z')`);
+    await w.service.runToCompletion(migrationId, { ...w.authority, targetLibraryKey: { id: 3, key: nextKey } });
+    for (const id of w.ids) {
+      const row = required(w.photos.get(id));
+      assert.equal(row.keyId, 1);
+      assert.equal(await w.ordinary.verifyThumbs(row.derivativeKey, w.resolver, id), true);
+      assert.deepEqual(queryAll(w.db, 'SELECT key_id FROM retained_photo_keys WHERE photo_id = @id', { id }), [{ key_id: 2 }]);
+    }
+  } finally {
+    w.db.close();
+  }
+});
+
+test('conflicting ordinary owner/key records refuse unprotect before a journal is created', async () => {
+  for (const column of ['asset_owner_id', 'key_id']) {
+    const w = await sharedWorld();
+    try {
+      new VariantRepository(w.db).duplicate(required(w.photos.get(PHOTO_ID)), 'conflict', '2026-09-20T12:00:00.000Z');
+      if (column === 'asset_owner_id') run(w.db, "UPDATE photos SET asset_owner_id = 'other' WHERE id = 'conflict'");
+      else run(w.db, "UPDATE photos SET key_id = 2 WHERE id = 'conflict'");
+      assert.throws(() => w.service.prepareUnprotect({ albumId: 'protected-a', albumKey: w.albumKeyA, photoIds: w.ids }), /conflicts/);
+      assert.deepEqual(w.migrations.listJournals(), []);
+      for (const id of w.ids) assert.ok(w.migrations.getProtected(id));
+    } finally {
+      w.db.close();
+    }
+  }
+});
+
+test('pre-53 unprotect verify recovery records the authenticated generation instead of the new active key', async () => {
+  const w = await world();
+  try {
+    const protectId = w.service.prepareProtect({ albumId: 'protected-a', albumKey: w.albumKeyA, photoIds: [PHOTO_ID] });
+    await w.service.runToCompletion(protectId, w.protectAuthority);
+    const migrationId = w.service.prepareUnprotect({ albumId: 'protected-a', albumKey: w.albumKeyA, photoIds: [PHOTO_ID] });
+    const authority = {
+      sourceAlbumKey: w.albumKeyA,
+      targetLibraryKey: { id: 1, key: w.libraryKey },
+      libraryResolver: required(w.protectAuthority.libraryResolver),
+    };
+    await w.service.advance(migrationId, authority);
+    await w.service.advance(migrationId, authority);
+    run(w.db, 'UPDATE protected_photo_migration_items SET target_write_key_id = NULL');
+    run(w.db, `INSERT INTO keys (id, wrapped_key, created_at) VALUES (2, 'wrapped', '2026-09-21T12:00:00.000Z')`);
+    await w.service.runToCompletion(migrationId, { ...authority, targetLibraryKey: { id: 2, key: randomBytes(32) } });
+    assert.equal(required(w.photos.get(PHOTO_ID)).keyId, 1);
+    assert.equal(await w.ordinary.verifyOriginal(w.contentHash, authority.libraryResolver, PHOTO_ID), true);
+  } finally {
+    w.db.close();
+  }
+});
+
+test('borrowed original disposition survives disappearance of the last ordinary row before rollback', async () => {
+  const w = await sharedWorld();
+  try {
+    const original = await bytes(w.ordinary.getEncryptedStream(w.contentHash));
+    const migrationId = w.service.prepareUnprotect({ albumId: 'protected-a', albumKey: w.albumKeyA, photoIds: w.ids });
+    await w.service.advance(migrationId, w.authority);
+    await w.service.advance(migrationId, w.authority);
+    run(w.db, 'DELETE FROM photos WHERE id = ?', PHOTO_ID);
+    await w.service.repairStartup();
+    assert.deepEqual(await bytes(w.ordinary.getEncryptedStream(w.contentHash)), original);
+    for (const id of w.ids) assert.ok(w.migrations.getProtected(id));
+  } finally {
+    w.db.close();
+  }
+});
+
+test('read authority alone cannot repair a missing shared original', async () => {
+  const w = await sharedWorld();
+  try {
+    await w.ordinary.deleteOriginal(w.contentHash);
+    const id = w.service.prepareUnprotect({ albumId: 'protected-a', albumKey: w.albumKeyA, photoIds: w.ids });
+    await assert.rejects(
+      w.service.runToCompletion(id, {
+        sourceAlbumKey: w.albumKeyA,
+        targetLibraryKey: w.authority.targetLibraryKey,
+        libraryResolver: w.resolver,
+      }),
+      /shared ordinary asset key is unavailable/,
+    );
+    await w.service.repairStartup();
+    assert.equal(w.ordinary.hasOriginal(w.contentHash), false);
+    for (const photoId of w.ids) assert.ok(w.migrations.getProtected(photoId));
+  } finally {
+    w.db.close();
+  }
 });
