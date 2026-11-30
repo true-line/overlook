@@ -1,5 +1,11 @@
 # photos
 
+## 0.77.0
+
+### Minor Changes
+
+- 495f70d: Allow protected photos to return to verified shared ordinary originals without replacing sibling ciphertext, previews, or edit history. Preserve actual key generations and safely recover or roll back partial shared returns.
+
 ## 0.76.44
 
 ### Patch Changes
