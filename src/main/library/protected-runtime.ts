@@ -1,3 +1,4 @@
+import type { KeyStore } from '../crypto/keystore.js';
 import type BetterSqlite3 from 'better-sqlite3-multiple-ciphers';
 
 import { ProtectedBlobStore } from '../blobs/protected-blob-store.js';
@@ -19,6 +20,18 @@ import { ProtectedLibraryService } from './protected-library-service.js';
 import { ProtectedMediaService } from './protected-media-service.js';
 import { ProtectedWorkflowService, type ProtectedWorkflowProgress } from './protected-workflow-service.js';
 
+/** Keep read and migration-write authority together at the main-process composition root. */
+export function protectedLibraryAuthority(
+  keyStore: Pick<KeyStore, 'masterKeyBytes' | 'resolver' | 'currentKey' | 'migrationKey'>,
+): Pick<ProtectedRuntimeOptions, 'masterKey' | 'resolveLibraryKey' | 'currentLibraryKey' | 'libraryMigrationKey'> {
+  return {
+    masterKey: () => keyStore.masterKeyBytes(),
+    resolveLibraryKey: () => keyStore.resolver(),
+    currentLibraryKey: () => keyStore.currentKey(),
+    libraryMigrationKey: (id) => keyStore.migrationKey(id),
+  };
+}
+
 export interface ProtectedRuntimeOptions {
   readonly dataDir: string;
   readonly db: BetterSqlite3.Database;
@@ -27,6 +40,7 @@ export interface ProtectedRuntimeOptions {
   readonly masterKey: () => Buffer;
   readonly resolveLibraryKey: () => KeyResolver;
   readonly currentLibraryKey: () => EnvelopeKey;
+  readonly libraryMigrationKey?: (id: number) => EnvelopeKey | undefined;
   readonly oweManifest: () => void;
   readonly revokeOrdinary: (photoIds: readonly string[]) => void;
   readonly progress: (done: number, total: number) => void;
@@ -89,6 +103,7 @@ export class ProtectedRuntime {
       masterKey: options.masterKey,
       resolveLibraryKey: options.resolveLibraryKey,
       currentLibraryKey: options.currentLibraryKey,
+      ...(options.libraryMigrationKey === undefined ? {} : { libraryMigrationKey: options.libraryMigrationKey }),
       progress: options.workflowProgress,
       changed: options.workflowChanged,
       ordinaryChanged: options.ordinaryChanged,

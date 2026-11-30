@@ -66,7 +66,7 @@ import { createLibraryLifecycle } from './library/library-lifecycle-wiring.js';
 import { pickLibraryCreateLocation, pickLibraryDirectory } from './library/library-picker.js';
 import { AppLockHost } from './crypto/app-lock-host.js';
 import { registerQuitTeardown, registerSingleInstance } from './app-bootstrap.js';
-import { ProtectedRuntime } from './library/protected-runtime.js';
+import { ProtectedRuntime, protectedLibraryAuthority } from './library/protected-runtime.js';
 import { registerAppServices } from './register-app-services.js';
 import { devSeedAccess, runDevSeeds } from './library/dev-seed.js';
 import { ThumbService } from './thumbs/thumb-service.js';
@@ -144,9 +144,7 @@ function getLibraryService(): LibraryService {
       db,
       libraryId,
       ordinaryBlobs: store,
-      masterKey: () => keyStore.masterKeyBytes(),
-      resolveLibraryKey: () => keyStore.resolver(),
-      currentLibraryKey: () => keyStore.currentKey(),
+      ...protectedLibraryAuthority(keyStore),
       oweManifest: () => {
         getBackupEngine();
         manifestSyncTrigger?.();

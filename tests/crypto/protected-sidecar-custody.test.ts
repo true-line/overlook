@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
 import { mkdtempSync, readdirSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -329,4 +330,36 @@ describe('Companion sidecar shared ownership and rollback (#1429)', () => {
       f.db.close();
     }
   });
+});
+
+test('shared return rollback removes only newly copied unreferenced companions (#1183)', async () => {
+  const f = await makeFixture();
+  try {
+    const id = 'return-shared';
+    const source = f.photos.get(PHOTO_ID);
+    assert.ok(source);
+    new VariantRepository(f.db).duplicate(source, id, '2026-09-20T12:00:00.000Z');
+    const row = f.photos.get(id);
+    assert.ok(row);
+    for (const kind of ['thumb', 'mid'] as const) {
+      await f.ordinary.putThumb(Readable.from(`returned ${kind}`), { id: 1, key: f.libraryKey }, id, row.derivativeKey, kind);
+    }
+    const protectId = f.service.prepareProtect({ albumId: 'protected-a', albumKey: f.albumKeyA, photoIds: [id] });
+    await f.service.runToCompletion(protectId, f.protectAuthority);
+    // One companion no longer has ordinary references; the other still belongs to a sibling.
+    run(f.db, 'DELETE FROM photo_sidecars WHERE content_hash = ?', f.aaeHash);
+    await f.ordinary.deleteSidecar(PHOTO_ID, f.aaeHash);
+    const borrowed = await readFile(join(f.dataDir, 'sidecars', PHOTO_ID.slice(0, 2), PHOTO_ID, f.xmpHash));
+    const migrationId = f.service.prepareUnprotect({ albumId: 'protected-a', albumKey: f.albumKeyA, photoIds: [id] });
+    const authority = { sourceAlbumKey: f.albumKeyA, targetLibraryKey: { id: 2, key: f.rotatedKey }, libraryResolver: f.resolver };
+    await f.service.advance(migrationId, authority);
+    await f.service.advance(migrationId, authority);
+    assert.equal(f.ordinary.hasSidecar(PHOTO_ID, f.aaeHash), true);
+    await f.service.repairStartup();
+    assert.equal(f.ordinary.hasSidecar(PHOTO_ID, f.aaeHash), false);
+    assert.deepEqual(await readFile(join(f.dataDir, 'sidecars', PHOTO_ID.slice(0, 2), PHOTO_ID, f.xmpHash)), borrowed);
+    assert.ok(f.migrations.getProtected(id));
+  } finally {
+    f.db.close();
+  }
 });
