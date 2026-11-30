@@ -356,3 +356,13 @@ library, authority, migration, protocol, backup, restore, and blob suites retain
 the corruption, crash-boundary, last-copy, and provider isolation matrix.
 
 The executable evidence map is [Protected Albums acceptance](../acceptance/Acceptance-Test-Protected-Albums.md).
+
+### Shared ordinary custody (#1183)
+
+§6 uses the active key for new assets/derivatives. Authorized return may reuse
+an authenticated ordinary original with its importing owner (ADR-0031 §3) and
+actual key generation, plus separate previews/history. Repair absent local
+custody under that recorded key with its durable nonce allocator; retain the
+repair on cancellation. Never replace or roll back shared ciphertext/sibling
+previews. Journal ownership/key generations, retain referenced keys, serialize
+per asset, and reverify before source purge. Details: [acceptance](../acceptance/Acceptance-Test-Protected-Albums.md).

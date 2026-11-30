@@ -193,7 +193,7 @@ describe('ProtectedPhotoMigrationRepository', () => {
           targetAlbumId: 'protected-b',
           items: [item('photo-a', 'a'.repeat(64), 'c'.repeat(64))],
         }),
-      /UNIQUE/,
+      /pending migration/,
     );
     assert.throws(() => migrations.commitProtect('migration-a'), ProtectedPhotoMigrationRepositoryError);
     db.close();
