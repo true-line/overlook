@@ -285,3 +285,22 @@ describe('KeyStore failure paths', () => {
     assert.throws(() => reserve(), /exhausted its 64-bit nonce prefix space; rotate the library key/u);
   });
 });
+
+test('shared-custody migration writes retain retired-key nonce allocation across restart (#1183)', () => {
+  const dataDir = tempDir();
+  const safeStorage = fakeSafeStorage(0x5a);
+  const first = KeyStore.open({ safeStorage, dataDir });
+  first.rotate();
+  const retired = first.migrationKey(1);
+  assert.ok(retired?.reserveNoncePrefix);
+  const before = retired.reserveNoncePrefix();
+  assert.equal(first.currentKey().id, 2, 'repair authority does not reactivate the retired key');
+  first.close();
+  assert.equal(first.migrationKey(1), undefined, 'closed custody cannot issue write authority');
+  const reopened = KeyStore.open({ safeStorage, dataDir });
+  const next = reopened.migrationKey(1);
+  assert.ok(next?.reserveNoncePrefix);
+  assert.notDeepEqual(next.reserveNoncePrefix(), before);
+  assert.equal(reopened.migrationKey(999), undefined);
+  reopened.close();
+});

@@ -25,6 +25,8 @@ export interface ProtectedMigrationItem {
   readonly sourceAssetOwnerId?: string;
   readonly sourceDerivativeRef?: string;
   readonly targetBlobRef: string;
+  readonly sharedOriginalKeyId?: number;
+  readonly targetWriteKeyId?: number;
   readonly targetSidecarRefs?: readonly string[];
   readonly sealedTargetMetadata: Buffer;
   readonly hasThumb: boolean;
@@ -64,6 +66,8 @@ interface ItemRow {
   readonly sourceAssetOwnerId: string | null;
   readonly sourceDerivativeRef: string | null;
   readonly targetBlobRef: string;
+  readonly sharedOriginalKeyId: number | null;
+  readonly targetWriteKeyId: number | null;
   readonly targetSidecarRefsJson: string;
   readonly sealedTargetMetadata: Buffer;
   readonly hasThumb: number;
@@ -199,6 +203,35 @@ export class ProtectedPhotoMigrationRepository {
     return histories;
   }
 
+  /** Include trash and hidden rows: both still own immutable original custody. */
+  ordinaryAsset(contentHash: string): { ownerId: string; keyId: number } | undefined {
+    const rows = queryAll<{ ownerId: string; keyId: number }>(
+      this.db,
+      'SELECT coalesce(asset_owner_id, id) AS ownerId, key_id AS keyId FROM photos WHERE content_hash = @contentHash',
+      { contentHash },
+    );
+    const first = rows[0];
+    if (rows.some((row) => row.ownerId !== first?.ownerId || row.keyId !== first.keyId)) {
+      throw new ProtectedPhotoMigrationRepositoryError('ordinary asset ownership or key generation conflicts');
+    }
+    return first;
+  }
+
+  hasOrdinarySidecar(ownerId: string, hash: string): boolean {
+    return this.sidecars.hasObject(ownerId, hash);
+  }
+
+  /** Freeze every item before the first file write; a retry may have a newer active key. */
+  recordTargetWriteKey(migrationId: string, keyId: number): void {
+    run(
+      this.db,
+      `UPDATE protected_photo_migration_items SET target_write_key_id = ?
+      WHERE migration_id = ? AND target_write_key_id IS NULL`,
+      keyId,
+      migrationId,
+    );
+  }
+
   countOrdinaryBlobOwners(contentHash: string): number {
     return queryGet<{ count: number }>(this.db, 'SELECT count(*) AS count FROM photos WHERE content_hash = ?', contentHash)?.count ?? 0;
   }
@@ -228,19 +261,36 @@ export class ProtectedPhotoMigrationRepository {
         },
       );
       for (const item of input.items) {
+        if (
+          input.operation !== 'move' &&
+          queryGet(
+            this.db,
+            `SELECT 1 FROM protected_photo_migration_items i
+          JOIN protected_photo_migrations m ON m.migration_id = i.migration_id
+          WHERE i.migration_id <> ? AND ((m.operation = 'protect' AND i.source_blob_ref = ?)
+            OR (m.operation = 'unprotect' AND i.target_blob_ref = ?)) LIMIT 1`,
+            input.migrationId,
+            input.operation === 'protect' ? item.sourceBlobRef : item.targetBlobRef,
+            input.operation === 'protect' ? item.sourceBlobRef : item.targetBlobRef,
+          ) !== undefined
+        ) {
+          throw new ProtectedPhotoMigrationRepositoryError('ordinary asset already has a pending migration');
+        }
         this.validateSource(input.operation, input.sourceAlbumId, item.photoId, item.sourceBlobRef);
         runNamed(
           this.db,
           `INSERT INTO protected_photo_migration_items (
              migration_id, photo_id, source_blob_ref, source_asset_owner_id, source_derivative_ref, target_blob_ref, target_sidecar_refs_json,
-             sealed_target_metadata, has_thumb, has_mid, item_phase
+             sealed_target_metadata, has_thumb, has_mid, shared_original_key_id, target_write_key_id, item_phase
            ) VALUES (
              @migrationId, @photoId, @sourceBlobRef, @sourceAssetOwnerId, @sourceDerivativeRef, @targetBlobRef, @targetSidecarRefsJson,
-             @sealedTargetMetadata, @hasThumb, @hasMid, 'prepare'
+             @sealedTargetMetadata, @hasThumb, @hasMid, @sharedOriginalKeyId, @targetWriteKeyId, 'prepare'
            )`,
           {
             migrationId: input.migrationId,
             ...item,
+            sharedOriginalKeyId: item.sharedOriginalKeyId ?? null,
+            targetWriteKeyId: item.targetWriteKeyId ?? null,
             sourceAssetOwnerId: item.sourceAssetOwnerId ?? null,
             sourceDerivativeRef: item.sourceDerivativeRef ?? null,
             targetSidecarRefsJson: JSON.stringify(item.targetSidecarRefs ?? []),
@@ -273,18 +323,29 @@ export class ProtectedPhotoMigrationRepository {
       `SELECT photo_id AS photoId, source_blob_ref AS sourceBlobRef,
               source_asset_owner_id AS sourceAssetOwnerId, source_derivative_ref AS sourceDerivativeRef, target_blob_ref AS targetBlobRef,
               target_sidecar_refs_json AS targetSidecarRefsJson, sealed_target_metadata AS sealedTargetMetadata, has_thumb AS hasThumb,
-              has_mid AS hasMid, item_phase AS phase
+              has_mid AS hasMid, shared_original_key_id AS sharedOriginalKeyId, target_write_key_id AS targetWriteKeyId, item_phase AS phase
          FROM protected_photo_migration_items WHERE migration_id = @migrationId ORDER BY photo_id`,
       { migrationId },
-    ).map(({ sourceAssetOwnerId, sourceDerivativeRef, targetSidecarRefsJson, ...item }): ProtectedMigrationItem => ({
-      ...item,
-      ...(sourceAssetOwnerId === null ? {} : { sourceAssetOwnerId }),
-      ...(sourceDerivativeRef === null ? {} : { sourceDerivativeRef }),
-      targetSidecarRefs: parseSidecarRefs(targetSidecarRefsJson),
-      sealedTargetMetadata: Buffer.from(item.sealedTargetMetadata),
-      hasThumb: item.hasThumb === 1,
-      hasMid: item.hasMid === 1,
-    }));
+    ).map(
+      ({
+        sourceAssetOwnerId,
+        sourceDerivativeRef,
+        targetSidecarRefsJson,
+        sharedOriginalKeyId,
+        targetWriteKeyId,
+        ...item
+      }): ProtectedMigrationItem => ({
+        ...item,
+        ...(sharedOriginalKeyId === null ? {} : { sharedOriginalKeyId }),
+        ...(targetWriteKeyId === null ? {} : { targetWriteKeyId }),
+        ...(sourceAssetOwnerId === null ? {} : { sourceAssetOwnerId }),
+        ...(sourceDerivativeRef === null ? {} : { sourceDerivativeRef }),
+        targetSidecarRefs: parseSidecarRefs(targetSidecarRefsJson),
+        sealedTargetMetadata: Buffer.from(item.sealedTargetMetadata),
+        hasThumb: item.hasThumb === 1,
+        hasMid: item.hasMid === 1,
+      }),
+    );
     return { ...row, items };
   }
 
@@ -383,6 +444,9 @@ export class ProtectedPhotoMigrationRepository {
           throw new ProtectedPhotoMigrationRepositoryError('unprotect restoration does not match verified target');
         }
         this.insertOrdinary(restoration.photo);
+        if (item.targetWriteKeyId !== undefined && item.targetWriteKeyId !== restoration.photo.keyId) {
+          run(this.db, 'INSERT OR IGNORE INTO retained_photo_keys (photo_id, key_id) VALUES (?, ?)', item.photoId, item.targetWriteKeyId);
+        }
         if (restoration.editRevisions !== undefined) this.revisions.restore(restoration.editRevisions);
         if (restoration.sidecars !== undefined) {
           const sidecarOwnerId = restoration.photo.assetOwnerId ?? item.photoId;
