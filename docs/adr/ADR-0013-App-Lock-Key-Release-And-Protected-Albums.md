@@ -357,26 +357,12 @@ the corruption, crash-boundary, last-copy, and provider isolation matrix.
 
 The executable evidence map is [Protected Albums acceptance](../acceptance/Acceptance-Test-Protected-Albums.md).
 
-### Shared ordinary custody on removal of protection (#1183)
+### Shared ordinary custody (#1183)
 
-The §6 active-library-key rule applies to newly materialized ordinary assets
-and returned derivatives. When identical ordinary custody already exists,
-removal of protection reuses that asset only after full authenticated hash
-verification under its durable importing owner (ADR-0031 §3). Reuse preserves
-its ciphertext and actual key generation; it does not rekey or replace siblings.
-Each returning row receives an independent derivative address and edit history.
-The journal records original ownership, shared disposition, and copy generation;
-all referenced generations remain retained until their last reference disappears.
-
-If the ordinary asset has no local original, authorized removal may repair it
-from authenticated protected bytes under its existing recorded key generation.
-Publication never replaces an existing file. This is repair of already-ordinary
-custody: cancellation preserves that repair for existing siblings and leaves the
-returning row protected. Present corrupt ciphertext, inconsistent ownership/key
-records, or unavailable key authority cause refusal, preserving protected source
-custody. Recovery reauthenticates the destination before protected-source purge.
-Rollback never deletes a borrowed or repaired shared original or sibling previews;
-it cleans only the return's independent derivatives and unreferenced companions.
-Concurrent migrations of the same ordinary asset are refused until recovery or
-completion releases the journal reservation. The album-password/recovery ceremony
-and protected-domain isolation before removal remain unchanged.
+§6 uses the active key for new assets/derivatives. Authorized return may reuse
+an authenticated ordinary original with its importing owner (ADR-0031 §3) and
+actual key generation, plus separate previews/history. Repair absent local
+custody under that recorded key with its durable nonce allocator; retain the
+repair on cancellation. Never replace or roll back shared ciphertext/sibling
+previews. Journal ownership/key generations, retain referenced keys, serialize
+per asset, and reverify before source purge. Details: [acceptance](../acceptance/Acceptance-Test-Protected-Albums.md).

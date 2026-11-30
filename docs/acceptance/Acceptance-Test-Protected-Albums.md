@@ -93,9 +93,46 @@ finish cleanup even after commit removes that row.
    the source, or authorized recovery verifies the protected target before
    deleting the selected variant's derivatives.
 
-The existing unprotect conflict remains: an ordinary sibling with the same
-content hash prevents return, rather than replacing its shared ciphertext.
-Shared-original return is tracked in [#1183](https://github.com/qwts/overlook/issues/1183).
+### Shared-original return (#1183)
+
+Shared originals retain their authenticated importing owner and actual key
+generation. New derivatives use the journal's copy generation. Main supplies
+migration-write authority with durable nonce allocation; a read resolver alone
+cannot authorize repair. Refuse corrupt/conflicting custody or unavailable
+keys. Before commit, cancellation restores the protected row and cleans only
+owned derivatives and unreferenced companions, retaining any completed repair
+of already-ordinary custody. Source purge requires fresh authentication.
+
+1. Keep an ordinary sibling and protect two photos with identical originals,
+   distinct previews and edit histories. Remove protection for both together.
+   Both must open with their own previews/history. Hash the ordinary ciphertext
+   before and after: it must be unchanged. No sibling previews may change.
+2. Repeat with a newer active library key and with the importing owner row
+   removed but an ordinary variant retained. Returned rows must name the durable
+   importing owner and original's actual old generation; their new derivatives
+   use and retain the copy generation. Ordinary and returned siblings remain
+   readable after restart and key rotation.
+3. Remove the local ordinary original while preserving its ordinary rows.
+   Authorized return repairs it under the existing asset generation without
+   overwriting a concurrently published file. Cancel before commit: the repair
+   remains available to ordinary siblings, the returning photos stay protected,
+   and their temporary derivatives/unreferenced companions are removed.
+4. Cancel or interrupt at each prepare/copy/verify/commit/purge boundary. Before
+   commit, rollback preserves protected originals/history and borrowed ordinary
+   custody. After commit, recovery waits for authority and freshly authenticates
+   all destinations before purging protected ciphertext. Repeat recovery/retry;
+   sibling originals, previews and companions must survive byte-for-byte.
+5. Inject a derivative-write failure, corrupt ordinary ciphertext, remove the
+   old key, or introduce conflicting ordinary owner/key records. Refuse unsafe
+   completion, keep protected sources, and preserve sibling data. A second
+   same-hash migration must refuse while the first journal holds its reservation.
+
+Automated materialization and durable-boundary evidence:
+`tests/crypto/protected-photo-migration-service.test.ts`, alongside the
+`tests/library/protected-workflow-service.test.ts` cancellation/retry cases and
+`tests/crypto/keystore.test.ts` retired-generation nonce-allocation case, plus
+the sidecar and fidelity suites. The manual steps above additionally verify the
+real album ceremony, cancellation controls and rendered history in Electron.
 
 ## Album organization round trip (#1107)
 
