@@ -256,6 +256,8 @@ export class ProtectedWorkflowService {
       await this.advanceAll(migrationId, 'unprotect', metadata.members.length, {
         sourceAlbumKey: albumKey,
         targetLibraryKey: this.options.currentLibraryKey(),
+        libraryResolver: this.options.resolveLibraryKey(),
+        ...(this.options.libraryMigrationKey === undefined ? {} : { libraryMigrationKey: this.options.libraryMigrationKey }),
         ordinaryAlbum: { ...restoration, name: metadata.name },
       });
       this.finishRemoval(

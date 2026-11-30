@@ -4,6 +4,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
+import { buffer } from 'node:stream/consumers';
 import { describe, test } from 'node:test';
 
 import { DEFAULT_GALLERY_POLICY } from '../../src/shared/library/gallery-policy.js';
@@ -37,7 +38,8 @@ const PASSWORD = 'correct horse battery staple';
 
 async function world(activeKeyId = 1) {
   const dataDir = mkdtempSync(join(tmpdir(), 'overlook-protected-workflow-'));
-  const db = openLibraryDatabase({ path: join(dataDir, 'library.db'), dbKey: randomBytes(32) });
+  const dbKey = randomBytes(32);
+  const db = openLibraryDatabase({ path: join(dataDir, 'library.db'), dbKey });
   const ordinary = new BlobStore({ dataDir });
   const protectedBlobs = new ProtectedBlobStore(dataDir);
   await ordinary.init();
@@ -121,6 +123,8 @@ async function world(activeKeyId = 1) {
     createId: () => 'protected-private',
   });
   return {
+    dataDir,
+    dbKey,
     db,
     ordinary,
     protectedBlobs,
@@ -490,5 +494,111 @@ for (const missing of [false, true])
       assert.equal(await value.ordinary.verifyThumbs(sibling.derivativeKey, resolver, siblingId), true);
     } finally {
       value.db.close();
+    }
+  });
+
+async function reopenWorkflow(value: Awaited<ReturnType<typeof world>>) {
+  const db = openLibraryDatabase({ path: join(value.dataDir, 'library.db'), dbKey: value.dbKey });
+  const ordinary = new BlobStore({ dataDir: value.dataDir });
+  const protectedBlobs = new ProtectedBlobStore(value.dataDir);
+  await ordinary.init();
+  await protectedBlobs.init();
+  const photos = new PhotosRepository(db);
+  const authorities = new ProtectedAlbumAuthorityRegistry();
+  const albumRecords = new ProtectedAlbumRepository(db, LIBRARY_ID);
+  const albums = new ProtectedAlbumService({ libraryId: LIBRARY_ID, repository: albumRecords, authorities });
+  const journals = new ProtectedPhotoMigrationRepository(db);
+  const migrations = new ProtectedPhotoMigrationService({
+    libraryId: LIBRARY_ID,
+    ordinaryBlobs: ordinary,
+    protectedBlobs,
+    photos,
+    migrations: journals,
+    oweManifest: () => undefined,
+  });
+  // Both the original (1) and copied previews (2) are retired after restart.
+  const activeKey = randomBytes(32);
+  run(db, `INSERT INTO keys (id, wrapped_key, created_at) VALUES (3, 'wrapped', '2026-11-30T00:00:00.000Z')`);
+  const resolver = (id: number) => (id === 1 ? value.libraryKey : id === 2 ? value.activeKey : id === 3 ? activeKey : undefined);
+  const workflow = new ProtectedWorkflowService({
+    albums,
+    albumRecords,
+    authorities,
+    migrations,
+    photos,
+    masterKey: () => Buffer.from(value.masterKey),
+    resolveLibraryKey: () => resolver,
+    currentLibraryKey: () => ({ id: 3, key: activeKey }),
+    libraryMigrationKey: (id) => {
+      const key = resolver(id);
+      return key === undefined ? undefined : { id, key };
+    },
+    progress: () => undefined,
+    changed: () => undefined,
+    ordinaryChanged: () => undefined,
+  });
+  return { db, ordinary, protectedBlobs, photos, albumRecords, journals, workflow, resolver };
+}
+
+for (const advances of [3, 4])
+  test(`restarts committed shared removal from ${advances === 3 ? 'commit' : 'purge'} with retired original and preview keys (#1183)`, async () => {
+    const value = await world(2);
+    let reopened: Awaited<ReturnType<typeof reopenWorkflow>> | undefined;
+    try {
+      const source = value.photos.get(PHOTO_ID);
+      assert.ok(source);
+      const siblingId = 'restart-sibling';
+      new VariantRepository(value.db).duplicate(source, siblingId, '2026-11-30T00:00:00.000Z');
+      value.photos.removeFromAlbum('ordinary-private', [siblingId]);
+      const sibling = value.photos.get(siblingId);
+      assert.ok(sibling);
+      for (const kind of ['thumb', 'mid'] as const) {
+        await value.ordinary.putThumb(
+          Readable.from(`sibling ${kind}`),
+          { id: 1, key: value.libraryKey },
+          siblingId,
+          sibling.derivativeKey,
+          kind,
+        );
+      }
+      assert.equal((await value.workflow.protect('ordinary-private', PASSWORD)).ok, true);
+      const unlocked = await value.albums.unlock('protected-private', PASSWORD);
+      assert.ok(unlocked.ok);
+      const restoration = unlocked.metadata.ordinaryAlbum;
+      assert.ok(restoration);
+      const protectedSource = new ProtectedPhotoMigrationRepository(value.db).getProtected(PHOTO_ID);
+      assert.ok(protectedSource);
+      const originalCiphertext = await buffer(value.ordinary.getEncryptedStream(value.contentHash));
+      const albumKey = value.authorities.withAuthority('protected-private', (key) => Buffer.from(key));
+      const migrationId = value.migrations.prepareUnprotect({ albumId: 'protected-private', albumKey, photoIds: [PHOTO_ID] });
+      const authority = {
+        sourceAlbumKey: albumKey,
+        targetLibraryKey: { id: 2, key: value.activeKey },
+        libraryResolver: (id: number) => (id === 1 ? value.libraryKey : id === 2 ? value.activeKey : undefined),
+        ordinaryAlbum: { ...restoration, name: unlocked.metadata.name },
+      };
+      for (let i = 0; i < advances; i += 1) await value.migrations.advance(migrationId, authority);
+      assert.equal(value.migrations.migrationPhase(migrationId), advances === 3 ? 'commit' : 'purge');
+      assert.equal(value.protectedBlobs.has('protected-private', protectedSource.blobRef, 'original'), true);
+      albumKey.fill(0);
+      value.albums.relock('protected-private');
+      value.db.close();
+
+      reopened = await reopenWorkflow(value);
+      assert.equal(reopened.photos.get(PHOTO_ID), undefined, 'pending removal remains hidden before authorization');
+      assert.deepEqual(await reopened.workflow.unlock('protected-private', PASSWORD), { ok: true, outcome: 'removal-completed' });
+      assert.equal(reopened.journals.get(migrationId), undefined);
+      assert.equal(reopened.albumRecords.get('protected-private'), undefined);
+      assert.equal(reopened.protectedBlobs.has('protected-private', protectedSource.blobRef, 'original'), false);
+      assert.deepEqual(await buffer(reopened.ordinary.getEncryptedStream(value.contentHash)), originalCiphertext);
+      const returned = reopened.photos.get(PHOTO_ID);
+      assert.ok(returned);
+      assert.equal(returned.keyId, 1);
+      assert.equal(await reopened.ordinary.verifyOriginal(value.contentHash, reopened.resolver, PHOTO_ID), true);
+      assert.equal(await reopened.ordinary.verifyThumbs(returned.derivativeKey, reopened.resolver, PHOTO_ID), true);
+      assert.equal(await reopened.ordinary.verifyThumbs(sibling.derivativeKey, reopened.resolver, siblingId), true);
+    } finally {
+      reopened?.db.close();
+      if (value.db.open) value.db.close();
     }
   });

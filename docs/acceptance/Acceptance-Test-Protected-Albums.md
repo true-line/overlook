@@ -122,6 +122,8 @@ of already-ordinary custody. Source purge requires fresh authentication.
    custody. After commit, recovery waits for authority and freshly authenticates
    all destinations before purging protected ciphertext. Repeat recovery/retry;
    sibling originals, previews and companions must survive byte-for-byte.
+   Repeat after rotating the active key following commit: next-unlock recovery
+   must read both retired original and preview generations before source purge.
 5. Inject a derivative-write failure, corrupt ordinary ciphertext, remove the
    old key, or introduce conflicting ordinary owner/key records. Refuse unsafe
    completion, keep protected sources, and preserve sibling data. A second
@@ -129,7 +131,9 @@ of already-ordinary custody. Source purge requires fresh authentication.
 
 Automated materialization and durable-boundary evidence:
 `tests/crypto/protected-photo-migration-service.test.ts`, alongside the
-`tests/library/protected-workflow-service.test.ts` cancellation/retry cases and
+`tests/library/protected-workflow-service.test.ts` cancellation/retry and
+reopened-database recovery cases at commit/purge with retired original/preview
+keys, and
 `tests/crypto/keystore.test.ts` retired-generation nonce-allocation case, plus
 the sidecar and fidelity suites. The manual steps above additionally verify the
 real album ceremony, cancellation controls and rendered history in Electron.
