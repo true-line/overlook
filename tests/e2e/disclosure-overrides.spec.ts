@@ -22,7 +22,7 @@ test('album narrowing and explicit photo widening reach Export without changing 
   await sheet.locator('.ovl-dialog__footer').getByRole('button', { name: 'Close', exact: true }).click();
   await expect(sheet).toHaveCount(0);
 
-  await page.getByRole('button', { name: 'Select IMG_4021.RAF', exact: true }).click();
+  await page.getByRole('button', { name: /^Select IMG_4021\.RAF(?:,|$)/u }).click();
   await page.keyboard.press('i');
   const inspector = page.getByRole('complementary', { name: 'Inspector' });
   await inspector.locator('summary', { hasText: 'Photo disclosure' }).click();
@@ -36,8 +36,8 @@ test('album narrowing and explicit photo widening reach Export without changing 
   await expect(page.getByTestId('disclosure-row-title')).toHaveAttribute('data-disclosed', '1');
   await page.keyboard.press('Escape');
 
-  await page.getByRole('button', { name: 'Select IMG_4028.JPG', exact: true }).click();
-  await page.getByRole('button', { name: 'Deselect IMG_4021.RAF', exact: true }).click();
+  await page.getByRole('button', { name: /^Select IMG_4028\.JPG(?:,|$)/u }).click();
+  await page.getByRole('button', { name: /^Deselect IMG_4021\.RAF(?:,|$)/u }).click();
   await inspector.locator('summary', { hasText: 'Photo disclosure' }).click();
   await expect(inspector.getByTestId('disclosure-override-title')).toHaveAttribute('data-class', 'private');
   await page.keyboard.press('ControlOrMeta+e');
