@@ -233,3 +233,23 @@ fixture), `tests/crypto/envelope-reference-custody.test.ts`,
 `tests/backup/restore-discovery.test.ts`, `tests/backup/restore-engine.test.ts`,
 and `tests/backup/local-custody-integrity.test.ts`. The cross-ID case is an
 executed integration test, not a claim that ordinary restore renumbers keys.
+
+### Imported-key writes and companion accounting (#1131 review)
+
+Importing a key does not import a safe nonce allocator. With an original sealed
+by that key in another library, import its key under a different local ID and
+protect one of its shared siblings. Returning the protected sibling may reuse
+an existing ordinary envelope, but if that envelope is missing, repair must
+refuse instead of sealing with the imported key. Protected bytes and metadata
+remain recoverable, and reopening the library does not grant write authority.
+Locally minted retired keys still support nonce-safe repair.
+
+A source or already-staged companion that authenticates with a different key
+than its manifest row must not be entered under that row. Restore redownloads a
+mismatched staged file and records only a correctly authenticated copy; a
+mismatched remote companion is reported NOT FOUND. Verify key-removal usage
+counts include the retained companion under its actual key.
+
+Executed regressions: `tests/crypto/imported-key-repair.test.ts` and
+`tests/backup/restore-companion-custody.test.ts` use real custody and restore
+paths; the latter includes a forged completed-sidecar checkpoint.

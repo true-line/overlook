@@ -1,10 +1,11 @@
+import { sidecarOwnerOf } from '../../shared/library/sidecar-files.js';
 import { assetOwnerOf } from '../../shared/library/asset-owner.js';
 import type { BlobStore } from '../blobs/blob-store.js';
 import type { KeyStore } from '../crypto/keystore.js';
 import { RestoreError } from './restore-types.js';
 import type BetterSqlite3 from 'better-sqlite3-multiple-ciphers';
-import type { KeyResolver } from '../crypto/envelope.js';
-import { observeKeyResolver } from '../crypto/envelope-key-resolver.js';
+import { createDecryptStream, type KeyResolver } from '../crypto/envelope.js';
+import { keyResolverForId, observeKeyResolver } from '../crypto/envelope-key-resolver.js';
 import { run } from '../db/sql.js';
 
 /** Catalog key metadata can predate or follow the provider envelope. Preserve
@@ -99,4 +100,36 @@ export async function pruneUnverifiedCompletedBlobs(
       await deleteUnownedRestoredOriginal(store, resolveKey, photos, completed, photo.contentHash);
     }
   }
+}
+
+/** Refuse activation when retained companion bytes disagree with catalog custody. */
+export async function verifyRestoredCompanions(
+  store: Pick<BlobStore, 'verifySidecar'>,
+  resolveKey: KeyResolver,
+  manifest: {
+    readonly schema: number;
+    readonly sidecars?: readonly {
+      readonly photoId: string;
+      readonly ownerId?: string | undefined;
+      readonly hash: string;
+      readonly keyId: number;
+      readonly blobPath: string;
+    }[];
+  },
+  missingPaths: ReadonlySet<string>,
+): Promise<void> {
+  for (const sidecar of manifest.sidecars ?? []) {
+    if (missingPaths.has(sidecar.blobPath)) continue;
+    if (!(await store.verifySidecar(sidecarOwnerOf(sidecar), sidecar.hash, keyResolverForId(resolveKey, sidecar.keyId)))) {
+      throw new RestoreError('corrupt', 'final companion custody verification failed');
+    }
+  }
+}
+
+/** Discovery uses the same declared-key boundary as retained-file verification. */
+export function createCompanionDecryptStream(
+  resolveKey: KeyResolver,
+  sidecar: { readonly photoId: string; readonly ownerId?: string | undefined; readonly keyId: number },
+) {
+  return createDecryptStream(keyResolverForId(resolveKey, sidecar.keyId), { photoId: `sidecar:${sidecarOwnerOf(sidecar)}` });
 }

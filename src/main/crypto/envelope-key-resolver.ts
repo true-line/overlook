@@ -27,3 +27,13 @@ export function withEnvelopeKey(key: EnvelopeKey, fallback?: KeyResolver): KeyRe
         : fallback?.byReference?.(reference),
   });
 }
+
+/** A declared custody row must name the key that authenticates its bytes. */
+export function keyResolverForId(resolver: KeyResolver, expectedId: number): KeyResolver {
+  return Object.assign((id: number) => (id === expectedId ? resolver(id) : undefined), {
+    byReference: (reference: EnvelopeReference) => {
+      const key = resolver.byReference?.(reference);
+      return key?.id === expectedId ? key : undefined;
+    },
+  });
+}

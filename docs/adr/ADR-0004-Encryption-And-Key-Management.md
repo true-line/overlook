@@ -196,3 +196,17 @@ retired/absent registry rows; an unavailable mapping refuses the write. Local
 custody inspection admits either complete header and still requires authenticated
 hash verification before reporting health. Neither the header nor its key
 reference is exposed as renderer metadata or recorded in Activity.
+
+Imported or received key material grants read custody only. Import does not
+transfer the source device's nonce-allocation history, so held/imported keys
+cannot supply a migration write key or reserve sealing nonces, including after
+restart. Missing shared-original repair that requires such a key refuses and
+preserves protected custody; existing shared ciphertext can still be read and
+reused. Locally minted retired keys retain their persisted allocator.
+
+Restored companions must authenticate under the key declared by their custody
+row. Scan, download, resumed staging and final activation verification enforce
+that binding; a mismatched staged companion is discarded and fetched again,
+and a mismatched remote companion is reported unavailable rather than entered
+under the wrong key. Key-removal accounting therefore includes every retained
+companion under its authenticating key.
