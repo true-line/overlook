@@ -283,3 +283,45 @@ fails closed. No migration requires a whole-library plaintext rewrite.
   purge additions in §8; #495 implements §5; #497 implements §4 and §6; #490
   consumes §6's package payload contract. Later semantic changes amend this ADR
   before code.
+
+## Amendment — local C2PA validation policy (#1112)
+
+This specifies the supported, versioned trust policy required by §5 without
+changing its evidence tiers or transferring an original's assertion to an edit.
+
+- **Anchors are explicit and shipped.** The policy pins snapshots of the
+  official C2PA claim-signer and TSA trust lists, with their source URLs,
+  SHA-256 digests, attribution and policy version. It does not union the legacy
+  interim list, the operating system's TLS roots, arbitrary end-entity allowed
+  lists or renderer-supplied anchors. A validator or snapshot change changes the
+  evaluator identity and makes stored evidence stale.
+- **Verified requires complete subject validation.** A maintained C2PA SDK
+  checks manifest/claim integrity, COSE signature, hard-binding assertions over
+  the exact original, and certificate chain/profile/validity against the named
+  policy. The inspected bytes must also match the stored subject SHA-256. The
+  existing 32 MiB read bound remains: an incomplete prefix or a larger subject
+  cannot yield Verified. Unsupported formats/algorithms, untrusted chains and
+  unavailable or unparseable credentials remain unverifiable. Reported
+  signature, assertion or hard-binding integrity failures are invalid.
+- **This policy is offline.** Remote manifests, trust-list refresh and online
+  OCSP fetching are disabled. No bytes, metadata, URL or certificate are sent to
+  a verifier. Evidence records remain `network: false`. A local success is a
+  result under the shipped snapshot, not a claim of freshly queried revocation
+  status. Any future network option requires an explicit privacy-controlled
+  opt-in before a request, as §5 already requires.
+- **Validation is isolated and bounded.** A worker runs the platform-neutral
+  SDK with network access denied, one active validation and a finite deadline.
+  Timeout, unavailable capacity or unsupported input reports unverifiable,
+  never a synthetic success. Worker disposal releases its subject copies; late
+  or revoked results cannot replace evidence for a different subject/library.
+- **Fixture authority cannot become production authority.** Reproducible
+  synthetic signing keys and their test root live in the fixture tree. A test
+  policy is injectable for unit tests or an explicitly enabled unpackaged E2E
+  harness. Packaged builds cannot select it, and its validator identity differs
+  from the production policy.
+- **Detectors are separately reviewed evidence.** A static local registry admits
+  named/versioned detectors with their supported inputs and documented limits.
+  It does not discover executable plugins, fetch models or invent detections.
+  No detector is registered by default unless its implementation, model rights
+  and limits have been reviewed. Results retain §5's Detected tier and cannot
+  stand in for cryptographic validation.
