@@ -68,8 +68,11 @@ function ScopeEditor({ scope, id }: ScopeProps): ReactElement {
     queueMicrotask(() => {
       if (mountedRef.current) void load();
     });
-    const unsubscribe = window.overlook.library?.onChanged?.(() => {
-      void load();
+    const unsubscribe = window.overlook.library?.onChanged?.((event) => {
+      const librarySwitch = event.membership === 'library' && event.photoIds.length === 0;
+      const scopeMembership =
+        scope === 'photo' && event.photoIds.includes(id) && (event.membership === 'album' || event.membership === 'library');
+      if (event.disclosurePolicyChanged === true || librarySwitch || scopeMembership) void load();
     });
     const unsubscribeLock = window.overlook.appLock?.onChanged?.(() => {
       void load();
@@ -80,7 +83,7 @@ function ScopeEditor({ scope, id }: ScopeProps): ReactElement {
       generationRef.current += 1;
       unsubscribe?.();
     };
-  }, [load]);
+  }, [load, scope, id]);
   const save = async (field: DisclosureField, choice: Choice): Promise<void> => {
     if (inFlightRef.current) return;
     inFlightRef.current = true;

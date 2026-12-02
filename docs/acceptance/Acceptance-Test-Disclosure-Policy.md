@@ -179,6 +179,8 @@ retry. Baked and other ordinary exports with no widening need no token.
    and Reload; it must not claim a setting was saved. Locking prevents the
    main-side operation; a locked photo shows no scope editor. Changing policy
    while a widening confirmation is pending dismisses that stale choice.
+   Favorite toggles, metadata edits and other photos’ membership changes do
+   not dismiss the choice; changes to this photo’s album membership do.
 
 Automated coverage: `tests/e2e/disclosure-overrides.spec.ts` exercises the real
 album sheet, Inspector and Export preview with a sibling; `tests/db/disclosure.test.ts`
