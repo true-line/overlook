@@ -32,7 +32,7 @@ test('album narrowing and explicit photo widening reach Export without changing 
   await expect(photoTitle).toHaveAttribute('data-class', 'private');
   await photoTitle.getByRole('button', { name: 'Confirm widening', exact: true }).click();
   await expect(photoTitle).toHaveAttribute('data-class', 'shared');
-  await page.getByTestId('selection-pill').getByRole('button', { name: 'Export', exact: true }).click();
+  await page.getByTestId('selection-pill').getByRole('button', { name: 'Export' }).click();
   await expect(page.getByTestId('disclosure-row-title')).toHaveAttribute('data-disclosed', '1');
   await page.keyboard.press('Escape');
 
@@ -40,7 +40,7 @@ test('album narrowing and explicit photo widening reach Export without changing 
   await page.getByRole('button', { name: /^Deselect IMG_4021\.RAF(?:,|$)/u }).click();
   await inspector.locator('summary', { hasText: 'Photo disclosure' }).click();
   await expect(inspector.getByTestId('disclosure-override-title')).toHaveAttribute('data-class', 'private');
-  await page.getByTestId('selection-pill').getByRole('button', { name: 'Export', exact: true }).click();
+  await page.getByTestId('selection-pill').getByRole('button', { name: 'Export' }).click();
   await expect(page.getByTestId('disclosure-row-title')).toHaveAttribute('data-disclosed', '0');
   await page.keyboard.press('Escape');
 });
