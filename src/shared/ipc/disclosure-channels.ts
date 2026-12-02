@@ -3,6 +3,7 @@ import { z } from 'zod';
 import type { ChannelDefinition } from './channels.js';
 import { sourceSidecarFindingSchema } from '../disclosure/source-sidecars.js';
 import {
+  DISCLOSURE_FIELDS,
   disclosureBoundarySchema,
   disclosureClassSchema,
   disclosureDestinationSchema,
@@ -74,6 +75,15 @@ export const disclosurePreviewRequestSchema = z.object({
   confirmWidening: z.boolean().optional(),
 });
 
+export const disclosureScopeFieldSchema = z.object({
+  field: disclosureFieldSchema,
+  library: disclosureClassSchema,
+  inherited: disclosureClassSchema,
+  resolved: disclosureClassSchema,
+  override: disclosureClassSchema.nullable(),
+});
+export type DisclosureScopeField = z.output<typeof disclosureScopeFieldSchema>;
+
 export const disclosureChannels = {
   disclosurePolicy: defineChannel(
     'disclosure:policy',
@@ -88,7 +98,10 @@ export const disclosureChannels = {
   disclosureOverrides: defineChannel(
     'disclosure:overrides',
     z.object({ scope: disclosureOverrideScopeSchema, id: z.string().min(1) }),
-    z.object({ overrides: z.array(disclosureOverrideSchema) }),
+    z.object({
+      overrides: z.array(disclosureOverrideSchema),
+      fields: z.array(disclosureScopeFieldSchema).length(DISCLOSURE_FIELDS.length).optional(),
+    }),
   ),
   disclosureSetOverride: defineChannel(
     'disclosure:set-override',

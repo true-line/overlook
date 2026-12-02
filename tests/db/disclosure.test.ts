@@ -2,7 +2,13 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { randomBytes } from 'node:crypto';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync } from 'node:fs';
+import { Readable } from 'node:stream';
+import { buffer } from 'node:stream/consumers';
+import sharp from 'sharp';
+import { ExportEngine, writeFileCleanly } from '../../src/main/export/export-engine.js';
+import { transcodeToJpeg } from '../../src/main/export/transcode.js';
+import { sampleJpeg } from '../../src/main/library/seed.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -243,4 +249,114 @@ describe('disclosure service (#509)', () => {
     const published = await service.preview({ boundary: 'photo-kit', destination: 'public', payload: 'original' });
     assert.equal(published.fields.filter((entry) => entry.disclosed > 0).length, 0);
   });
+});
+
+describe('scope classification projections (#1139)', () => {
+  test('reports library, inherited and resolved classes using the export chain, without metadata values', (t) => {
+    const f = open();
+    t.after(() => f.db.close());
+    run(f.db, `INSERT INTO albums (id, name, created_at, position) VALUES ('A2', 'Other', ?, 1)`, AT);
+    run(f.db, `INSERT INTO album_photos (album_id, photo_id, position) VALUES ('A2', 'P1', 0)`);
+    f.service.setOverride('collection', 'A1', 'title', 'private');
+    f.service.setOverride('collection', 'A2', 'title', 'public');
+    assert.deepEqual(
+      f.service.scopeFields('collection', 'A1').find((row) => row.field === 'title'),
+      {
+        field: 'title',
+        library: 'shared',
+        inherited: 'shared',
+        resolved: 'private',
+        override: 'private',
+      },
+    );
+    assert.deepEqual(
+      f.service.scopeFields('photo', 'P1').find((row) => row.field === 'title'),
+      {
+        field: 'title',
+        library: 'shared',
+        inherited: 'private',
+        resolved: 'private',
+        override: null,
+      },
+    );
+    f.service.setOverride('photo', 'P1', 'title', 'shared');
+    const fields = f.service.scopeFields('photo', 'P1');
+    for (const decision of f.service.plan('P1', 'export').decisions)
+      assert.equal(fields.find((field) => field.field === decision.field)?.resolved, decision.class);
+    assert.equal(JSON.stringify(fields).includes('Leica'), false);
+    f.service.setOverride('photo', 'P1', 'title', null);
+    assert.equal(f.service.scopeFields('photo', 'P1').find((row) => row.field === 'title')?.resolved, 'private');
+    assert.equal(f.service.scopeFields('photo', 'P2').find((row) => row.field === 'title')?.resolved, 'shared');
+  });
+
+  test('explicitly reauthorizing an unconfirmed wider class invalidates old consent and records widening', (t) => {
+    const f = open();
+    t.after(() => f.db.close());
+    f.repo.setOverride('photo', 'P2', 'location', 'shared', false);
+    assert.equal(f.service.scopeFields('photo', 'P2').find((row) => row.field === 'location')?.resolved, 'private');
+    const revision = f.service.consentRevision();
+    f.service.setOverride('photo', 'P2', 'location', 'shared');
+    assert.equal(f.service.consentRevision(), revision + 1);
+    assert.equal(f.changed(), 1);
+    assert.deepEqual(f.activity.page(10).events.find((event) => event.eventType === 'disclosure.policy-changed')?.payload, {
+      scope: 'photo',
+      field: 'location',
+      from: 'shared',
+      to: 'shared',
+      widened: true,
+    });
+    assert.equal(f.service.plan('P1', 'export').disclosed.includes('location'), false, 'sibling remains private');
+    assert.equal(f.service.scopeFields('photo', 'P2').find((row) => row.field === 'location')?.resolved, 'shared');
+    f.service.setOverride('photo', 'P2', 'location', 'shared');
+    assert.equal(f.service.consentRevision(), revision + 1, 'a repeated authorized choice is idempotent');
+  });
+});
+
+// Exercise persisted settings through the real exporter, not just its preview.
+test('scope overrides withhold album titles and permit original GPS for only the widened photo (#1139)', async (t) => {
+  const f = open();
+  t.after(() => f.db.close());
+  run(f.db, "UPDATE photos SET user_title = 'Private album title' WHERE id = 'P1'");
+  f.service.setOverride('collection', 'A1', 'title', 'private');
+  const bytes = await sharp(sampleJpeg(0))
+    .withExifMerge({
+      IFD3: { GPSLatitudeRef: 'N', GPSLatitude: '52/1 22/1 12/1', GPSLongitudeRef: 'E', GPSLongitude: '4/1 54/1 0/1' },
+    })
+    .toBuffer();
+  assert.ok((await sharp(bytes).metadata()).exif, 'fixture contains embedded EXIF');
+  const destination = mkdtempSync(join(tmpdir(), 'overlook-scoped-export-'));
+  const engine = new ExportEngine({
+    repo: f.photos,
+    blobs: { getStream: () => Readable.from([bytes]) },
+    resolveKey: () => randomBytes(32),
+    disclosure: (id, intent) => f.service.plan(id, 'export', intent.destination, intent.operation),
+    writeFile: writeFileCleanly,
+    exists: async () => false,
+    freeBytes: async () => Number.MAX_SAFE_INTEGER,
+    joinPath: join,
+    transcodeJpeg: transcodeToJpeg,
+    bufferStream: buffer,
+    events: { progress: () => {} },
+  });
+  const narrowed = await engine.exportPhotos(['P1'], destination, undefined, 'jpeg', 'overlook');
+  assert.equal(narrowed.exported, 1);
+  assert.equal(
+    readdirSync(destination).some((name) => name.endsWith('.xmp')),
+    false,
+    'private title produces no authored sidecar',
+  );
+  await assert.rejects(engine.exportPhotos(['P2'], destination), /disclosure: location/u);
+  f.service.setOverride('photo', 'P2', 'location', 'shared');
+  const widened = await engine.exportPhotos(['P2'], destination);
+  assert.equal(widened.exported, 1);
+  assert.deepEqual(readFileSync(join(destination, 'P2.JPG')), bytes, 'authorized original retains its GPS bytes');
+  assert.equal(f.service.plan('P1', 'export').disclosed.includes('location'), false, 'sibling remains private');
+  assert.ok(
+    f.activity
+      .page(10)
+      .events.some(
+        (event) =>
+          event.eventType === 'disclosure.policy-changed' && event.payload['field'] === 'location' && event.payload['widened'] === true,
+      ),
+  );
 });
