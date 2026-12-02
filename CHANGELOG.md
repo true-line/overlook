@@ -1,5 +1,11 @@
 # photos
 
+## 0.78.0
+
+### Minor Changes
+
+- b284568: Add album and per-photo disclosure controls with inherited classifications and explicit widening confirmation.
+
 ## 0.77.0
 
 ### Minor Changes
