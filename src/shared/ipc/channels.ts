@@ -103,6 +103,8 @@ const libraryChangedSchema = z.object({
   photoIds: z.array(z.string()),
   derivativeOnly: z.boolean().optional(),
   membership: z.enum(['none', 'favorite', 'album', 'library']).optional(),
+  /** Policy/override mutation, distinct from unrelated metadata and favorites. */
+  disclosurePolicyChanged: z.boolean().optional(),
   albumIds: z.array(z.string()).optional(),
 });
 const appLockStateSchema = z.enum(['unconfigured-unlocked', 'locked', 'unlocking', 'unlocked', 'locking', 'recovery-required']);

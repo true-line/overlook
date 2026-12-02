@@ -5,6 +5,7 @@
 
 export const en: Readonly<Record<string, string>> = {
   "commands.album.delete": "Delete album…",
+  "commands.album.disclosure": "Disclosure…",
   "commands.album.duplicate": "Duplicate",
   "commands.album.folder.new": "New folder…",
   "commands.album.folder.newAlbumInside": "New album inside…",

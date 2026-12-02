@@ -15,6 +15,7 @@ import { CopyableValue } from '../components/CopyableValue';
 import type { PhotoRecord, SyncStatus } from '../../../shared/library/types.js';
 import { useAnnouncer } from '../components/LiveAnnouncer';
 import { PhotoMetadataEditor } from './PhotoMetadataEditor.js';
+import { PhotoDisclosureSection } from '../disclosure/DisclosureOverrides.js';
 import { EditsSection } from './EditsSection.js';
 import { HistogramSection } from './HistogramSection.js';
 import { ProvenanceSection } from './ProvenanceSection.js';
@@ -257,6 +258,7 @@ export function Inspector({
       <EditsSection photoId={photo.id} />
       <VariantsSection photo={photo} onShowPhoto={onShowPhoto} />
       <ProvenanceSection photoId={photo.id} />
+      {photo.locked ? null : <PhotoDisclosureSection key={photo.id} id={photo.id} />}
       <Section title="Backup">
         <MetadataRow
           label="State"

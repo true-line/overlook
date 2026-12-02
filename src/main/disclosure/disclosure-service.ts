@@ -3,6 +3,7 @@ import type BetterSqlite3 from 'better-sqlite3-multiple-ciphers';
 import type { ActivityFacade } from '../activity/activity-publication.js';
 import {
   compileDisclosurePlan,
+  resolveFieldClass,
   DISCLOSURE_FIELDS,
   EMBEDDED_FIELDS,
   EMPTY_DISCLOSURE_OPERATION,
@@ -18,7 +19,12 @@ import {
   type DisclosurePlan,
   type DisclosurePolicy,
 } from '../../shared/disclosure/policy.js';
-import type { DisclosurePreview, DisclosurePreviewField, DisclosurePreviewRequest } from '../../shared/ipc/disclosure-channels.js';
+import type {
+  DisclosureScopeField,
+  DisclosurePreview,
+  DisclosurePreviewField,
+  DisclosurePreviewRequest,
+} from '../../shared/ipc/disclosure-channels.js';
 import type { PhotoRecord } from '../../shared/library/types.js';
 import { DisclosureRepository } from './disclosure-repository.js';
 import { carriesSourceSidecars, type SourceSidecarFinding } from '../../shared/disclosure/source-sidecars.js';
@@ -123,6 +129,21 @@ export class DisclosureService implements DisclosurePlanner {
     return this.repo.overrides(scope, id);
   }
 
+  /** Read-only classification projection; values and pinned-private data never enter this view. */
+  scopeFields(scope: DisclosureOverrideScope, id: string): DisclosureScopeField[] {
+    const library = this.repo.policy();
+    const overrides = this.repo.overrides(scope, id);
+    const chain = scope === 'photo' ? this.chainFor(id) : { library, collections: [overrides] };
+    const inheritedChain = scope === 'photo' ? { ...chain, photo: [] } : { library };
+    return DISCLOSURE_FIELDS.map((field) => ({
+      field,
+      library: library.fields[field],
+      inherited: resolveFieldClass(field, inheritedChain),
+      resolved: resolveFieldClass(field, chain),
+      override: overrides.find((entry) => entry.field === field)?.class ?? null,
+    }));
+  }
+
   /** Sets or clears one scope override. A class wider than what the scope
    * inherits is the explicit widening action §6 requires and is recorded
    * as such; narrowing is silent policy. */
@@ -133,17 +154,18 @@ export class DisclosureService implements DisclosurePlanner {
     cls: DisclosureClass | null,
   ): readonly DisclosureOverride[] {
     const inherited = this.inheritedClass(scope, id, field);
-    const before = this.repo.overrides(scope, id).find((entry) => entry.field === field)?.class ?? null;
+    const before = this.repo.overrides(scope, id).find((entry) => entry.field === field);
+    const widened = cls !== null && isWider(cls, inherited);
     if (cls === null) this.repo.clearOverride(scope, id, field);
     else this.repo.setOverride(scope, id, field, cls, isWider(cls, inherited), this.deps.now);
-    if (before !== cls) {
+    if ((before?.class ?? null) !== cls || (cls !== null && before?.widened !== widened)) {
       this.revision += 1;
-      this.deps.audit(`DISCLOSURE-POLICY scope=${scope} field=${field} from=${before ?? 'inherit'} to=${cls ?? 'inherit'}`);
+      this.deps.audit(`DISCLOSURE-POLICY scope=${scope} field=${field} from=${before?.class ?? 'inherit'} to=${cls ?? 'inherit'}`);
       this.deps.activity?.()?.record({
         eventType: 'disclosure.policy-changed',
         entityIds: [id],
         outcome: 'succeeded',
-        payload: { scope, field, from: before ?? 'inherit', to: cls ?? 'inherit', widened: cls !== null && isWider(cls, inherited) },
+        payload: { scope, field, from: before?.class ?? 'inherit', to: cls ?? 'inherit', widened },
       });
       this.deps.changed?.();
     }

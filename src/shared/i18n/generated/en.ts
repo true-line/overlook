@@ -92,6 +92,7 @@ export const en = {
   "appLock.anchorPolicy.usability.title": "Use automatic anchor repair",
   "appLock.password": "App password",
   "commands.album.delete": "Delete album…",
+  "commands.album.disclosure": "Disclosure…",
   "commands.album.duplicate": "Duplicate",
   "commands.album.folder.new": "New folder…",
   "commands.album.folder.newAlbumInside": "New album inside…",
@@ -277,6 +278,18 @@ export const en = {
   "disclosure.field.title": "Title",
   "disclosure.heading": "Disclosure",
   "disclosure.hint": "What each field may leave the library as. Private never leaves; Shared may go to a named recipient (a folder you choose, Apple Photos, a keyed provider); Public may go to an unauthenticated destination. Local search and filtering never need a field to be shared.",
+  "disclosure.override.album": "Album disclosure",
+  "disclosure.override.cancel": "Cancel",
+  "disclosure.override.close": "Close",
+  "disclosure.override.confirm": "Confirm widening",
+  "disclosure.override.error": "Could not load or save disclosure settings. Reload before trying again.",
+  "disclosure.override.hint": "Choose what this scope may disclose. Inherit follows the policy above it. Changes are recorded in Activity.",
+  "disclosure.override.inherit": "Inherit",
+  "disclosure.override.loading": "Loading disclosure settings…",
+  "disclosure.override.photo": "Photo disclosure",
+  "disclosure.override.reload": "Reload",
+  "disclosure.override.resolution": "Library: {library} · Inherited: {inherited} · Resolved: {resolved}",
+  "disclosure.override.widen": "Widen {field} from {from} to {to}? More of this field may leave the library. This change is recorded in Activity.",
   "disclosure.pinned": "Always private",
   "disclosure.pinned.hint": "These never cross any boundary and no setting can change that.",
   "disclosure.preview.blocked": "This export cannot leave while an original or retained source sidecar contains a withheld field. Include it for this export, choose Metadata: Edits or None to omit source sidecars, or export Baked.",
@@ -1352,6 +1365,8 @@ interface InterpolatedMessageArguments {
   "custody.state.unavailable": { "provider": MessageValue };
   "custody.state.wrongAccount": { "account": MessageValue; "provider": MessageValue };
   "disclosure.classFor": { "field": MessageValue };
+  "disclosure.override.resolution": { "inherited": MessageValue; "library": MessageValue; "resolved": MessageValue };
+  "disclosure.override.widen": { "field": MessageValue; "from": MessageValue; "to": MessageValue };
   "disclosure.preview.blocked.announce": { "count": number; "fields": MessageValue };
   "disclosure.preview.crosses": { "disclosed": number; "present": MessageValue };
   "disclosure.preview.embedded": { "fields": MessageValue };
