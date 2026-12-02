@@ -4,7 +4,7 @@ const AUTH_TAG_BYTES = 16;
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import type { EnvelopeKey, KeyResolver } from './envelope.js';
+import type { EnvelopeKey, KeyResolver, EnvelopeReference } from './envelope.js';
 import type { LibraryCustodyState } from '../../shared/library/custody.js';
 import type { KeyKind, KeyOrigin } from '../../shared/keyring/types.js';
 import { installedLibraryMasterBackup, rememberOpenedMaster, type LibraryMasterBackup } from './library-master-port.js';
@@ -314,7 +314,9 @@ export class KeyStore {
   }
 
   private envelopeKey(id: number, key: Buffer): EnvelopeKey {
-    return { id, key, reserveNoncePrefix: () => this.reserveNoncePrefix(id) };
+    const record = this.records.find((candidate) => candidate.id === id);
+    const reference = record?.keyRef === undefined ? undefined : { keyRef: record.keyRef, version: record.version ?? 1 };
+    return { id, key, reference, reserveNoncePrefix: () => this.reserveNoncePrefix(id) };
   }
 
   private reserveNoncePrefix(keyId: number): Buffer {
@@ -373,7 +375,14 @@ export class KeyStore {
 
   /** Resolver for decrypt streams — retired keys keep decrypting. */
   resolver(): KeyResolver {
-    return (keyId) => this.keys.get(keyId);
+    return Object.assign((keyId: number) => this.keys.get(keyId), {
+      byReference: (reference: EnvelopeReference) => {
+        const records = this.records.filter((entry) => entry.keyRef === reference.keyRef && (entry.version ?? 1) === reference.version);
+        const record = records.length === 1 ? records[0] : undefined;
+        const key = record === undefined ? undefined : this.keys.get(record.id);
+        return record === undefined || key === undefined ? undefined : { id: record.id, key };
+      },
+    });
   }
 
   /** Rotation scaffold: new writes pick up KEY #N+1; no re-encrypt sweep (ADR-0004 v1). */
