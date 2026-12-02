@@ -4,7 +4,7 @@ const AUTH_TAG_BYTES = 16;
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import type { EnvelopeKey, KeyResolver } from './envelope.js';
+import type { EnvelopeKey, KeyResolver, EnvelopeReference } from './envelope.js';
 import type { LibraryCustodyState } from '../../shared/library/custody.js';
 import type { KeyKind, KeyOrigin } from '../../shared/keyring/types.js';
 import { installedLibraryMasterBackup, rememberOpenedMaster, type LibraryMasterBackup } from './library-master-port.js';
@@ -89,6 +89,11 @@ export interface WrappedKeyRecord extends KeyDisplay {
   readonly wrappedKey: string;
   /** Exclusive high-water mark for durably reserved 64-bit envelope prefixes. */
   readonly nonceHighWater?: string | undefined;
+}
+
+/** Import does not transfer the source device's nonce reservation history. */
+function hasSealingAuthority(record: KeyDisplay): boolean {
+  return record.status !== 'held' && (record.origin === undefined || record.origin === 'local');
 }
 
 export interface KeysFile {
@@ -267,13 +272,14 @@ export class KeyStore {
         parseNonceHighWater(record.nonceHighWater, record.id);
         return record;
       }
+      if (!hasSealingAuthority(record)) return record;
       migratedNonceState = true;
       return { ...record, nonceHighWater: legacyNonceStart().toString() };
     });
     const store = new KeyStore(options, masterKey, records, new Map());
     for (const record of records) {
       store.keys.set(record.id, unwrapKey(masterKey, record.id, record.wrappedKey));
-      store.nextNonceByKey.set(record.id, parseNonceHighWater(record.nonceHighWater ?? '0', record.id));
+      if (hasSealingAuthority(record)) store.nextNonceByKey.set(record.id, parseNonceHighWater(record.nonceHighWater ?? '0', record.id));
     }
     if (isFirstRun) {
       store.createKey();
@@ -314,7 +320,10 @@ export class KeyStore {
   }
 
   private envelopeKey(id: number, key: Buffer): EnvelopeKey {
-    return { id, key, reserveNoncePrefix: () => this.reserveNoncePrefix(id) };
+    const record = this.records.find((candidate) => candidate.id === id);
+    if (record === undefined || !hasSealingAuthority(record)) throw new KeyCustodyError('key has read-only imported custody');
+    const reference = record.keyRef === undefined ? undefined : { keyRef: record.keyRef, version: record.version ?? 1 };
+    return { id, key, reference, reserveNoncePrefix: () => this.reserveNoncePrefix(id) };
   }
 
   private reserveNoncePrefix(keyId: number): Buffer {
@@ -329,6 +338,7 @@ export class KeyStore {
     if (record === undefined) {
       throw new KeyCustodyError(`key ${String(keyId)} has no custody record`);
     }
+    if (!hasSealingAuthority(record)) throw new KeyCustodyError('key has read-only imported custody');
     const highWater = parseNonceHighWater(record.nonceHighWater ?? '0', keyId);
     if (next >= highWater) {
       const reservedUntil = next + NONCE_RESERVATION_SIZE > NONCE_PREFIX_LIMIT ? NONCE_PREFIX_LIMIT : next + NONCE_RESERVATION_SIZE;
@@ -367,13 +377,21 @@ export class KeyStore {
   /** Journaled unprotect may repair shared custody or resume a prior copy
    * generation. Preserve its durable nonce allocator, including retired keys. */
   migrationKey(id: number): EnvelopeKey | undefined {
+    const record = this.records.find((candidate) => candidate.id === id);
     const key = this.keys.get(id);
-    return key === undefined ? undefined : this.envelopeKey(id, key);
+    return key === undefined || record === undefined || !hasSealingAuthority(record) ? undefined : this.envelopeKey(id, key);
   }
 
   /** Resolver for decrypt streams — retired keys keep decrypting. */
   resolver(): KeyResolver {
-    return (keyId) => this.keys.get(keyId);
+    return Object.assign((keyId: number) => this.keys.get(keyId), {
+      byReference: (reference: EnvelopeReference) => {
+        const records = this.records.filter((entry) => entry.keyRef === reference.keyRef && (entry.version ?? 1) === reference.version);
+        const record = records.length === 1 ? records[0] : undefined;
+        const key = record === undefined ? undefined : this.keys.get(record.id);
+        return record === undefined || key === undefined ? undefined : { id: record.id, key };
+      },
+    });
   }
 
   /** Rotation scaffold: new writes pick up KEY #N+1; no re-encrypt sweep (ADR-0004 v1). */
@@ -420,12 +438,10 @@ export class KeyStore {
       createdAt: (this.options.now?.() ?? new Date()).toISOString(),
       status: 'held',
       wrappedKey: wrapKey(this.masterKey, id, keyBytes),
-      nonceHighWater: '0',
       ...facts,
     };
     this.records = [...this.records, record].sort((left, right) => left.id - right.id);
     this.keys.set(id, Buffer.from(keyBytes));
-    this.nextNonceByKey.set(id, 0n);
     this.persist();
     return 'imported';
   }

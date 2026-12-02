@@ -6,6 +6,8 @@ import type BetterSqlite3 from 'better-sqlite3-multiple-ciphers';
 import { KEY_FILE_LENGTH, KeyFileError } from './key-file.js';
 import type { BlobStore } from '../blobs/blob-store.js';
 import { queryAll } from '../db/sql.js';
+import { KeyringRepository } from '../db/keyring-repository.js';
+import type { EnvelopeReference } from './envelope.js';
 
 // Pure-Node halves of the keyring wiring (#517), kept apart from the
 // Electron pickers so node:test exercises them against a real blob store.
@@ -53,7 +55,11 @@ export async function probeKeyAgainstStore(
   keyId: number,
   key: Buffer,
 ): Promise<boolean> {
-  const resolveKey = (candidate: number): Buffer | undefined => (candidate === keyId ? key : undefined);
+  const row = new KeyringRepository(db).get(keyId);
+  const resolveKey = Object.assign((candidate: number): Buffer | undefined => (candidate === keyId ? key : undefined), {
+    byReference: (reference: EnvelopeReference) =>
+      row?.keyRef === reference.keyRef && row.version === reference.version ? { id: keyId, key } : undefined,
+  });
   for (const row of probeCandidates(db, keyId)) {
     const openers = [
       () => blobStore.getThumbStream(row.derivative_key, 'thumb', resolveKey, row.id),

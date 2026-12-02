@@ -198,3 +198,58 @@ exercises native routing, offscreen and mixed targets, stale responses, key-retu
 refresh, and both pill layouts; `tests/main/application-menu-model.test.ts`
 checks native enablement and metadata availability. Storybook
 `SelectionPill.stories.tsx` → `LockedSelection` covers the browser controls.
+
+## Self-describing envelope identity (#1131)
+
+Ordinary envelopes written with registry-backed library keys carry a 16-byte
+key reference and a 16-bit key version, rather than a numeric local key ID.
+The reader accepts v1 and v2; keyring adoption switches new writes to v2 without
+rewriting old objects. Per-album protected envelopes retain their isolated
+format. Older application binaries cannot read newly written v2 envelopes.
+
+1. Open a pre-keyring library, then import an original with a companion and
+   generate its previews. After keyring reconciliation, new ordinary envelopes
+   use v2. Existing v1 originals/previews/companions still open. Exclude a photo
+   from backup and scrub: v2 custody is healthy, not falsely malformed.
+2. Rotate the write key and import an identical original/companion again.
+   Stored ciphertext remains unchanged and custody references the actual older
+   sealing key. Export/import that retired key through the normal ceremony;
+   the object validates by reference. Removing it locks the object; reopening
+   restores access only after authorized key import.
+3. Back up and restore the mixed-format library. Manifests, originals, sidecars
+   and previews decrypt; verified retained-key records name the authenticating
+   local key. Protect/unprotect preserves existing shared ordinary custody and
+   correctly verifies copies written with a reference-backed key.
+4. Automated cross-ID evidence imports the same reference/material under local
+   ID 17 while source ID 1 resolves to unrelated material. Original and sidecar
+   reads and restored/unprotect custody still resolve ID 17 without rewriting
+   the ciphertext. Unknown references/versions, modified identity/nonce/context,
+   truncated headers and oversized chunk lengths fail closed. Lock/removal
+   revokes a resolver obtained before the transition.
+
+Automated evidence: `tests/crypto/envelope.test.ts` (including a frozen v1
+fixture), `tests/crypto/envelope-reference-custody.test.ts`,
+`tests/crypto/keyring-service.test.ts`, `tests/backup/recovery-bootstrap.test.ts`,
+`tests/backup/restore-discovery.test.ts`, `tests/backup/restore-engine.test.ts`,
+and `tests/backup/local-custody-integrity.test.ts`. The cross-ID case is an
+executed integration test, not a claim that ordinary restore renumbers keys.
+
+### Imported-key writes and companion accounting (#1131 review)
+
+Importing a key does not import a safe nonce allocator. With an original sealed
+by that key in another library, import its key under a different local ID and
+protect one of its shared siblings. Returning the protected sibling may reuse
+an existing ordinary envelope, but if that envelope is missing, repair must
+refuse instead of sealing with the imported key. Protected bytes and metadata
+remain recoverable, and reopening the library does not grant write authority.
+Locally minted retired keys still support nonce-safe repair.
+
+A source or already-staged companion that authenticates with a different key
+than its manifest row must not be entered under that row. Restore redownloads a
+mismatched staged file and records only a correctly authenticated copy; a
+mismatched remote companion is reported NOT FOUND. Verify key-removal usage
+counts include the retained companion under its actual key.
+
+Executed regressions: `tests/crypto/imported-key-repair.test.ts` and
+`tests/backup/restore-companion-custody.test.ts` use real custody and restore
+paths; the latter includes a forged completed-sidecar checkpoint.

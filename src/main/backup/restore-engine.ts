@@ -1,4 +1,5 @@
-import { deleteUnownedRestoredOriginal, pruneUnverifiedCompletedBlobs, verifyRestoredCustody } from './restore-key-custody.js';
+import { keyResolverForId } from '../crypto/envelope-key-resolver.js';
+import * as custody from './restore-key-custody.js';
 import { sidecarOwnerOf } from '../../shared/library/sidecar-files.js';
 import { isDeepStrictEqual } from 'node:util';
 import { existsSync } from 'node:fs';
@@ -13,7 +14,6 @@ import { ProtectedBlobStore, ProtectedBlobStoreError } from '../blobs/protected-
 import { KeyStore, type SafeStorageLike } from '../crypto/keystore.js';
 import { rememberOpenedMaster } from '../crypto/library-master-port.js';
 import { installRecoveredMaster } from '../crypto/recovery.js';
-import { createDecryptStream } from '../crypto/envelope.js';
 import { openLibraryDatabase } from '../db/database.js';
 import { PhotosRepository } from '../db/photos-repository.js';
 import { boardsSnapshot, restoreBoards } from '../db/board-repository.js';
@@ -268,7 +268,7 @@ export class RestoreEngine {
         const stream = await this.deps.provider.getStream(sidecar.blobPath);
         const buf = await buffer(signal === undefined ? stream : addAbortSignal(signal, stream));
         addObjectFingerprint(fingerprints, sidecar.blobPath, buf);
-        const decrypt = createDecryptStream(discovery.resolveKey, { photoId: `sidecar:${sidecarOwnerOf(sidecar)}` });
+        const decrypt = custody.createCompanionDecryptStream(discovery.resolveKey, sidecar);
         const readable = Readable.from([buf]);
         try {
           for await (const _ of readable.pipe(decrypt)) {
@@ -509,7 +509,7 @@ export class RestoreEngine {
         completed.delete(entry.id);
         continue;
       }
-      if (!(await store.verifySidecar(ownerId, entry.sidecar.hash, discovery.resolveKey))) {
+      if (!(await store.verifySidecar(ownerId, entry.sidecar.hash, keyResolverForId(discovery.resolveKey, entry.sidecar.keyId)))) {
         completed.delete(entry.id);
         await store.deleteSidecar(ownerId, entry.sidecar.hash);
       }
@@ -527,7 +527,7 @@ export class RestoreEngine {
           sidecarOwnerOf(entry.sidecar),
           entry.sidecar.hash,
           signal === undefined ? remoteStream : addAbortSignal(signal, remoteStream),
-          discovery.resolveKey,
+          keyResolverForId(discovery.resolveKey, entry.sidecar.keyId),
         );
       } catch (error) {
         if (missing !== null && (error instanceof BlobStoreError || (error instanceof ProviderError && error.kind === 'not-found'))) {
@@ -637,7 +637,7 @@ export class RestoreEngine {
     const carried = blobPhotos(candidate.manifest.photos);
     const manifestIds = new Set(carried.map((photo) => photo.id));
     const completed = new Set(checkpoint.completedBlobIds.filter((id) => manifestIds.has(id)));
-    await pruneUnverifiedCompletedBlobs(store, discovery.resolveKey, carried, completed);
+    await custody.pruneUnverifiedCompletedBlobs(store, discovery.resolveKey, carried, completed);
     checkpoint = { ...checkpoint, completedBlobIds: [...completed] };
     await saveCheckpoint(paths, checkpoint);
     const remote = new Map((await this.deps.provider.list('blobs', signal)).map((entry) => [entry.path, entry]));
@@ -684,7 +684,7 @@ export class RestoreEngine {
             photoId: photo.id,
             reason: error instanceof BlobStoreError ? 'failed-verification' : 'not-found',
           });
-          await deleteUnownedRestoredOriginal(store, discovery.resolveKey, carried, completed, photo.contentHash);
+          await custody.deleteUnownedRestoredOriginal(store, discovery.resolveKey, carried, completed, photo.contentHash);
           continue;
         }
         if (error instanceof BlobStoreError) throw new RestoreError('corrupt', error.message);
@@ -854,7 +854,8 @@ export class RestoreEngine {
         boards: boardsSnapshot(db),
       };
       if (!isDeepStrictEqual(actual, expected)) throw new RestoreError('corrupt', 'rebuilt catalog does not match the verified projection');
-      await verifyRestoredCustody(db, store, discovery.resolveKey, recoveredKeys, blobPhotos(candidate.manifest.photos), skip);
+      await custody.verifyRestoredCustody(db, store, discovery.resolveKey, recoveredKeys, blobPhotos(candidate.manifest.photos), skip);
+      await custody.verifyRestoredCompanions(store, discovery.resolveKey, candidate.manifest, missingPaths);
       if (candidate.manifest.schema !== 2) {
         const protectedRepo = new ProtectedRecoveryRepository(db);
         const protectedExpected = {

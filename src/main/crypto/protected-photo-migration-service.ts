@@ -23,6 +23,7 @@ import type {
   ProtectedPhotoMigrationRepository,
 } from '../db/protected-photo-migration-repository.js';
 import type { EnvelopeKey, KeyResolver } from './envelope.js';
+import { withEnvelopeKey } from './envelope-key-resolver.js';
 import {
   openProtectedPhotoMetadata,
   sealProtectedPhotoMetadata,
@@ -426,7 +427,7 @@ export class ProtectedPhotoMigrationService {
         const targetKey = authority.targetLibraryKey;
         if (targetKey === undefined) throw new ProtectedPhotoMigrationServiceError('ordinary library write authority is required');
         const fallback = authority.libraryResolver;
-        const resolver: KeyResolver = (keyId) => (keyId === targetKey.id ? targetKey.key : fallback?.(keyId));
+        const resolver = withEnvelopeKey(targetKey, fallback);
         const authenticatedKeyId = await verifyUnprotectOriginal(this.options.ordinaryBlobs, item, itemLayout, resolver);
         // Pre-53 journals did not persist the copy generation. Recover it from
         // authenticated custody rather than relabel it with today's active key.
@@ -514,7 +515,11 @@ export class ProtectedPhotoMigrationService {
           ? {
               sidecars: metadata.sidecars.map((sidecar) => ({
                 ...sidecar,
-                keyId: this.options.ordinaryBlobs.sidecarKeyId(itemLayout.ownerPhotoId, sidecar.contentHash),
+                keyId: this.options.ordinaryBlobs.sidecarKeyId(
+                  itemLayout.ownerPhotoId,
+                  sidecar.contentHash,
+                  withEnvelopeKey(targetKey, authority.libraryResolver),
+                ),
               })),
             }
           : {}),

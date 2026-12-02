@@ -624,6 +624,10 @@
           "type": "unit-dom",
           "paths": [
             "tests/crypto/keyring-service.test.ts",
+            "tests/crypto/envelope.test.ts",
+            "tests/crypto/envelope-reference-custody.test.ts",
+            "tests/crypto/imported-key-repair.test.ts",
+            "tests/backup/restore-companion-custody.test.ts",
             "tests/crypto/key-file.test.ts",
             "tests/db/keyring.test.ts",
             "tests/backup/keyring-manifest.test.ts"
