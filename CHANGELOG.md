@@ -1,5 +1,12 @@
 # photos
 
+## 0.78.0
+
+### Minor Changes
+
+- 35d38c8: Write registry-backed encrypted objects with authenticated key references and versions, while preserving legacy envelope reads and custody through restore and key rotation.
+- b284568: Add album and per-photo disclosure controls with inherited classifications and explicit widening confirmation.
+
 ## 0.77.0
 
 ### Minor Changes
