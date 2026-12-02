@@ -257,6 +257,9 @@
   "commands.album.delete": {
     "defaultMessage": "Delete album…"
   },
+  "commands.album.disclosure": {
+    "defaultMessage": "Disclosure…"
+  },
   "commands.album.duplicate": {
     "defaultMessage": "Duplicate"
   },
@@ -811,6 +814,42 @@
   },
   "disclosure.hint": {
     "defaultMessage": "What each field may leave the library as. Private never leaves; Shared may go to a named recipient (a folder you choose, Apple Photos, a keyed provider); Public may go to an unauthenticated destination. Local search and filtering never need a field to be shared."
+  },
+  "disclosure.override.album": {
+    "defaultMessage": "Album disclosure"
+  },
+  "disclosure.override.cancel": {
+    "defaultMessage": "Cancel"
+  },
+  "disclosure.override.close": {
+    "defaultMessage": "Close"
+  },
+  "disclosure.override.confirm": {
+    "defaultMessage": "Confirm widening"
+  },
+  "disclosure.override.error": {
+    "defaultMessage": "Could not load or save disclosure settings. Reload before trying again."
+  },
+  "disclosure.override.hint": {
+    "defaultMessage": "Choose what this scope may disclose. Inherit follows the policy above it. Changes are recorded in Activity."
+  },
+  "disclosure.override.inherit": {
+    "defaultMessage": "Inherit"
+  },
+  "disclosure.override.loading": {
+    "defaultMessage": "Loading disclosure settings…"
+  },
+  "disclosure.override.photo": {
+    "defaultMessage": "Photo disclosure"
+  },
+  "disclosure.override.reload": {
+    "defaultMessage": "Reload"
+  },
+  "disclosure.override.resolution": {
+    "defaultMessage": "Library: {library} · Inherited: {inherited} · Resolved: {resolved}"
+  },
+  "disclosure.override.widen": {
+    "defaultMessage": "Widen {field} from {from} to {to}? More of this field may leave the library. This change is recorded in Activity."
   },
   "disclosure.pinned": {
     "defaultMessage": "Always private"

@@ -87,6 +87,7 @@ export function useCommandDispatcher(
         case 'album.folder.newInside':
         case 'album.folder.newAlbumInside':
         case 'album.move':
+        case 'album.disclosure':
         case 'album.tags':
         case 'album.visibility.inherit':
         case 'album.smart.new':

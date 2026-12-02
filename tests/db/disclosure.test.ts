@@ -9,6 +9,7 @@ import sharp from 'sharp';
 import { ExportEngine, writeFileCleanly } from '../../src/main/export/export-engine.js';
 import { transcodeToJpeg } from '../../src/main/export/transcode.js';
 import { sampleJpeg } from '../../src/main/library/seed.js';
+import { extractMetadata } from '../../src/main/import/exif.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -318,12 +319,15 @@ test('scope overrides withhold album titles and permit original GPS for only the
   t.after(() => f.db.close());
   run(f.db, "UPDATE photos SET user_title = 'Private album title' WHERE id = 'P1'");
   f.service.setOverride('collection', 'A1', 'title', 'private');
+  run(f.db, "UPDATE photos SET gps_lat = 52.37, gps_lon = 4.9 WHERE id = 'P1'");
   const bytes = await sharp(sampleJpeg(0))
     .withExifMerge({
       IFD3: { GPSLatitudeRef: 'N', GPSLatitude: '52/1 22/1 12/1', GPSLongitudeRef: 'E', GPSLongitude: '4/1 54/1 0/1' },
     })
     .toBuffer();
-  assert.ok((await sharp(bytes).metadata()).exif, 'fixture contains embedded EXIF');
+  const metadata = await extractMetadata(bytes, 'jpeg');
+  assert.equal(metadata.gpsLat, 52.37, 'fixture contains actual GPS');
+  assert.equal(metadata.gpsLon, 4.9);
   const destination = mkdtempSync(join(tmpdir(), 'overlook-scoped-export-'));
   const engine = new ExportEngine({
     repo: f.photos,
@@ -331,8 +335,8 @@ test('scope overrides withhold album titles and permit original GPS for only the
     resolveKey: () => randomBytes(32),
     disclosure: (id, intent) => f.service.plan(id, 'export', intent.destination, intent.operation),
     writeFile: writeFileCleanly,
-    exists: async () => false,
-    freeBytes: async () => Number.MAX_SAFE_INTEGER,
+    exists: () => Promise.resolve(false),
+    freeBytes: () => Promise.resolve(Number.MAX_SAFE_INTEGER),
     joinPath: join,
     transcodeJpeg: transcodeToJpeg,
     bufferStream: buffer,
@@ -350,6 +354,7 @@ test('scope overrides withhold album titles and permit original GPS for only the
   const widened = await engine.exportPhotos(['P2'], destination);
   assert.equal(widened.exported, 1);
   assert.deepEqual(readFileSync(join(destination, 'P2.JPG')), bytes, 'authorized original retains its GPS bytes');
+  await assert.rejects(engine.exportPhotos(['P1'], destination), /disclosure: location/u, 'GPS-bearing sibling still refuses originals');
   assert.equal(f.service.plan('P1', 'export').disclosed.includes('location'), false, 'sibling remains private');
   assert.ok(
     f.activity

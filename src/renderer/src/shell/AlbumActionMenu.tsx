@@ -23,6 +23,7 @@ export interface AlbumActionMenuProps {
   readonly onNewAlbumInside?: (() => void) | undefined;
   readonly onNewFolderInside?: (() => void) | undefined;
   readonly onMove?: (() => void) | undefined;
+  readonly onDisclosure?: (() => void) | undefined;
   readonly onTags?: (() => void) | undefined;
   /** Smart Albums (#514): edit the saved query, or copy it beside the original. */
   readonly onEditSmart?: (() => void) | undefined;
@@ -47,6 +48,7 @@ export function AlbumActionMenu({
   onNewAlbumInside,
   onNewFolderInside,
   onMove,
+  onDisclosure,
   onTags,
   onEditSmart,
   onDuplicate,
@@ -220,6 +222,15 @@ export function AlbumActionMenu({
         ...smartItems,
         ...structureItems,
         ...visibilityItems,
+        ...(onDisclosure === undefined || folder || smart
+          ? []
+          : [
+              {
+                id: 'album.disclosure',
+                label: intl.formatMessage(commandById('album.disclosure').label),
+                action: onDisclosure,
+              },
+            ]),
         {
           id: 'album.rename',
           label: folder

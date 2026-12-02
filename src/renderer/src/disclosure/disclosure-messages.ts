@@ -6,6 +6,30 @@ import type { DisclosureClass, DisclosureField } from '../../../shared/disclosur
 // section and the pre-crossing preview.
 
 export const disclosureMessages = defineMessages({
+  inherit: { id: 'disclosure.override.inherit', defaultMessage: 'Inherit' },
+  scopePhoto: { id: 'disclosure.override.photo', defaultMessage: 'Photo disclosure' },
+  scopeAlbum: { id: 'disclosure.override.album', defaultMessage: 'Album disclosure' },
+  scopeHint: {
+    id: 'disclosure.override.hint',
+    defaultMessage: 'Choose what this scope may disclose. Inherit follows the policy above it. Changes are recorded in Activity.',
+  },
+  scopeLoading: { id: 'disclosure.override.loading', defaultMessage: 'Loading disclosure settings…' },
+  scopeError: {
+    id: 'disclosure.override.error',
+    defaultMessage: 'Could not load or save disclosure settings. Reload before trying again.',
+  },
+  scopeReload: { id: 'disclosure.override.reload', defaultMessage: 'Reload' },
+  scopeResolution: {
+    id: 'disclosure.override.resolution',
+    defaultMessage: 'Library: {library} · Inherited: {inherited} · Resolved: {resolved}',
+  },
+  scopeWiden: {
+    id: 'disclosure.override.widen',
+    defaultMessage: 'Widen {field} from {from} to {to}? More of this field may leave the library. This change is recorded in Activity.',
+  },
+  scopeConfirm: { id: 'disclosure.override.confirm', defaultMessage: 'Confirm widening' },
+  scopeCancel: { id: 'disclosure.override.cancel', defaultMessage: 'Cancel' },
+  scopeClose: { id: 'disclosure.override.close', defaultMessage: 'Close' },
   heading: { id: 'disclosure.heading', defaultMessage: 'Disclosure' },
   hint: {
     id: 'disclosure.hint',

@@ -11,6 +11,7 @@ import { ProgressBar } from '../components/ProgressBar';
 import { Tooltip } from '../components/Tooltip';
 import { EMPTY_PREDICATE } from '../../../shared/library/smart-album.js';
 import { useAppState, useAppDispatch } from '../state/app-state-context';
+import { AlbumDisclosureDialog } from '../disclosure/DisclosureOverrides.js';
 import { AlbumActionMenu } from './AlbumActionMenu';
 import { DeleteAlbumDialog, RenameAlbumDialog } from './AlbumDialogs';
 import { AlbumTagsDialog, DeleteFolderDialog, MoveAlbumDialog, NewCollectionDialog } from './AlbumFolderDialogs';
@@ -138,7 +139,8 @@ type CollectionDialog =
   | { readonly kind: 'rename'; readonly album: AlbumListing }
   | { readonly kind: 'delete'; readonly album: AlbumListing }
   | { readonly kind: 'move'; readonly album: AlbumListing }
-  | { readonly kind: 'tags'; readonly album: AlbumListing };
+  | { readonly kind: 'tags'; readonly album: AlbumListing }
+  | { readonly kind: 'disclosure'; readonly album: AlbumListing };
 
 // The 216px navigation rail (#80) per the design's Sidebar.jsx. Album
 // creation and management are keyboard-accessible here; the backup card
@@ -529,6 +531,10 @@ export function Sidebar({
                 }
               : undefined
           }
+          onDisclosure={() => {
+            setAlbumMenu(null);
+            setDialog({ kind: 'disclosure', album: albumMenu.album });
+          }}
           onTags={() => {
             setAlbumMenu(null);
             setDialog({ kind: 'tags', album: albumMenu.album });
@@ -613,6 +619,7 @@ export function Sidebar({
           }}
         />
       ) : null}
+      {dialog?.kind === 'disclosure' ? <AlbumDisclosureDialog key={dialog.album.id} id={dialog.album.id} onClose={closeDialog} /> : null}
       {dialog?.kind === 'tags' ? (
         <AlbumTagsDialog
           key={dialog.album.id}
