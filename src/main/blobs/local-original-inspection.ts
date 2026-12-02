@@ -1,6 +1,6 @@
 import { open } from 'node:fs/promises';
 
-import { ENVELOPE_FORMAT_VERSION, EnvelopeError } from '../crypto/envelope.js';
+import { MAX_ENVELOPE_HEADER_BYTES, ENVELOPE_CHUNK_PREFIX_BYTES, parseEnvelopeHeader, EnvelopeError } from '../crypto/envelope-header.js';
 
 export interface LocalOriginalInspection {
   readonly bytes: number;
@@ -13,12 +13,13 @@ export async function inspectLocalOriginal(path: string): Promise<LocalOriginalI
   const file = await open(path, 'r');
   try {
     const info = await file.stat({ bigint: true });
-    const header = Buffer.alloc(17);
+    const header = Buffer.alloc(MAX_ENVELOPE_HEADER_BYTES);
     if (!info.isFile() || info.size < 42n || info.size > BigInt(Number.MAX_SAFE_INTEGER)) {
       throw new EnvelopeError('local original is not a complete envelope');
     }
     const { bytesRead } = await file.read(header, 0, header.length, 0);
-    if (bytesRead !== header.length || header.subarray(0, 4).toString('ascii') !== 'OVLK' || header[4] !== ENVELOPE_FORMAT_VERSION) {
+    const parsed = parseEnvelopeHeader(header.subarray(0, bytesRead));
+    if (parsed === null || info.size < BigInt(parsed.length + ENVELOPE_CHUNK_PREFIX_BYTES)) {
       throw new EnvelopeError('local original has an invalid envelope header');
     }
     return {

@@ -167,3 +167,32 @@ hardening required by the accepted-deviation note above.
   64-bit space before its first new envelope. This preserves the negligible
   one-time collision risk against its historical random prefixes, then removes
   birthday growth for every subsequent write. Fresh keys begin at zero.
+
+## Reference envelope implementation (#1131)
+
+ADR-0032 §2 extends key identity to `(key_ref, version)`. Registry-backed
+library keys now write this v2 header:
+
+`OVLK | format=2 u8 | key_ref 16 bytes | key version u16be | nonce prefix 8 bytes`
+
+The 31-byte header replaces v1's numeric key ID; chunk framing and the persisted
+nonce allocator are unchanged. Every v2 chunk authenticates a binary domain
+separator, the length-prefixed photo context, `OVLK`/format/reference/version,
+chunk index, flags and total count. Key versions
+are 1–65535; malformed or unknown identities fail closed without numeric lookup.
+V1 readers retain their original AAD contract. Both formats remain readable;
+there is no ciphertext rewrite sweep, and older binaries cannot read v2.
+
+The existing keyring reconciliation adopts persisted registry facts before
+ordinary writes. Keys without registry facts retain v1 until adoption. Isolated
+protected-album envelope keys are outside the library keyring and keep their
+existing domain format; this does not expand protected-domain custody.
+
+Reference lookup is library-scoped and observes key removal and lock release.
+Recovery and unprotect resolver wrappers preserve it and record the actual
+local registry ID that authenticated an object. Blob deduplication retains the
+existing ciphertext and resolves its header identity to that ID, including
+retired/absent registry rows; an unavailable mapping refuses the write. Local
+custody inspection admits either complete header and still requires authenticated
+hash verification before reporting health. Neither the header nor its key
+reference is exposed as renderer metadata or recorded in Activity.

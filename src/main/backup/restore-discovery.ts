@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { addAbortSignal, Readable } from 'node:stream';
 
 import { createDecryptStream, type KeyResolver } from '../crypto/envelope.js';
+import { observeKeyResolver } from '../crypto/envelope-key-resolver.js';
 import { MIGRATIONS } from '../db/migrations.js';
 import { parseBackupManifest, type RestorableBackupManifest } from './backup-manifest.js';
 import { blobPhotos } from './backup-manifest-coverage.js';
@@ -113,12 +114,14 @@ async function openCandidate(
   if (expectedSha256 !== undefined && sealedSha256 !== expectedSha256) {
     throw new RestoreError('corrupt', `${entry.path} does not match its authenticated recovery-bootstrap digest`);
   }
-  let unavailableKeyId: number | null = null;
-  const trackedResolver: KeyResolver = (keyId) => {
-    const key = resolveKey(keyId);
-    if (key === undefined) unavailableKeyId = keyId;
-    return key;
-  };
+  let unavailableKey = false;
+  let unavailableKeyId: number | undefined;
+  const trackedResolver = observeKeyResolver(resolveKey, (id, available) => {
+    if (!available) {
+      unavailableKey = true;
+      unavailableKeyId = id;
+    }
+  });
   let plaintext: Buffer;
   try {
     plaintext = await readLimited(
@@ -127,8 +130,13 @@ async function openCandidate(
       signal,
     );
   } catch (error) {
-    if (unavailableKeyId !== null) {
-      throw new RestoreError('wrong-key', `manifest key ${String(unavailableKeyId)} is unavailable`);
+    if (unavailableKey) {
+      throw new RestoreError(
+        'wrong-key',
+        unavailableKeyId === undefined
+          ? 'manifest key reference is unavailable'
+          : `manifest key ${String(unavailableKeyId)} is unavailable`,
+      );
     }
     throw error;
   }

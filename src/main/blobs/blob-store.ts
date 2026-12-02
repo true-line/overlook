@@ -7,6 +7,7 @@ import { addAbortSignal, pipeline as composeStreams } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 
 import { createDecryptStream, createEncryptStream } from '../crypto/envelope.js';
+import { MAX_ENVELOPE_HEADER_BYTES, parseEnvelopeHeader, type EnvelopeReference } from '../crypto/envelope-header.js';
 import { syncDirectoryEntry, syncFileData } from '../filesystem/durability.js';
 import type { EnvelopeKey, KeyResolver } from '../crypto/envelope.js';
 import { inspectLocalOriginal, type LocalOriginalInspection } from './local-original-inspection.js';
@@ -32,6 +33,8 @@ export class BlobStoreError extends Error {
 export interface BlobStoreOptions {
   /** Library data directory (ADR-0005 layout root). */
   readonly dataDir: string;
+  /** Registry metadata lookup, including keys absent from local custody. */
+  readonly keyIdForReference?: ((reference: EnvelopeReference) => number | undefined) | undefined;
 }
 
 const HASH_PATTERN = /^[0-9a-f]{64}$/;
@@ -53,16 +56,22 @@ function recursiveEntryPath(entry: { readonly name: string; readonly parentPath:
   return isAbsolute(entry.name) ? entry.name : join(entry.parentPath, entry.name);
 }
 
-/** Reads the key id out of an existing envelope header (magic|ver|keyId). */
-async function readEnvelopeKeyId(path: string): Promise<number> {
+/** Numeric DB custody follows the identity in the bytes, never the current write key. */
+function envelopeKeyId(bytes: Buffer, lookup?: (reference: EnvelopeReference) => number | undefined): number {
+  const header = parseEnvelopeHeader(bytes);
+  if (header === null) throw new BlobStoreError('existing object has an incomplete envelope header');
+  if (header.format === 1) return header.keyId;
+  const id = lookup?.(header.reference);
+  if (id === undefined) throw new BlobStoreError('existing envelope reference is unavailable in the library registry');
+  return id;
+}
+
+async function readEnvelopeKeyId(path: string, lookup: (reference: EnvelopeReference) => number | undefined): Promise<number> {
   const handle = await open(path, 'r');
   try {
-    const header = Buffer.alloc(9);
-    await handle.read(header, 0, 9, 0);
-    if (header.subarray(0, 4).toString('ascii') !== 'OVLK') {
-      throw new BlobStoreError(`existing blob at ${path} is not an Overlook envelope`);
-    }
-    return header.readUInt32BE(5);
+    const header = Buffer.alloc(MAX_ENVELOPE_HEADER_BYTES);
+    const { bytesRead } = await handle.read(header, 0, header.length, 0);
+    return envelopeKeyId(header.subarray(0, bytesRead), lookup);
   } finally {
     await handle.close();
   }
@@ -74,8 +83,10 @@ export class BlobStore {
   private readonly sidecarsDir: string;
   private readonly tmpDir: string;
   private readonly viewCacheDir: string;
+  private readonly keyIdForReference: BlobStoreOptions['keyIdForReference'];
 
   constructor(options: BlobStoreOptions) {
+    this.keyIdForReference = options.keyIdForReference;
     this.blobsDir = join(options.dataDir, 'blobs');
     this.thumbsDir = join(options.dataDir, 'thumbs');
     this.sidecarsDir = join(options.dataDir, 'sidecars');
@@ -180,16 +191,17 @@ export class BlobStore {
 
   /** Reads the envelope key id of an on-disk companion so unprotect commit
    * records the true key when an existing shared sidecar envelope was kept. */
-  sidecarKeyId(photoId: string, contentHash: string): number {
+  sidecarKeyId(photoId: string, contentHash: string, resolver?: KeyResolver): number {
     assertHash(contentHash);
     const path = this.sidecarPath(photoId, contentHash);
     const fd = openSync(path, 'r');
     try {
-      const header = Buffer.alloc(9);
-      if (readSync(fd, header, 0, 9, 0) < 9 || header.subarray(0, 4).toString('ascii') !== 'OVLK') {
-        throw new BlobStoreError(`existing sidecar at ${path} is not an Overlook envelope`);
-      }
-      return header.readUInt32BE(5);
+      const header = Buffer.alloc(MAX_ENVELOPE_HEADER_BYTES);
+      const bytesRead = readSync(fd, header, 0, header.length, 0);
+      return envelopeKeyId(
+        header.subarray(0, bytesRead),
+        (reference) => this.keyIdForReference?.(reference) ?? resolver?.byReference?.(reference)?.id,
+      );
     } finally {
       closeSync(fd);
     }
@@ -345,7 +357,16 @@ export class BlobStore {
       } catch (error) {
         if (isErrno(error, 'EEXIST')) {
           await rm(stagePath, { force: true });
-          return { contentHash, keyId: await readEnvelopeKeyId(finalPath), bytes: plainBytes };
+          return {
+            contentHash,
+            keyId: await readEnvelopeKeyId(
+              finalPath,
+              (reference) =>
+                this.keyIdForReference?.(reference) ??
+                (key.reference?.keyRef === reference.keyRef && key.reference.version === reference.version ? key.id : undefined),
+            ),
+            bytes: plainBytes,
+          };
         }
         throw error;
       }

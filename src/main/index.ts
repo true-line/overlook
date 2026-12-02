@@ -16,6 +16,7 @@ import { RecoveryExportReceipt } from './crypto/recovery-export-receipt.js';
 import { pickSafeStorage } from './crypto/safe-storage-runtime.js';
 import { createIntegrityAvailabilityNotifications, createOriginalRecoveryNotification } from './db/original-availability.js';
 import { openLibraryDatabase } from './db/database.js';
+import { KeyringRepository } from './db/keyring-repository.js';
 import { PhotosRepository, verifyInAllPhotosAsync, verifySearchIndexAsync } from './db/photos-repository.js';
 import type { FullService } from './fullres/full-service.js';
 import { createFullRuntime } from './fullres/full-runtime.js';
@@ -130,7 +131,8 @@ function getLibraryService(): LibraryService {
     const db = openLibraryDatabase({ path: path.join(dataDir, 'library.db'), dbKey });
     registryRuntime.markOpened();
     refreshCustodyHints(db, registryRuntime);
-    const store = new BlobStore({ dataDir });
+    const keyRegistry = new KeyringRepository(db);
+    const store = new BlobStore({ dataDir, keyIdForReference: (reference) => keyRegistry.byRef(reference.keyRef, reference.version)?.id });
     const blobStoreReady = store.init();
     keyringService = createKeyringService({
       ...{ db, keyStore, blobStore: store, harnessEnv, libraryChanged: applicationEvents.libraryChanged },

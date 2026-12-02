@@ -266,9 +266,11 @@ describe('restore discovery (#288)', () => {
     const rotated = w.keyStore.rotate();
     await put(w.provider, 'manifest/gen-2.ovlk', await sealManifest(manifest(rotated.id), w.keyStore));
 
+    // V2 names the unavailable reference, not source-local numeric ID 2.
     await assert.rejects(
       discoverRestore(w.provider, w.masterKey),
-      (error: unknown) => error instanceof RestoreError && error.reason === 'wrong-key' && /key 2 is unavailable/u.test(error.message),
+      (error: unknown) =>
+        error instanceof RestoreError && error.reason === 'wrong-key' && /key (?:2|reference) is unavailable/u.test(error.message),
     );
   });
 

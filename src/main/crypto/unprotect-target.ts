@@ -5,6 +5,7 @@ import type { BlobStore } from '../blobs/blob-store.js';
 import type { ProtectedBlobStore } from '../blobs/protected-blob-store.js';
 import { openProtectedPhotoMetadata, type ProtectedPhotoMetadata } from './protected-photo-metadata.js';
 import type { EnvelopeKey, KeyResolver } from './envelope.js';
+import { observeKeyResolver, withEnvelopeKey } from './envelope-key-resolver.js';
 
 export interface UnprotectItemLayout {
   readonly ownerPhotoId: string;
@@ -144,7 +145,7 @@ export async function copyUnprotectTarget(
   fallback: KeyResolver | undefined,
   migrationKey: ((id: number) => EnvelopeKey | undefined) | undefined,
 ): Promise<void> {
-  const resolver: KeyResolver = (id) => (id === activeKey.id ? activeKey.key : fallback?.(id));
+  const resolver = withEnvelopeKey(activeKey, fallback);
   const writeId = item.targetWriteKeyId ?? activeKey.id;
   const writableKey = (id: number) => (id === activeKey.id ? activeKey : migrationKey?.(id));
   const writeKey = writableKey(writeId);
@@ -214,10 +215,9 @@ export async function verifyUnprotectOriginal(
   let authenticatedKeyId: number | undefined;
   const valid = await blobs.verifyOriginal(
     item.targetBlobRef,
-    (id) => {
-      authenticatedKeyId = id;
-      return resolver(id);
-    },
+    observeKeyResolver(resolver, (id, available) => {
+      if (available) authenticatedKeyId = id;
+    }),
     layout.ownerPhotoId,
   );
   if (!valid || authenticatedKeyId === undefined || (expected !== undefined && authenticatedKeyId !== expected)) {

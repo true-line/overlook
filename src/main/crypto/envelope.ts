@@ -46,11 +46,12 @@ export interface EnvelopeContext {
   readonly photoId: string;
 }
 
-/** Returns the wrapped key bytes for a key id, or undefined if unknown. */
+/** Main-memory material and the local custody ID that resolved its identity. */
 export interface ResolvedEnvelopeKey {
   readonly id: number;
   readonly key: Buffer;
 }
+/** Legacy numeric lookup plus reference-only v2 lookup. */
 export interface KeyResolver {
   (keyId: number): Buffer | undefined;
   /** v2 never falls back to a numeric id. */
@@ -76,7 +77,12 @@ function aadFor(context: EnvelopeContext, identity: Buffer, chunkIndex: number, 
   fixed.writeUInt32BE(chunkIndex, 0);
   fixed.writeUInt8(flags, 4);
   fixed.writeUInt32BE(totalChunks, 5);
-  return Buffer.concat([photoId, identity, fixed]);
+  if (identity.length === 4) return Buffer.concat([photoId, identity, fixed]);
+  const contextLength = Buffer.alloc(4);
+  contextLength.writeUInt32BE(photoId.length);
+  // 0xff cannot start a UTF-8 v1 photo context. The length also separates
+  // the variable context from v2 identity, even for adversarial contexts.
+  return Buffer.concat([Buffer.from([0xff, 2]), contextLength, photoId, identity, fixed]);
 }
 
 function sealChunk(

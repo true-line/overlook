@@ -4,6 +4,7 @@ import type { KeyStore } from '../crypto/keystore.js';
 import { RestoreError } from './restore-types.js';
 import type BetterSqlite3 from 'better-sqlite3-multiple-ciphers';
 import type { KeyResolver } from '../crypto/envelope.js';
+import { observeKeyResolver } from '../crypto/envelope-key-resolver.js';
 import { run } from '../db/sql.js';
 
 /** Catalog key metadata can predate or follow the provider envelope. Preserve
@@ -17,10 +18,11 @@ async function verifyRestoredKeyCustody(
   verify: (resolve: KeyResolver) => Promise<boolean>,
 ): Promise<boolean> {
   const used = new Set<number>([previewKeyId]);
-  const valid = await verify((id) => {
-    used.add(id);
-    return resolveKey(id);
-  });
+  const valid = await verify(
+    observeKeyResolver(resolveKey, (id, available) => {
+      if (available && id !== undefined) used.add(id);
+    }),
+  );
   if (!valid) return false;
   db.transaction(() => {
     for (const keyId of used) {

@@ -3,7 +3,7 @@ import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from 'node:cr
 import { z } from 'zod';
 
 import { unwrapStoredKey, type KeyStore, type WrappedKeyRecord } from '../crypto/keystore.js';
-import type { KeyResolver } from '../crypto/envelope.js';
+import type { KeyResolver, EnvelopeReference } from '../crypto/envelope.js';
 
 const MAGIC = Buffer.from('OVRB', 'ascii');
 const FORMAT_VERSION_V1 = 1;
@@ -262,5 +262,12 @@ export function recoveryBootstrapResolver(bootstrap: RecoveryBootstrap, masterKe
       );
     }
   }
-  return (keyId) => keys.get(keyId);
+  return Object.assign((keyId: number) => keys.get(keyId), {
+    byReference: (reference: EnvelopeReference) => {
+      const records = parsed.keys.filter((entry) => entry.keyRef === reference.keyRef && (entry.version ?? 1) === reference.version);
+      const record = records.length === 1 ? records[0] : undefined;
+      const key = record === undefined ? undefined : keys.get(record.id);
+      return record === undefined || key === undefined ? undefined : { id: record.id, key };
+    },
+  });
 }

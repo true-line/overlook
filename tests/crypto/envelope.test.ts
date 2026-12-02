@@ -10,6 +10,7 @@ import {
   createDecryptStream,
   createEncryptStream,
   EnvelopeError,
+  ENVELOPE_FORMAT_VERSION,
   type EnvelopeKey,
   type KeyResolver,
 } from '../../src/main/crypto/envelope.js';
@@ -285,7 +286,7 @@ describe('reference envelope v2 (#1131)', () => {
   test('carries only the reference/version and reads under a different local numeric id', async () => {
     const plaintext = randomBytes(2049);
     const sealed = await encrypt(plaintext, key);
-    assert.equal(sealed[4], 2);
+    assert.equal(sealed[4], ENVELOPE_FORMAT_VERSION);
     assert.equal(sealed.subarray(5, 21).toString('hex'), reference.keyRef);
     assert.equal(sealed.readUInt16BE(21), 7);
     assert.deepEqual(await decrypt(sealed, resolver), plaintext);
@@ -361,5 +362,21 @@ test('reads a frozen legacy v1 envelope without changing its AAD contract (#1131
   assert.equal(
     (await decrypt(sealed, (id) => (id === 7 ? Buffer.alloc(32, 3) : undefined), { photoId: 'legacy-photo' })).toString(),
     'legacy fixture',
+  );
+});
+
+test('v2 AAD cannot be reinterpreted as v1 with a chosen context/reference (#1131)', async () => {
+  const reference = { keyRef: Buffer.from('abcdefghijklmnop').toString('hex'), version: 1 };
+  const key = { id: 1, key: KEY_1.key, reference };
+  const sealed = await buffer(Readable.from([Buffer.from('bound format')]).pipe(createEncryptStream(key, { photoId: 'subject' })));
+  const counterfeit = Buffer.alloc(17);
+  Buffer.from('OVLK').copy(counterfeit);
+  counterfeit[4] = 1;
+  counterfeit.writeUInt32BE(0x6f700001, 5);
+  sealed.subarray(23, 31).copy(counterfeit, 9);
+  const legacy = Buffer.concat([counterfeit, sealed.subarray(31)]);
+  await assert.rejects(
+    decrypt(legacy, () => KEY_1.key, { photoId: 'subjectOVLK\u0002abcdefghijklmn' }),
+    /authentication/u,
   );
 });
