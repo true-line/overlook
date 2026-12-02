@@ -156,3 +156,37 @@ five minutes: the old token fails. Change Export all's selection after preview:
 it fails rather than extending consent to the new photos. Changes during the
 native prompt also prevent issuance. Refresh the preview and confirm again to
 retry. Baked and other ordinary exports with no widening need no token.
+
+## Collection and photo overrides (#1139)
+
+1. With two ordinary albums and a photo belonging to both, set a field Private
+   in one album and Public in the other using **Actions → Disclosure**. The
+   photo's Inspector **Photo disclosure** section must show the narrowest
+   inherited class (Private), the library class, and the resolved class.
+   Smart Albums and folders have no membership-based disclosure editor.
+2. Keep the library's title Shared. In an ordinary album's Disclosure sheet,
+   choose Title Private. Export members with metadata: title is withheld.
+   Inherit clears only that scope's override. Clearing a narrowing override
+   requires confirmation when the inherited class would widen disclosure.
+3. Give two sibling photos GPS metadata. In one photo's Inspector, choose
+   Precise location Shared. Before **Confirm widening**, nothing is written;
+   Cancel leaves policy unchanged. Confirm, then export: GPS crosses for this
+   photo while its sibling remains Private. Activity records only the field
+   name and classifications, never coordinates. The renderer does not mint an
+   operation capability by changing a preference.
+4. Select a different photo while a settings read/save is pending. The old
+   result must not appear on the new photo. A failed read/save shows an error
+   and Reload; it must not claim a setting was saved. Locking prevents the
+   main-side operation; a locked photo shows no scope editor. Changing policy
+   while a widening confirmation is pending dismisses that stale choice.
+   Favorite toggles, metadata edits and other photos’ membership changes do
+   not dismiss the choice; changes to this photo’s album membership do.
+
+Automated coverage: `tests/e2e/disclosure-overrides.spec.ts` exercises the real
+album sheet, Inspector and Export preview with a sibling; `tests/db/disclosure.test.ts`
+checks main-computed inheritance and resolver agreement, clear/idempotent writes,
+consent-revision updates, exported title withholding and GPS-bearing original
+acceptance/refusal for widened and private siblings; `tests/dom/disclosure-overrides.test.tsx` checks
+confirmation, cancellation, errors, stale reads and pending-policy changes.
+`DisclosureOverrides.stories.tsx` and `Inspector.stories.tsx › PhotoDisclosure`
+exercise both editor contexts and keyboard-accessible controls in Storybook.

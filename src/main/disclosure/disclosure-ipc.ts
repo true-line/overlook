@@ -43,7 +43,8 @@ export function registerDisclosureHandlersWith(
       channels.disclosureOverrides,
       ({ scope, id }) => {
         admit();
-        return { overrides: [...getService().overrides(scope, id)] };
+        const service = getService();
+        return { overrides: [...service.overrides(scope, id)], fields: service.scopeFields(scope, id) };
       },
       options,
     )(request),

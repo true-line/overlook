@@ -15,6 +15,13 @@ describe('disclosure IPC adapters (#509)', () => {
     const { registrar, invoke, channels: registered } = fakeRegistrar();
     let admitted = 0;
     const calls: unknown[][] = [];
+    const fields = Object.entries(DEFAULT_DISCLOSURE_POLICY.fields).map(([field, cls]) => ({
+      field,
+      library: cls,
+      inherited: cls,
+      resolved: cls,
+      override: null,
+    }));
     const overrides = [{ field: 'location', class: 'shared', widened: true }];
     const preview = {
       boundary: 'export',
@@ -33,6 +40,7 @@ describe('disclosure IPC adapters (#509)', () => {
         calls.push(['setField', ...args]);
         return DEFAULT_DISCLOSURE_POLICY;
       },
+      scopeFields: () => fields,
       overrides: (...args: unknown[]) => {
         calls.push(['overrides', ...args]);
         return overrides;
@@ -71,7 +79,7 @@ describe('disclosure IPC adapters (#509)', () => {
     assert.deepEqual(await invoke(channels.disclosureSetField.name, { field: 'camera', class: 'public' }), {
       policy: DEFAULT_DISCLOSURE_POLICY,
     });
-    assert.deepEqual(await invoke(channels.disclosureOverrides.name, { scope: 'photo', id: 'P1' }), { overrides });
+    assert.deepEqual(await invoke(channels.disclosureOverrides.name, { scope: 'photo', id: 'P1' }), { overrides, fields });
     assert.deepEqual(await invoke(channels.disclosureSetOverride.name, { scope: 'collection', id: 'A1', field: 'location', class: null }), {
       overrides,
     });
@@ -107,4 +115,23 @@ describe('disclosure IPC adapters (#509)', () => {
     assert.equal(logged.length, 2);
     assert.match(logged[0] ?? '', /IPC_INVALID_REQUEST on disclosure:set-field/);
   });
+});
+
+test('scope projections cannot read the service through the app-lock gate', async () => {
+  const { registrar, invoke } = fakeRegistrar();
+  let reached = false;
+  registerDisclosureHandlersWith(
+    () => {
+      reached = true;
+      return {} as DisclosureService;
+    },
+    () => {
+      throw new Error('locked');
+    },
+    registrar,
+  );
+  await withQuietConsole(async () => {
+    await invoke(channels.disclosureOverrides.name, { scope: 'photo', id: 'P1' });
+  });
+  assert.equal(reached, false);
 });

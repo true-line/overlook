@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test';
 
+import { disclosureStoryFixture } from '../disclosure/disclosure-story-fixture';
 import { Inspector } from './Inspector';
 import type { OverlookApi } from '../../../shared/ipc/api.js';
 import type { VariantFamilyView } from './use-photo-variants';
@@ -151,7 +152,14 @@ const meta: Meta<typeof Inspector> = {
       } as unknown as OverlookApi['variants'];
       const histogramPayload = (context.parameters['histogram'] as HistogramPayload | undefined) ?? histogramOf(PHOTO.id);
       const histogram = { get: () => Promise.resolve(histogramPayload) } as unknown as OverlookApi['histogram'];
-      (globalThis as { overlook?: Partial<OverlookApi> }).overlook = { library, backup, provenance, variants, histogram };
+      (globalThis as { overlook?: Partial<OverlookApi> }).overlook = {
+        library,
+        backup,
+        provenance,
+        variants,
+        histogram,
+        disclosure: disclosureStoryFixture(),
+      };
       return (
         <div style={{ width: 'var(--inspector-w)', height: 480, background: 'var(--gray-1)', borderLeft: '1px solid var(--border-1)' }}>
           <Story />
@@ -594,5 +602,20 @@ export const LockedDuplicate: Story = {
     action.click();
     await expect(duplicate).not.toHaveBeenCalled();
     await expect(section.getByRole('button', { name: /Promote/u })).toBeEnabled();
+  },
+};
+
+export const PhotoDisclosure: Story = {
+  args: { photo: PHOTO },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await userEvent.click(canvas.getByText('Photo disclosure', { selector: 'summary' }));
+    await canvas.findByTestId('disclosure-override-title');
+    const row = () => canvas.getByTestId('disclosure-override-title');
+    await waitFor(() => expect(row()).toHaveTextContent('Library: Shared · Inherited: Private · Resolved: Private'));
+    await userEvent.click(within(row()).getByRole('radio', { name: 'Shared' }));
+    await expect(row()).toHaveAttribute('data-class', 'private');
+    await userEvent.click(canvas.getByRole('button', { name: 'Confirm widening' }));
+    await waitFor(() => expect(row()).toHaveAttribute('data-class', 'shared'));
   },
 };

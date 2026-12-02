@@ -127,3 +127,10 @@
   columns: 2;
   column-gap: var(--space-3);
 }
+
+.ovl-disclosure__row--override {
+  grid-template-columns: minmax(0, 1fr);
+}
+.ovl-disclosure__row--override .ovl-segmented {
+  flex-wrap: wrap;
+}
