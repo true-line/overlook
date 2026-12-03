@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactElement } from 'react';
 import { defineMessages, useIntl } from 'react-intl';
 
 import { Button } from '../components/Button';
@@ -7,7 +7,7 @@ import { formatDuration, preservedCodecLabel } from '../../../shared/library/med
 import { derivePlayability, type DeviceMediaCapabilities } from '../../../shared/library/playability.js';
 import type { PhotoRecord } from '../../../shared/library/types.js';
 import { deviceMediaCapabilities } from '../media/device-capabilities.js';
-import { createTransportStreamRemux, type TransportStreamRemux } from '../media/ts-remux.js';
+import { createTransportStreamRemux } from '../media/ts-remux.js';
 import { useAnnouncer } from '../components/LiveAnnouncer';
 import { usePrefersReducedMotion } from './use-reduced-motion.js';
 
@@ -17,10 +17,8 @@ import './lightbox-video.css';
 // Lightbox with a native <video> surface swapped for the <img>. Playback is
 // intentional (never autostarts), keyboard-operable, and announced through a
 // single polite live region. Preserved-only and decode-error states are honest
-// and keep every custody action available. MPEG-TS inherits all of it; until
-// the §5 remux adapter + Range-served overlook-full:// land, TS resolves
-// preserved-only here (deviceMediaCapabilities), so the transport is exercised
-// by stories rather than a live TS stream today.
+// and keep every custody action available. MPEG-TS uses the bounded remux
+// adapter over the same range-served original.
 
 const messages = defineMessages({
   player: { id: 'lightbox.video.player', defaultMessage: 'Video player — {name}' },
@@ -86,7 +84,6 @@ export function LightboxVideo({
   const { announce } = useAnnouncer();
   const reducedMotion = usePrefersReducedMotion();
   const videoRef = useRef<HTMLVideoElement>(null);
-  const remuxRef = useRef<TransportStreamRemux | null>(null);
 
   const tier = derivePlayability('video', photo.mediaInfo, capabilities ?? deviceMediaCapabilities());
   const preserved = tier === 'preserved-only';
@@ -118,34 +115,37 @@ export function LightboxVideo({
     if (preserved) ann('annPreserved');
   }, [preserved, ann]);
 
-  // Tear the remux player down on unmount (photo change remounts via key).
-  useEffect(
-    () => () => {
-      remuxRef.current?.destroy();
-      remuxRef.current = null;
-    },
-    [],
-  );
+  // Start only after the intentional play action commits src to the DOM.
+  // Calling play() in the click handler races React's batched src update
+  // (#1529). Layout effects retain the click's activation before paint.
+  useLayoutEffect(() => {
+    if (!started || errored) return;
+    const el = videoRef.current;
+    if (el === null) return;
+    let active = true;
+    const fail = (): void => {
+      if (!active) return;
+      setErrored(true);
+      ann('annError');
+    };
+    const adapter = isTransportStream ? createTransportStreamRemux(el, src) : null;
+    if (isTransportStream) {
+      if (adapter === null) fail();
+      else void adapter.play().catch(fail);
+    } else void el.play().catch(fail);
+    return () => {
+      active = false;
+      adapter?.destroy();
+      el.pause();
+      el.removeAttribute('src');
+      el.load();
+    };
+  }, [started, errored, ann, isTransportStream, src]);
 
   const play = useCallback(() => {
     setStarted(true);
     onActivity();
-    const el = videoRef.current;
-    if (el === null) return;
-    const fail = (): void => {
-      setErrored(true);
-      ann('annError');
-    };
-    if (isTransportStream) {
-      const adapter = createTransportStreamRemux(el, src);
-      remuxRef.current = adapter;
-      if (adapter !== null) {
-        void adapter.play().catch(fail);
-        return;
-      }
-    }
-    void el.play().catch(fail);
-  }, [onActivity, ann, isTransportStream, src]);
+  }, [onActivity]);
 
   const togglePlay = useCallback(() => {
     const el = videoRef.current;
@@ -204,7 +204,17 @@ export function LightboxVideo({
           <p className="ovl-video__notice-body">{body}</p>
           <div className="ovl-video__notice-actions">
             {errored ? (
-              <Button size="sm" icon="refresh-cw" onClick={() => setErrored(false)}>
+              <Button
+                size="sm"
+                icon="refresh-cw"
+                onClick={() => {
+                  setStarted(false);
+                  setPlaying(false);
+                  setBuffering(false);
+                  setCurrent(0);
+                  setErrored(false);
+                }}
+              >
                 {intl.formatMessage(messages.tryAgain)}
               </Button>
             ) : null}
