@@ -1596,7 +1596,7 @@
     "defaultMessage": "Newer evidence format — view only"
   },
   "inspector.provenance.summary.unverifiable": {
-    "defaultMessage": "Content Credentials present — not validated by this build"
+    "defaultMessage": "Content Credentials present — not verifiable locally"
   },
   "inspector.provenance.summary.verified": {
     "defaultMessage": "Content Credentials valid for these bytes"

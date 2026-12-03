@@ -779,7 +779,10 @@
             "tests/import/provenance-extractor.test.ts",
             "tests/db/provenance.test.ts",
             "tests/library/provenance-service.test.ts",
-            "tests/backup/provenance-manifest.test.ts"
+            "tests/backup/provenance-manifest.test.ts",
+            "tests/provenance/c2pa-validation.test.ts",
+            "tests/provenance/c2pa-runner.test.ts",
+            "tests/provenance/detector-registry.test.ts"
           ]
         },
         {

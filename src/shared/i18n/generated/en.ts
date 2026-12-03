@@ -538,7 +538,7 @@ export const en = {
   "inspector.provenance.summary.pending": "Not checked yet",
   "inspector.provenance.summary.unknown": "No supported evidence",
   "inspector.provenance.summary.unsupported": "Newer evidence format — view only",
-  "inspector.provenance.summary.unverifiable": "Content Credentials present — not validated by this build",
+  "inspector.provenance.summary.unverifiable": "Content Credentials present — not verifiable locally",
   "inspector.provenance.summary.verified": "Content Credentials valid for these bytes",
   "inspector.provenance.tier.declared": "Declared",
   "inspector.provenance.tier.detected": "Detected",

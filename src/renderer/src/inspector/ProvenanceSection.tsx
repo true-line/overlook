@@ -37,7 +37,7 @@ const messages = defineMessages({
   summaryInvalid: { id: 'inspector.provenance.summary.invalid', defaultMessage: 'Content Credentials invalid for these bytes' },
   summaryUnverifiable: {
     id: 'inspector.provenance.summary.unverifiable',
-    defaultMessage: 'Content Credentials present — not validated by this build',
+    defaultMessage: 'Content Credentials present — not verifiable locally',
   },
   summaryDeclared: { id: 'inspector.provenance.summary.declared', defaultMessage: '{claim} — declared by metadata, not verified' },
   summaryDetected: { id: 'inspector.provenance.summary.detected', defaultMessage: 'Detector report — not verified' },
