@@ -34,6 +34,7 @@ function mount(capabilities: DeviceMediaCapabilities, record = photo) {
   const container = document.createElement('div');
   document.body.append(container);
   const root = createRoot(container);
+  let closed = false;
   const render = (mediaSource = source) =>
     root.render(
       <IntlProvider locale="en">
@@ -59,6 +60,8 @@ function mount(capabilities: DeviceMediaCapabilities, record = photo) {
       act(() => button.click());
     },
     close() {
+      if (closed) return;
+      closed = true;
       act(() => root.unmount());
       container.remove();
     },
@@ -146,6 +149,61 @@ test('refreshing a custody URL cannot remove the new source before playback (#15
   }
 });
 
+test('pause interrupts pending play honestly and stale resume failures cannot affect a refreshed or closed viewer (#1529)', async () => {
+  const previousPause = Object.getOwnPropertyDescriptor(window.HTMLMediaElement.prototype, 'pause');
+  assert.ok(previousPause);
+  const pending: ((error: Error) => void)[] = [];
+  const restore = mockPlay(function () {
+    Object.defineProperty(this, 'paused', { configurable: true, value: false });
+    this.dispatchEvent(new Event('play'));
+    return new Promise<void>((_resolve, reject) => {
+      pending.push(reject);
+    });
+  });
+  Object.defineProperty(window.HTMLMediaElement.prototype, 'pause', {
+    configurable: true,
+    value: function (this: HTMLMediaElement) {
+      Object.defineProperty(this, 'paused', { configurable: true, value: true });
+      this.dispatchEvent(new Event('pause'));
+    },
+  });
+  const view = mount({ canDecodeCodec: () => true, transportStreamRemuxAvailable: false });
+  try {
+    view.click('Play video');
+    const first = pending[0];
+    assert.ok(first);
+    await act(async () => {
+      view.click('Pause');
+      first(new DOMException('interrupted by pause', 'AbortError'));
+      await Promise.resolve();
+    });
+    assert.doesNotMatch(view.container.textContent ?? '', /Playback stopped/u);
+    assert.ok(view.container.querySelector('video'));
+    view.click('Play video');
+    const resumed = pending[1];
+    assert.ok(resumed);
+    view.updateSource(`${source}?new-session=1`);
+    await act(async () => {
+      resumed(new Error('old resume failed late'));
+      await Promise.resolve();
+    });
+    assert.doesNotMatch(view.container.textContent ?? '', /Playback stopped/u);
+    assert.equal(view.container.querySelector('video')?.getAttribute('src'), `${source}?new-session=1`);
+    const refreshed = pending[2];
+    assert.ok(refreshed);
+    view.close();
+    await act(async () => {
+      refreshed(new Error('closed resume failed late'));
+      await Promise.resolve();
+    });
+    assert.equal(view.container.textContent, '');
+  } finally {
+    view.close();
+    restore();
+    Object.defineProperty(window.HTMLMediaElement.prototype, 'pause', previousPause);
+  }
+});
+
 test('a rejected video OR audio capability keeps originals unloaded and export available (#1529)', () => {
   for (const rejected of ['H.265', 'AAC']) {
     const view = mount({ canDecodeCodec: (codec) => codec !== rejected, transportStreamRemuxAvailable: false });
@@ -203,18 +261,33 @@ test('remux play, end, replay and close own exactly one transport at a time (#15
   Object.defineProperty(mpegts, 'isSupported', { configurable: true, value: () => true });
   Object.defineProperty(mpegts, 'createPlayer', {
     configurable: true,
-    value: () => ({
-      attachMediaElement: () => events.push('attach'),
-      load: () => events.push('load'),
-      play: () => {
-        events.push('play');
-        return Promise.resolve();
-      },
-      pause: () => events.push('pause'),
-      unload: () => events.push('unload'),
-      detachMediaElement: () => events.push('detach'),
-      destroy: () => events.push('destroy'),
-    }),
+    value: () => {
+      let element: HTMLVideoElement | undefined;
+      const setPaused = (paused: boolean): void => {
+        assert.ok(element);
+        Object.defineProperty(element, 'paused', { configurable: true, value: paused });
+        element.dispatchEvent(new Event(paused ? 'pause' : 'play'));
+      };
+      return {
+        attachMediaElement: (video: HTMLVideoElement) => {
+          element = video;
+          events.push('attach');
+        },
+        load: () => events.push('load'),
+        play: () => {
+          events.push('play');
+          setPaused(false);
+          return Promise.resolve();
+        },
+        pause: () => {
+          events.push('pause');
+          setPaused(true);
+        },
+        unload: () => events.push('unload'),
+        detachMediaElement: () => events.push('detach'),
+        destroy: () => events.push('destroy'),
+      };
+    },
   });
   const record: PhotoRecord = {
     ...photo,
@@ -236,16 +309,20 @@ test('remux play, end, replay and close own exactly one transport at a time (#15
     assert.ok(video);
     view.click('Play video');
     assert.deepEqual(events, ['attach', 'load', 'play']);
+    view.click('Pause');
+    view.click('Play video');
+    assert.deepEqual(events, ['attach', 'load', 'play', 'pause', 'play']);
     act(() => {
       video.dispatchEvent(new Event('ended'));
     });
     assert.deepEqual(events.slice(-4), ['pause', 'unload', 'detach', 'destroy']);
     view.click('Play video');
     view.close();
-    assert.equal(events.filter((event) => event === 'play').length, 2);
+    assert.equal(events.filter((event) => event === 'play').length, 3);
     assert.equal(events.filter((event) => event === 'destroy').length, 2);
     assert.equal(nativePlays, 0, 'MPEG-TS must not bypass its remux adapter');
   } finally {
+    view.close();
     Object.defineProperties(mpegts, previous);
     if (mediaSource === undefined) Reflect.deleteProperty(window, 'MediaSource');
     else Object.defineProperty(window, 'MediaSource', mediaSource);

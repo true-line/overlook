@@ -1,9 +1,32 @@
 import { copyFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { test, expect, _electron as electron } from '@playwright/test';
+import { test, expect, _electron as electron, type Page } from '@playwright/test';
 
 import type { PhotoRecord } from '../../src/shared/library/types.js';
 import { mkE2eTmpDir } from './support/tmp-dir.js';
+
+interface DecodedSamples {
+  readonly width: number;
+  readonly height: number;
+  readonly time: number;
+  readonly audioBytes: number;
+}
+
+async function waitForDecodedSamples(page: Page): Promise<DecodedSamples> {
+  let captured: DecodedSamples | undefined;
+  await expect
+    .poll(async () => {
+      const sample = await page.evaluate<DecodedSamples>(`(() => {
+      const el = document.querySelector('[data-testid="lightbox"] video');
+      return {width:el.videoWidth, height:el.videoHeight, time:el.currentTime, audioBytes:el.webkitAudioDecodedByteCount};
+    })()`);
+      if (sample.width === 96 && sample.height === 64 && sample.time > 0 && sample.audioBytes > 0) captured = sample;
+      return captured !== undefined;
+    })
+    .toBe(true);
+  if (captured === undefined) throw new Error('decoded video/audio sample was not captured');
+  return captured;
+}
 
 for (const [fileName, audioCodec] of [
   ['playable-h264-aac.mov', 'AAC'],
@@ -41,27 +64,22 @@ for (const [fileName, audioCodec] of [
       await page.locator('.ovl-grid__cell').click();
       const viewer = page.getByTestId('lightbox');
       const video = viewer.locator('video');
+      const bigPlay = viewer.locator('.ovl-video__bigplay');
       await expect(video).toHaveCount(1);
       expect(await video.getAttribute('src')).toBeNull();
-      expect(await video.evaluate<boolean, void>('el => el.paused')).toBe(true);
-      await viewer.getByRole('button', { name: 'Play video', exact: true }).click();
+      expect(await page.evaluate<boolean>(`document.querySelector('[data-testid="lightbox"] video').paused`)).toBe(true);
+      await bigPlay.click();
       // Actual decode through overlook-full://, not a stubbed play promise or
       // an inference from the presence of a control / container metadata.
-      await expect.poll(() => video.evaluate<number, void>('el => el.videoWidth')).toBe(96);
-      await expect.poll(() => video.evaluate<number, void>('el => el.currentTime')).toBeGreaterThan(0);
-      await expect.poll(() => video.evaluate<number, void>('el => el.webkitAudioDecodedByteCount')).toBeGreaterThan(0);
+      const initial = await waitForDecodedSamples(page);
+      await expect(video).not.toHaveAttribute('src', { timeout: 10_000 });
+      await expect(bigPlay).toBeVisible();
+      await bigPlay.click();
+      const replay = await waitForDecodedSamples(page);
       await test.info().attach('decoded-video-and-audio.json', {
         contentType: 'application/json',
-        body: JSON.stringify(
-          await video.evaluate(
-            'el => ({width:el.videoWidth, height:el.videoHeight, time:el.currentTime, audioBytes:el.webkitAudioDecodedByteCount})',
-          ),
-        ),
+        body: JSON.stringify({ initial, replay }),
       });
-      await expect(viewer.getByRole('button', { name: 'Play video', exact: true })).toBeVisible({ timeout: 10_000 });
-      expect(await video.getAttribute('src')).toBeNull();
-      await viewer.getByRole('button', { name: 'Play video', exact: true }).click();
-      await expect.poll(() => video.evaluate<number, void>('el => el.currentTime')).toBeGreaterThan(0);
       await viewer.getByRole('button', { name: 'Close (Esc)' }).click();
       await expect(page.locator('video')).toHaveCount(0);
     } finally {

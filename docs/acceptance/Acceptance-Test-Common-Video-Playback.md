@@ -9,16 +9,23 @@ Contract: [ADR-0026](../adr/ADR-0026-Video-And-Animated-Media.md) §3–§7
 the source on the first click, replay, and retry, and that either an audio or
 video capability rejection leaves the original unloaded. It reproduces the
 source-ordering failure before the fix. A mocked player is not decoder evidence.
+Pending play/resume interruptions from Pause remain ordinary paused state;
+late failures from an earlier source or a closed viewer cannot publish an error.
 
 `tests/dom/device-capabilities.test.tsx` reproduces delayed HEVC discovery with
 PCM audio, updates both a mounted grid and viewer, bounds shared work across
 10,000 reads, and keeps unsupported codecs refused. It covers a rejected
 discovery request and a later viewer subscription without retry timers.
+Screen-reader refusal announcements wait for settled discovery and recheck the
+live verdict after subscriptions refresh; genuinely unsupported media still
+announces its limitation.
 
 `tests/e2e/video-playback.spec.ts` imports real synthetic H.264/AAC and H.264/PCM
 QuickTime fixtures, then asserts decoded width, playback time, and decoded audio
 bytes through encrypted `overlook-full://` delivery on first play, plus replay.
-Each scenario retains `decoded-video-and-audio.json` in its Playwright report.
+Each scenario captures all decoded properties in one browser evaluation and
+retains those exact first-play/replay snapshots in `decoded-video-and-audio.json`.
+Replay waits for source removal and the explicit big Play control.
 The runtime and platform in the CI run delimit this evidence. It does not
 establish HEVC support in a signed macOS package.
 

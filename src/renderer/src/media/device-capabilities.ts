@@ -78,7 +78,8 @@ export function createCodecCapabilityStore(
   const listeners = new Set<() => void>();
   let revision = 0;
   let discovering = false;
-  const refreshNegatives = (): void => {
+  let discoverySettled = true;
+  const refreshNegatives = (notifySettlement = false): void => {
     let changed = false;
     for (const [mime, supported] of cache) {
       if (!supported && probe(mime)) {
@@ -86,7 +87,7 @@ export function createCodecCapabilityStore(
         changed = true;
       }
     }
-    if (!changed) return;
+    if (!changed && !notifySettlement) return;
     revision += 1;
     for (const listener of listeners) listener();
   };
@@ -100,12 +101,16 @@ export function createCodecCapabilityStore(
       cache.set(mime, supported);
       if (!supported && !discovering) {
         discovering = true;
+        discoverySettled = false;
         // Start outside render, consume API rejection, then re-probe rather
         // than trusting the warm-up query's support/performance answer.
         void Promise.resolve()
           .then(settle)
           .catch(() => undefined)
-          .then(refreshNegatives);
+          .then(() => {
+            discoverySettled = true;
+            refreshNegatives(true);
+          });
       }
       return supported;
     },
@@ -119,6 +124,7 @@ export function createCodecCapabilityStore(
       };
     },
     getSnapshot: (): number => revision,
+    isSettled: (): boolean => discoverySettled,
   };
 }
 
@@ -144,9 +150,13 @@ export function deviceMediaCapabilities(store = deviceCodecs): DeviceMediaCapabi
 }
 
 /** One subscription per grid/viewer, never one per tile. */
-export function useDeviceMediaCapabilities(store = deviceCodecs): DeviceMediaCapabilities {
-  useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
-  return deviceMediaCapabilities(store);
+export interface LiveDeviceMediaCapabilities extends DeviceMediaCapabilities {
+  readonly discovery?: { readonly revision: number; readonly settled: () => boolean };
+}
+
+export function useDeviceMediaCapabilities(store = deviceCodecs): LiveDeviceMediaCapabilities {
+  const revision = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
+  return { ...deviceMediaCapabilities(store), discovery: { revision, settled: store.isSettled } };
 }
 
 export interface VideoTileProps {

@@ -4,10 +4,10 @@ import { defineMessages, useIntl } from 'react-intl';
 import { Button } from '../components/Button';
 import { Icon } from '../components/Icon';
 import { formatDuration, preservedCodecLabel } from '../../../shared/library/media-info-format.js';
-import { derivePlayability, type DeviceMediaCapabilities } from '../../../shared/library/playability.js';
+import { derivePlayability } from '../../../shared/library/playability.js';
 import type { PhotoRecord } from '../../../shared/library/types.js';
-import { useDeviceMediaCapabilities } from '../media/device-capabilities.js';
-import { createTransportStreamRemux } from '../media/ts-remux.js';
+import { useDeviceMediaCapabilities, type LiveDeviceMediaCapabilities } from '../media/device-capabilities.js';
+import { createTransportStreamRemux, type TransportStreamRemux } from '../media/ts-remux.js';
 import { useAnnouncer } from '../components/LiveAnnouncer';
 import { usePrefersReducedMotion } from './use-reduced-motion.js';
 
@@ -67,7 +67,16 @@ export interface LightboxVideoProps {
   readonly onExport: () => void;
   readonly onTransfer?: (() => void) | undefined;
   /** Injectable for stories/tests; production derives from the live device. */
-  readonly capabilities?: DeviceMediaCapabilities | undefined;
+  readonly capabilities?: LiveDeviceMediaCapabilities | undefined;
+}
+
+interface PlaybackSession {
+  readonly video: HTMLVideoElement;
+  readonly adapter: TransportStreamRemux | null;
+}
+
+function interruptedPlay(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && 'name' in error && error.name === 'AbortError';
 }
 
 export function LightboxVideo({
@@ -84,9 +93,14 @@ export function LightboxVideo({
   const { announce } = useAnnouncer();
   const reducedMotion = usePrefersReducedMotion();
   const videoRef = useRef<HTMLVideoElement>(null);
+  const playbackRef = useRef<PlaybackSession | null>(null);
 
   const deviceCapabilities = useDeviceMediaCapabilities();
-  const tier = derivePlayability('video', photo.mediaInfo, capabilities ?? deviceCapabilities);
+  const selectedCapabilities = capabilities ?? deviceCapabilities;
+  const { canDecodeCodec, transportStreamRemuxAvailable } = selectedCapabilities;
+  const discoverySettled = selectedCapabilities.discovery?.settled;
+  const discoveryRevision = selectedCapabilities.discovery?.revision;
+  const tier = derivePlayability('video', photo.mediaInfo, selectedCapabilities);
   const preserved = tier === 'preserved-only';
   // MPEG-TS is not servable to <video> directly; it plays through the §5 remux
   // adapter (TS → fMP4 over MediaSource). Other containers set src directly.
@@ -113,9 +127,39 @@ export function LightboxVideo({
   // parent keys this component on photo.id, so no cross-photo state leaks and
   // paging always returns to the poster (never autostarts anywhere).
   useEffect(() => {
-    if (errored) ann('annError');
-    else if (preserved) ann('annPreserved');
-  }, [errored, preserved, ann]);
+    let active = true;
+    // Subscriptions may refresh a stale negative during this passive flush.
+    // Announce only after those refreshes, using the live verdict. Settlement
+    // also advances discoveryRevision when the final verdict stays negative.
+    queueMicrotask(() => {
+      if (!active) return;
+      if (errored) ann('annError');
+      else if (
+        preserved &&
+        (discoverySettled?.() ?? true) &&
+        derivePlayability('video', photo.mediaInfo, { canDecodeCodec, transportStreamRemuxAvailable }) === 'preserved-only'
+      )
+        ann('annPreserved');
+    });
+    return () => {
+      active = false;
+    };
+  }, [errored, preserved, ann, photo.mediaInfo, canDecodeCodec, transportStreamRemuxAvailable, discoverySettled, discoveryRevision]);
+
+  const requestPlay = useCallback(() => {
+    const session = playbackRef.current;
+    if (session === null) return;
+    const fail = (error: unknown): void => {
+      if (playbackRef.current !== session || interruptedPlay(error)) return;
+      setErrored(true);
+    };
+    try {
+      const pending = session.adapter === null ? session.video.play() : session.adapter.play();
+      void pending.catch(fail);
+    } catch (error) {
+      fail(error);
+    }
+  }, []);
 
   // Start only after the intentional play action commits src to the DOM.
   // Calling play() in the click handler races React's batched src update
@@ -127,24 +171,19 @@ export function LightboxVideo({
     // Cleanup may have removed the source while this same node was reused
     // for a refreshed custody URL. Restore it before the new play request.
     if (!isTransportStream && el.getAttribute('src') !== src) el.src = src;
-    let active = true;
-    const fail = (): void => {
-      if (!active) return;
-      setErrored(true);
-    };
     const adapter = isTransportStream ? createTransportStreamRemux(el, src) : null;
-    if (isTransportStream) {
-      if (adapter === null) fail();
-      else void adapter.play().catch(fail);
-    } else void el.play().catch(fail);
+    const session: PlaybackSession = { video: el, adapter };
+    playbackRef.current = session;
+    if (isTransportStream && adapter === null) setErrored(true);
+    else requestPlay();
     return () => {
-      active = false;
+      if (playbackRef.current === session) playbackRef.current = null;
       adapter?.destroy();
       el.pause();
       el.removeAttribute('src');
       el.load();
     };
-  }, [started, errored, isTransportStream, src]);
+  }, [started, errored, isTransportStream, src, requestPlay]);
 
   const play = useCallback(() => {
     setStarted(true);
@@ -152,11 +191,12 @@ export function LightboxVideo({
   }, [onActivity]);
 
   const togglePlay = useCallback(() => {
-    const el = videoRef.current;
-    if (el === null) return;
-    if (el.paused) void el.play().catch(() => setErrored(true));
-    else el.pause();
-  }, []);
+    const session = playbackRef.current;
+    if (session === null) return;
+    if (session.video.paused) requestPlay();
+    else if (session.adapter !== null) session.adapter.pause();
+    else session.video.pause();
+  }, [requestPlay]);
 
   const seekBy = useCallback(
     (delta: number) => {

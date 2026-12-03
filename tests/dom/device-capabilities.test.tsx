@@ -85,6 +85,11 @@ test('delayed decoder discovery refreshes a mounted grid and HEVC/PCM viewer wit
     );
     assert.equal(container.querySelector('output')?.textContent, 'preserved');
     assert.match(container.textContent ?? '', /Can't play on this device/u);
+    assert.equal(
+      container.querySelector('[data-testid="screen-reader-announcer-polite"]')?.textContent,
+      '',
+      'do not announce an unsettled negative',
+    );
     await act(async () => {
       ready = true;
       pending.finish();
@@ -93,10 +98,94 @@ test('delayed decoder discovery refreshes a mounted grid and HEVC/PCM viewer wit
     assert.equal(discoveries, 1, 'all consumers share one device discovery');
     assert.equal(container.querySelector('output')?.textContent, 'playable');
     assert.ok(container.querySelector('[aria-label="Play video"]'));
+    assert.equal(
+      container.querySelector('[data-testid="screen-reader-announcer-polite"]')?.textContent,
+      '',
+      'no stale refusal reaches assistive technology',
+    );
     assert.equal(container.querySelector('video')?.getAttribute('src'), null, 'discovery cannot start or load playback');
   } finally {
     act(() => root.unmount());
     container.remove();
+  }
+});
+
+function mountViewer(store: ReturnType<typeof createCodecCapabilityStore>) {
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  function Surface() {
+    const caps = useDeviceMediaCapabilities(store);
+    return (
+      <LightboxVideo
+        photo={photo}
+        src="overlook-full://library/hevc-pcm"
+        chromeVisible
+        onActivity={() => undefined}
+        onExport={() => undefined}
+        capabilities={caps}
+      />
+    );
+  }
+  act(() =>
+    root.render(
+      <IntlProvider locale="en">
+        <AnnouncerProvider>
+          <Surface />
+        </AnnouncerProvider>
+      </IntlProvider>,
+    ),
+  );
+  return {
+    container,
+    close: () => {
+      act(() => root.unmount());
+      container.remove();
+    },
+  };
+}
+
+test('a genuinely unsupported viewer announces refusal after discovery settles (#1529)', async () => {
+  const pending = deferred();
+  const store = createCodecCapabilityStore(
+    () => false,
+    () => pending.promise,
+  );
+  const view = mountViewer(store);
+  const announcement = () => view.container.querySelector('[data-testid="screen-reader-announcer-polite"]')?.textContent;
+  try {
+    assert.equal(announcement(), '');
+    await act(async () => {
+      pending.finish();
+      await pending.promise;
+    });
+    assert.match(announcement() ?? '', /can’t be played on this device/u);
+    assert.equal(view.container.querySelector('video'), null);
+  } finally {
+    view.close();
+  }
+});
+
+test('a new viewer cannot announce a stale cached refusal during its subscription flush (#1529)', async () => {
+  let ready = false;
+  const store = createCodecCapabilityStore(
+    () => ready,
+    () => Promise.resolve(),
+  );
+  assert.equal(store.canDecodeCodec('H.265', 'QuickTime'), false);
+  await act(async () => {
+    await Promise.resolve();
+  });
+  ready = true;
+  const view = mountViewer(store);
+  try {
+    await act(async () => {
+      await Promise.resolve();
+    });
+    assert.ok(view.container.querySelector('[aria-label="Play video"]'));
+    assert.equal(view.container.querySelector('[data-testid="screen-reader-announcer-polite"]')?.textContent, '');
+  } finally {
+    view.close();
   }
 });
 
