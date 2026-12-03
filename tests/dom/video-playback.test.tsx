@@ -329,3 +329,51 @@ test('remux play, end, replay and close own exactly one transport at a time (#15
     restore();
   }
 });
+
+test('unknown MP4 audio offers the shared exact-photo repair without asserting a VP9 device failure (#1532)', async () => {
+  const previous = Reflect.get(window, 'overlook') as unknown;
+  const requested: string[] = [];
+  Reflect.set(window, 'overlook', {
+    library: {
+      repairPhoto: ({ photoId }: { photoId: string }) => {
+        requested.push(photoId);
+        return Promise.resolve({ status: 'failed' });
+      },
+    },
+  });
+  const record: PhotoRecord = {
+    ...photo,
+    deletedAt: null,
+    locked: false,
+    syncState: 'local',
+    previewFailure: null,
+    dimensionStatus: 'verified',
+    mediaInfo: {
+      animated: false,
+      frameCount: null,
+      loopCount: null,
+      container: 'MP4',
+      streams: [
+        { type: 'video', codec: 'VP9', profile: null },
+        { type: 'audio', codec: null, profile: null },
+      ],
+    },
+  };
+  const view = mount({ canDecodeCodec: () => true, transportStreamRemuxAvailable: false }, record);
+  try {
+    assert.match(view.container.textContent ?? '', /Some stream details are unknown/);
+    assert.doesNotMatch(view.container.textContent ?? '', /This VP9 video/);
+    assert.equal(view.container.querySelector('video'), null);
+    const button = [...view.container.querySelectorAll('button')].find((el) => el.textContent === 'Retry repair');
+    assert.ok(button);
+    await act(async () => {
+      button.click();
+      await Promise.resolve();
+    });
+    assert.deepEqual(requested, [record.id]);
+    assert.match(view.container.textContent ?? '', /could not be repaired/);
+  } finally {
+    view.close();
+    Reflect.set(window, 'overlook', previous);
+  }
+});

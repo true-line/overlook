@@ -1652,6 +1652,9 @@
   "inspector.title": {
     "defaultMessage": "Inspector"
   },
+  "inspector.unknownCodec": {
+    "defaultMessage": "Unknown codec"
+  },
   "inspector.variants.count": {
     "defaultMessage": "{count, plural, one {# variant} other {# variants}}"
   },
@@ -2375,6 +2378,9 @@
   "lightbox.video.ann.error": {
     "defaultMessage": "Video couldn’t be played. The original is unchanged."
   },
+  "lightbox.video.ann.incomplete": {
+    "defaultMessage": "Some stream details are unknown. Retry repair to check the original before playback."
+  },
   "lightbox.video.ann.muted": {
     "defaultMessage": "Muted."
   },
@@ -2401,6 +2407,12 @@
   },
   "lightbox.video.fullscreen": {
     "defaultMessage": "Full screen"
+  },
+  "lightbox.video.incompleteBody": {
+    "defaultMessage": "Some stream details are unknown. Retry repair to check the original before playback. The original is saved and protected."
+  },
+  "lightbox.video.incompleteHeading": {
+    "defaultMessage": "Check stream details"
   },
   "lightbox.video.loading": {
     "defaultMessage": "Loading video…"

@@ -106,3 +106,11 @@ describe('preservedCodecLabel — viewer body copy', () => {
     assert.equal(preservedCodecLabel({ ...tsInfo, streams: [] }), 'video');
   });
 });
+
+test('an inventoried unknown audio codec remains visible instead of disappearing (#1532)', () => {
+  const rows = mediaInfoRows('video', { ...tsInfo, streams: [{ type: 'audio', codec: null, profile: null }] });
+  assert.deepEqual(
+    rows.find((row) => row.label === 'Audio'),
+    { label: 'Audio', value: '', unknownCodec: true },
+  );
+});

@@ -40,6 +40,7 @@ const STATUS_TONE: Record<SyncStatus, string> = {
 };
 
 const messages = defineMessages({
+  unknownCodec: { id: 'inspector.unknownCodec', defaultMessage: 'Unknown codec' },
   title: { id: 'inspector.title', defaultMessage: 'Inspector' },
   metadataLabel: { id: 'inspector.file.metadata', defaultMessage: 'Metadata' },
   dimensionMismatch: {
@@ -229,7 +230,11 @@ export function Inspector({
       {mediaRows.length === 0 ? null : (
         <Section title="Media">
           {mediaRows.map((row) => (
-            <MetadataRow key={row.label} label={row.label} value={row.value} />
+            <MetadataRow
+              key={row.label}
+              label={row.label}
+              value={row.unknownCodec === true ? intl.formatMessage(messages.unknownCodec) : row.value}
+            />
           ))}
         </Section>
       )}
