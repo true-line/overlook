@@ -62,6 +62,7 @@ existing links resolve — never add content there.
 - [Moodboard export acceptance](./acceptance/Acceptance-Test-Moodboard-Export.md) — declared raster dimensions, ICC profiles, geometry, privacy skips, and cleanup (#696)
 - [GIF/WebP animated media acceptance](./acceptance/acceptance-test-gif-webp-animated-media.md) — #547 classification, poster/animation, reduced motion, and custody evidence
 - [MPEG-TS video media acceptance](./acceptance/acceptance-test-mpeg-ts-video-media.md) — #548 signature classification, deterministic poster/duration, playback, and byte-faithful custody evidence
+- [Common video playback acceptance](./acceptance/Acceptance-Test-Common-Video-Playback.md) — #1529 intentional first play, replay, retry, and distinct signed macOS HEVC evidence
 - [Context menu acceptance](./acceptance/Acceptance-Test-Context-Menus.md) — #504 selection, command parity, focus, viewport, and destructive-action evidence
 - [Album reorder acceptance](./acceptance/Acceptance-Test-Album-Reorder.md) — #225 sidebar drag reordering, persistence, and alternative access
 - [Manual Test — Windows ARM64 signed release](./acceptance/Manual-Test-Windows-ARM64-Signed-Release.md) — owner-run native Windows-on-ARM installer, architecture purity, and Authenticode (#683)
