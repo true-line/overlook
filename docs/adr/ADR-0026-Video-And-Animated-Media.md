@@ -311,3 +311,22 @@ no decoder, supported container/codec row, persistent tier, or permission to
 drop an audio stream. A discovery query's result cannot authorize a different
 codec; the target's own capability verdict and the §3 all-stream rule still
 govern.
+
+### MP4 stream-fact recheck provenance (#1532)
+
+An explicit repair may record the parser/recheck revision that completed for an
+original's current content hash. This is inspection provenance, never a device
+capability or persisted playability tier. A completed check that confirms an
+unknown stream is terminal for that revision: playback stays refused, the UI
+explains the unknown stream, and it does not keep recommending the same repair.
+A later parser revision can make a new check eligible. A cancelled, malformed,
+or budget-limited read must not claim a completed check. Older incomplete facts
+can become complete when a bounded local recheck reaches their `moov`.
+
+The marker stays out of the v1 Image Trail media block. It may accompany the
+library's media facts in backup, bound by the unchanged original content hash.
+Repair revalidates local custody and existing facts before publication; it must
+not drop an inventoried stream, rewrite original bytes, or authorize playback
+without the existing per-device all-stream verdict. Exact memory/IO/time caps
+remain implementation constants, with boundary tests and recorded sizing
+rationale; they need not match import's already-buffered input allocation.
