@@ -6,6 +6,7 @@ import { posterCaptureCandidates } from '../db/poster-candidates.js';
 import { PhotosRepository } from '../db/photos-repository.js';
 import type { PhotoRecord } from '../../shared/library/types.js';
 import { PosterCaptureService, type CapturedPosterFrame } from './poster-capture-service.js';
+import { repairMp4MediaFacts } from './mp4-media-repair.js';
 import type { ThumbnailService } from './thumbnail-service.js';
 
 export interface PosterCaptureRuntimeOptions {
@@ -27,6 +28,10 @@ export function createPosterCaptureRuntime(options: PosterCaptureRuntimeOptions)
   return new PosterCaptureService({
     candidates: (ids) => posterCaptureCandidates(options.db, ids),
     hasPoster: async (photo) => options.blobs.verifyThumbs(photo.derivativeKey, options.resolveKey, photo.id),
+    preparePhoto: async (photo, signal) => {
+      await options.blobsReady;
+      if (await repairMp4MediaFacts(options, photo, signal)) options.changed([photo.id], 'library');
+    },
     captureFrame: async (photo, signal) => {
       await options.blobsReady;
       return options.captureFrame(photo, signal);

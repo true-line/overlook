@@ -43,7 +43,8 @@ const AUDIO_CODECS: Readonly<Record<string, string>> = {
   'ac-3': 'AC-3',
   'ec-3': 'E-AC-3',
   '.mp3': 'MP3',
-  opus: 'Opus',
+  Opus: 'Opus', // ISO-BMFF codingname is case-sensitive (opus-in-isobmff §4.3.1).
+  opus: 'Opus', // Retain the older alias for nonstandard files.
 };
 
 interface Box {

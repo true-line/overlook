@@ -1,13 +1,24 @@
+import type { MediaInfo } from '../library/media-info.js';
 import type { PhotoRecord } from '../library/types.js';
 import { photoCommandAvailability } from './photo-availability.js';
 
 export type RepairablePhoto = Pick<
   PhotoRecord,
   'id' | 'deletedAt' | 'locked' | 'syncState' | 'fileKind' | 'previewFailure' | 'dimensionStatus'
->;
+> & { readonly mediaInfo?: MediaInfo | null };
+
+/** Old MP4 imports may have lost an unrecognized sample-entry label. Re-read
+ * facts, never infer a codec from the missing label or a filename. */
+export function needsMp4MediaRepair(info: MediaInfo | null | undefined): boolean {
+  return info?.container === 'MP4' && (info.probeIncomplete === true || info.streams?.some((stream) => stream.codec === null) === true);
+}
 
 export function needsPhotoRepair(photo: RepairablePhoto): boolean {
-  return photo.previewFailure !== null || photo.dimensionStatus === 'unavailable';
+  return (
+    photo.previewFailure !== null ||
+    photo.dimensionStatus === 'unavailable' ||
+    (photo.fileKind === 'video' && needsMp4MediaRepair(photo.mediaInfo))
+  );
 }
 
 /** Shared presentation and main-side admission for the image and video repair queues. */

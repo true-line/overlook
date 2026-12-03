@@ -42,6 +42,7 @@ const WEBM_MIME: Readonly<Record<string, string>> = {
  * refuses them first. */
 function mimeFor(codec: string, container: string | undefined): string | undefined {
   if (container === 'WebM') return WEBM_MIME[codec];
+  if (codec === 'Opus') return container === 'MP4' ? 'audio/mp4; codecs="opus"' : undefined;
   return BMFF_MIME[codec];
 }
 

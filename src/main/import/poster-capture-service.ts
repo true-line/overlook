@@ -29,6 +29,7 @@ export interface PosterCaptureServiceOptions {
   /** Captures encoded image bytes and source dimensions, or null when no
    * frame decodes within the wall-clock/pixel budget (§9). Never throws for a
    * decode miss — that is a null, so the placeholder simply stays. */
+  readonly preparePhoto?: (photo: PhotoRecord, signal: AbortSignal) => Promise<void>;
   readonly captureFrame: (photo: PhotoRecord, signal: AbortSignal) => Promise<CapturedPosterFrame | null>;
   /** Feeds a captured frame to the sharp derivative chain and stores the poster. */
   readonly storePoster: (photo: PhotoRecord, frame: Buffer, signal: AbortSignal) => Promise<ThumbnailOutcome>;
@@ -117,6 +118,8 @@ export class PosterCaptureService {
           skipped += 1;
           continue;
         }
+        if (photoIds !== undefined) await this.options.preparePhoto?.(photo, this.controller.signal);
+        if (this.controller.signal.aborted) break;
         const frame = await this.options.captureFrame(photo, this.controller.signal);
         if (this.controller.signal.aborted) break;
         if (frame === null) {

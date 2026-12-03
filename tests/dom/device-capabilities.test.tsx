@@ -293,3 +293,22 @@ test('browser discovery uses a builtin codec and never treats its answer as targ
     else Object.defineProperty(navigator, 'mediaCapabilities', previous);
   }
 });
+
+for (const supported of ['MP4', 'WebM'] as const) {
+  test(`Opus capability is specific to ${supported}; QuickTime and unknown streams stay refused (#1532)`, () => {
+    const probes: string[] = [];
+    const store = createCodecCapabilityStore(
+      (mime) => {
+        probes.push(mime);
+        return mime === (supported === 'MP4' ? 'audio/mp4; codecs="opus"' : 'audio/webm; codecs="opus"');
+      },
+      () => Promise.resolve(),
+    );
+    assert.equal(store.canDecodeCodec('Opus', supported), true);
+    assert.equal(store.canDecodeCodec('Opus', supported === 'MP4' ? 'WebM' : 'MP4'), false);
+    assert.equal(store.canDecodeCodec('Opus', 'QuickTime'), false);
+    assert.equal(store.canDecodeCodec('Unknown', 'MP4'), false);
+    assert.ok(probes.includes('audio/mp4; codecs="opus"'));
+    assert.ok(probes.includes('audio/webm; codecs="opus"'));
+  });
+}
