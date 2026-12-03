@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { provenanceEvidenceSchema } from '../library/provenance.js';
+import { PROVENANCE_DEFERRAL_REASONS, provenanceEvidenceSchema } from '../library/provenance.js';
 
 const defineChannel = <TRequest extends z.ZodType, TResponse extends z.ZodType>(name: string, request: TRequest, response: TResponse) => ({
   name,
@@ -17,8 +17,10 @@ export const provenancePayloadSchema = z.object({
   unsupported: z.string().nullable(),
   /** The record predates the current bytes or evaluator; shown, but flagged. */
   stale: z.boolean(),
-  /** `deferred`: the original is not local, so a fresh evaluation had to wait. */
+  /** `deferred`: custody or the local checker cannot currently complete a check. */
   status: z.enum(['evaluated', 'deferred']),
+  /** Absent for legacy/offloaded-original deferral. Never implies fresh evidence. */
+  deferredReason: z.enum(PROVENANCE_DEFERRAL_REASONS).optional(),
 });
 
 export const provenanceChannels = {

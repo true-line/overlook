@@ -19,7 +19,7 @@
     {
       "packages": "@img/sharp-libvips-*",
       "allow": ["LGPL-3.0-or-later"],
-      "reason": "libvips prebuilt shared libraries (all platform variants), loaded dynamically by sharp as separate .node/.dylib/.dll binaries. LGPL permits distribution inside an MIT app provided its license text ships (THIRD-PARTY-NOTICES.md) and the library can be relinked — satisfied because each ships as a replaceable standalone binary, not statically linked."
+      "reason": "libvips prebuilt shared libraries (all platform variants), loaded dynamically by sharp as separate .node/.dylib/.dll binaries. LGPL permits distribution inside an MIT app provided its license text ships (THIRD-PARTY-NOTICES.md) and the library can be relinked \u2014 satisfied because each ships as a replaceable standalone binary, not statically linked."
     },
     {
       "packages": "@img/sharp-win32-*",
@@ -30,6 +30,11 @@
       "packages": "@img/sharp-wasm32",
       "allow": ["LGPL-3.0-or-later"],
       "reason": "WASM sharp binary declares `Apache-2.0 AND LGPL-3.0-or-later AND MIT`. Same LGPL basis as the libvips prebuilts; Apache-2.0 and MIT are already allowlisted."
+    },
+    {
+      "packages": "@contentauth/c2pa-types",
+      "allow": ["UNKNOWN"],
+      "reason": "Pinned @contentauth/c2pa-types@0.8.0 omits the package.json license field but ships Adobe MIT LICENSE text (SHA-256 5aeea31bc245dd31213e7ff878a40362d6d4d8bc8093e34a0f30ed7639fe93c6), inspected for #1112 and reproduced in THIRD-PARTY-NOTICES.md. This permits only the missing metadata for this package; future package/license changes require renewed review."
     }
   ]
 }

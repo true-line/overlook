@@ -23,7 +23,7 @@ import { createFullRuntime } from './fullres/full-runtime.js';
 import { createExternalOpenRuntime, createHeadlessExternalOpenRuntime } from './import/external-open-runtime.js';
 import type { ImportRuntime, ImportService } from './import/import-runtime.js';
 import { createImportApplicationRuntime } from './import/import-application-runtime.js';
-import { buildMaintenanceServices, type MaintenanceServices } from './import/maintenance-runtime.js';
+import { buildMaintenanceServices, maintenanceEnvironment, type MaintenanceServices } from './import/maintenance-runtime.js';
 import { ulid } from './import/ulid.js';
 import { createAutoBackupScheduler } from './backup/auto-backup.js';
 import { BackupEngine, sidecarBackupDeps, type BackupRunResult } from './backup/backup-engine.js';
@@ -250,7 +250,7 @@ function ensureMaintenanceServices(): MaintenanceServices {
   maintenance = buildMaintenanceServices({
     parts,
     runtime,
-    appVersion: app.getVersion(),
+    ...maintenanceEnvironment(app, harnessEnv),
     invalidateThumb: (id) => thumbService?.invalidate(id),
     invalidateFull: (id) => fullService?.invalidate(id),
     emitChanged: (photoIds, membership = 'none') => applicationEvents.libraryChanged({ photoIds: [...photoIds], membership }),

@@ -36,6 +36,9 @@ const NODE_MODULES_PATH = path.join(ROOT, 'node_modules');
 // deliberate act — it asserts a package ships no license file, not that resolution
 // happened to fail.
 const PACKAGES_WITHOUT_LICENSE_TEXT = new Set([
+  // Published highgain@0.1.0 and ts-deepmerge@8.0.0 tarballs contain no license text.
+  'highgain',
+  'ts-deepmerge',
   'onnxruntime-common',
   // saxes@6.0.0 tarball contains JS, typings, README and package.json, no license file.
   'saxes',
@@ -76,6 +79,10 @@ Overlook is distributed as a packaged desktop application that bundles the
 third-party software listed below. This file is generated — do not edit it by
 hand. Regenerate it with \`npm run licenses:notices\` after changing
 dependencies.
+
+The bundled official C2PA signer/TSA trust snapshots are attributed to C2PA
+under CC-BY-4.0 in \`C2PA-TRUST-NOTICE.txt\`, shipped alongside this file with
+the source URLs, snapshot digests and full license.
 
 The bundled Electron runtime additionally embeds Chromium, Node.js, and other
 components; their full license texts ship inside the Electron distribution at

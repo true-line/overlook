@@ -4,16 +4,11 @@ import { join } from 'node:path';
 import { test, expect } from './support/app.js';
 import { mkE2eTmpDir } from './support/tmp-dir.js';
 
-// #495 acceptance over the real app: the provenance fixtures import through
-// the ordinary flow and the Inspector's Provenance section renders each
-// honest state from the evidence main evaluated locally — a declared
-// generator (Declared · AI-generated), a present-but-unvalidated credential
-// (Declared, "not validated by this build", never Verified), and a file with
-// no evidence (Unknown, with the copy that Unknown is not "human-made").
-// Re-check re-evaluates and keeps the same answer.
+// Real local C2PA checks use an explicitly enabled unpackaged fixture policy.
+// Production trust never includes this synthetic signing authority.
 
 const FIXTURES = join(import.meta.dirname, '../fixtures/provenance');
-const CARD_FILES = ['declared-generator.jpg', 'credential-stub.jpg', 'unknown.jpg'] as const;
+const CARD_FILES = ['declared-generator.jpg', 'signed-valid.jpg', 'signed-tampered.jpg', 'credential-stub.jpg', 'unknown.jpg'] as const;
 
 function makeCard(): string {
   const card = join(mkE2eTmpDir('overlook-e2e-provenance-'), 'PROVENANCE-FIXTURES');
@@ -22,20 +17,20 @@ function makeCard(): string {
   return card;
 }
 
-test('AI provenance: declared, credential present, unknown — honest Inspector states', async ({ launchOverlook }) => {
+test('AI provenance: signed-valid, tampered, unverifiable and unknown — honest Inspector states', async ({ launchOverlook }) => {
   test.setTimeout(90_000);
   const { page } = await launchOverlook({
     prefix: 'overlook-e2e-provenance-',
     readyTestId: null,
-    env: { OVERLOOK_IMPORT_SOURCE: makeCard() },
+    env: { OVERLOOK_IMPORT_SOURCE: makeCard(), OVERLOOK_C2PA_FIXTURE_TRUST: '1' },
   });
   await page.getByRole('button', { name: 'Start a new library' }).click();
   await page.getByRole('button', { name: 'Import', exact: true }).click();
   await expect(page.getByText('PROVENANCE-FIXTURES', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Import 3 photos' }).click();
-  await expect(page.getByText('All 3 photos imported and encrypted.')).toBeVisible({ timeout: 30_000 });
+  await page.getByRole('button', { name: 'Import 5 photos' }).click();
+  await expect(page.getByText('All 5 photos imported and encrypted.')).toBeVisible({ timeout: 30_000 });
   await page.getByRole('button', { name: 'Show in library' }).click();
-  await expect(page.getByTestId('virtual-grid').locator('.ovl-grid__cell')).toHaveCount(3);
+  await expect(page.getByTestId('virtual-grid').locator('.ovl-grid__cell')).toHaveCount(5);
 
   const inspector = page.getByRole('complementary', { name: 'Inspector' });
   const section = inspector.getByTestId('inspector-provenance');
@@ -67,9 +62,28 @@ test('AI provenance: declared, credential present, unknown — honest Inspector 
   await expect(section).toContainText('no network');
   await close();
 
+  await open('signed-valid.jpg');
+  await expect(section).toHaveAttribute('data-tier', 'verified');
+  await expect(tier).toHaveText('Verified provenance');
+  await expect(section).toContainText('Content Credentials valid for these bytes');
+  await expect(section).toContainText('c2pa-web/0.17.2');
+  await expect(section).toContainText('no network');
+  await inspector.getByRole('button', { name: 'Re-check' }).click();
+  await expect(inspector.getByRole('button', { name: 'Re-check', exact: true })).toBeEnabled();
+  await expect(section).toHaveAttribute('data-status', 'evaluated');
+  await expect(section).toHaveAttribute('data-stale', 'false');
+  await expect(tier).toHaveText('Verified provenance');
+  await close();
+
+  await open('signed-tampered.jpg');
+  await expect(section).toHaveAttribute('data-tier', 'declared');
+  await expect(section).toContainText('Content Credentials invalid for these bytes');
+  await expect(section).not.toContainText('Verified provenance');
+  await close();
+
   await open('credential-stub.jpg');
   await expect(section).toHaveAttribute('data-tier', 'declared');
-  await expect(section).toContainText('Content Credentials present — not validated by this build');
+  await expect(section).toContainText('Content Credentials present — not verifiable locally');
   await expect(section).toContainText('unverifiable');
   await expect(section).not.toContainText('Verified provenance');
   await close();
@@ -81,6 +95,7 @@ test('AI provenance: declared, credential present, unknown — honest Inspector 
   await expect(section).toContainText('Unknown is not a claim that a person made this image.');
   // Re-check re-evaluates locally and lands on the same honest answer.
   await inspector.getByRole('button', { name: 'Re-check' }).click();
+  await expect(inspector.getByRole('button', { name: 'Re-check', exact: true })).toBeEnabled();
   await expect(section).toHaveAttribute('data-status', 'evaluated');
   await expect(section).toHaveAttribute('data-tier', 'unknown');
   await expect(section).toHaveAttribute('data-stale', 'false');

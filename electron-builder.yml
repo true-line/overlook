@@ -25,6 +25,8 @@ directories:
 extraResources:
   - LICENSE
   - THIRD-PARTY-NOTICES.md
+  - from: resources/provenance/C2PA-TRUST-NOTICE.txt
+    to: C2PA-TRUST-NOTICE.txt
 files:
   - out/**
   # The workspace is linked during packaging, so electron-builder otherwise

@@ -14,6 +14,8 @@ import { createDuplicateIndexRuntime, type DuplicateIndexRuntime } from '../libr
 import type { FingerprintIndexStatus } from '../db/fingerprint-repository.js';
 import { createPhotoEditRuntime } from '../library/photo-edit-runtime.js';
 import type { PhotoEditService } from '../library/photo-edit-service.js';
+import { selectC2paPolicy } from '../provenance/c2pa-policy.js';
+import type { C2paPolicy } from '../provenance/c2pa-protocol.js';
 import { createProvenanceRuntime } from '../library/provenance-runtime.js';
 import type { ProvenanceService } from '../library/provenance-service.js';
 import { createVariantRuntime } from '../library/variant-runtime.js';
@@ -31,6 +33,7 @@ export interface MaintenanceContext {
   readonly parts: LibraryParts;
   readonly runtime: Pick<ImportRuntime, 'thumbnails'>;
   readonly appVersion: string;
+  readonly c2paPolicy?: C2paPolicy | undefined;
   readonly invalidateThumb: (id: string) => void;
   readonly invalidateFull: (id: string) => void;
   readonly emitChanged: (photoIds: readonly string[], membership?: 'none' | 'library') => void;
@@ -139,7 +142,7 @@ export function buildMaintenanceServices(ctx: MaintenanceContext): MaintenanceSe
     emitPending: ctx.emitPending,
     scheduleAutoBackup: ctx.scheduleAutoBackup,
   });
-  const provenance = createProvenanceRuntime({ parts, scheduleAutoBackup: ctx.scheduleAutoBackup });
+  const provenance = createProvenanceRuntime({ parts, scheduleAutoBackup: ctx.scheduleAutoBackup, c2paPolicy: ctx.c2paPolicy });
   const variants = createVariantRuntime({
     parts,
     runtime,
@@ -179,4 +182,12 @@ export function buildMaintenanceServices(ctx: MaintenanceContext): MaintenanceSe
       await Promise.all([histogram.close(), duplicates.close(), originalRecovery.drain(), localDrain]);
     },
   };
+}
+
+/** Main supplies its packaged-build-gated environment; no renderer policy input. */
+export function maintenanceEnvironment(
+  app: { getVersion(): string; getAppPath(): string },
+  harnessEnv: (name: string) => string | undefined,
+): Pick<MaintenanceContext, 'appVersion' | 'c2paPolicy'> {
+  return { appVersion: app.getVersion(), c2paPolicy: selectC2paPolicy(harnessEnv, app.getAppPath()) };
 }

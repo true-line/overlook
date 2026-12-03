@@ -1,0 +1,14 @@
+{
+  "license": "CC0-1.0",
+  "generator": "../generate-c2pa-fixtures.mjs",
+  "fixtures": [
+    {
+      "file": "../signed-valid.jpg",
+      "sha256": "36f24e9f696a4913e372edc9668e796ec29fcbc9af020c814eadfcef725bbe0d"
+    },
+    {
+      "file": "../signed-tampered.jpg",
+      "sha256": "dba4abc55ec49d97978beda4f84c829f051a2d09bcf1f454d47918c3a6d8858c"
+    }
+  ]
+}

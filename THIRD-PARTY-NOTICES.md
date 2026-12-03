@@ -5,6 +5,10 @@ third-party software listed below. This file is generated — do not edit it by
 hand. Regenerate it with `npm run licenses:notices` after changing
 dependencies.
 
+The bundled official C2PA signer/TSA trust snapshots are attributed to C2PA
+under CC-BY-4.0 in `C2PA-TRUST-NOTICE.txt`, shipped alongside this file with
+the source URLs, snapshot digests and full license.
+
 The bundled Electron runtime additionally embeds Chromium, Node.js, and other
 components; their full license texts ship inside the Electron distribution at
 `LICENSES.chromium.html` and are incorporated here by reference.
@@ -15,6 +19,10 @@ components; their full license texts ship inside the Electron distribution at
 | ------- | ------- | ------- |
 | `@anthropic-ai/sdk` | 1.14.0 | Apache-2.0 |
 | `@babel/runtime` | 7.29.7 | MIT |
+| `@contentauth/c2pa-types` | 0.8.0 | UNKNOWN |
+| `@contentauth/c2pa-utilities` | 0.5.2 | MIT |
+| `@contentauth/c2pa-wasm` | 0.15.2 | MIT |
+| `@contentauth/c2pa-web` | 0.17.2 | MIT |
 | `@emnapi/runtime` | 1.11.3 | MIT |
 | `@img/colour` | 1.1.0 | MIT |
 | `@img/sharp-darwin-arm64` | 0.35.5 | Apache-2.0 |
@@ -62,6 +70,7 @@ components; their full license texts ship inside the Electron distribution at
 | `globalthis` | 1.0.4 | MIT |
 | `gopd` | 1.2.0 | MIT |
 | `has-property-descriptors` | 1.0.2 | MIT |
+| `highgain` | 0.1.0 | ISC |
 | `json-schema-to-ts` | 3.1.1 | MIT |
 | `matcher` | 4.0.0 | MIT |
 | `mpegts.js` | 1.8.2 | Apache-2.0 |
@@ -82,6 +91,7 @@ components; their full license texts ship inside the Electron distribution at
 | `sqlite-vec-windows-x64` | 0.1.9 | MIT OR Apache |
 | `standardwebhooks` | 1.0.0 | MIT |
 | `ts-algebra` | 2.0.0 | MIT |
+| `ts-deepmerge` | 8.0.0 | ISC |
 | `tslib` | 2.8.1 | 0BSD |
 | `type-fest` | 0.20.2 | (MIT OR CC0-1.0) |
 | `undici` | 6.29.1 | MIT |
@@ -344,6 +354,126 @@ NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
 LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
+
+---
+
+## @contentauth/c2pa-types 0.8.0
+
+License: UNKNOWN
+
+```
+MIT License
+
+© Copyright 2025 Adobe. All rights reserved.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+---
+
+## @contentauth/c2pa-utilities 0.5.2
+
+License: MIT
+
+```
+MIT License
+
+© Copyright 2025 Adobe. All rights reserved.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+---
+
+## @contentauth/c2pa-wasm 0.15.2
+
+License: MIT
+
+```
+MIT License
+
+© Copyright 2025 Adobe. All rights reserved.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+---
+
+## @contentauth/c2pa-web 0.17.2
+
+License: MIT
+
+```
+MIT License
+
+© Copyright 2025 Adobe. All rights reserved.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 ```
 
 ---
@@ -1580,6 +1710,14 @@ SOFTWARE.
 
 ---
 
+## highgain 0.1.0
+
+License: ISC
+
+_No license text file was found in the published package._
+
+---
+
 ## json-schema-to-ts 3.1.1
 
 License: MIT
@@ -2445,6 +2583,14 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+---
+
+## ts-deepmerge 8.0.0
+
+License: ISC
+
+_No license text file was found in the published package._
 
 ---
 

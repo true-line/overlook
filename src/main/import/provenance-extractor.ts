@@ -2,15 +2,14 @@ import { inflateSync } from 'node:zlib';
 
 import exifr from 'exifr';
 
-import type { ProvenanceClaim, ProvenanceSource } from '../../shared/library/provenance.js';
+import { PROVENANCE_SOURCE_LIMIT, type ProvenanceClaim, type ProvenanceSource } from '../../shared/library/provenance.js';
 import { plainXmlText } from './xmp-metadata.js';
 
 // Local provenance extraction (#495, ADR-0031 §5). Pure byte inspection —
 // bounded, non-validating, never networked: it reports what the file
 // DECLARES (XMP source type, creator tool, edit history agents, EXIF
 // Software, PNG text chunks written by generators) and whether a C2PA
-// credential container is PRESENT. This build ships no C2PA validator or
-// trust policy, so a present credential is reported `unverifiable` with a
+// credential container is PRESENT. This extractor does not validate credentials, so presence is reported `unverifiable` with a
 // null validator; it is never promoted to Verified. Malformed input simply
 // contributes nothing.
 
@@ -22,7 +21,6 @@ import { plainXmlText } from './xmp-metadata.js';
  * a video never materializes the whole file (#1113 review).
  */
 export const PROVENANCE_SCAN_LIMIT = 32 * 1024 * 1024;
-const MAX_SOURCES = 64;
 const MAX_VALUE = 2000;
 const MAX_CHUNKS = 4096;
 const MAX_INFLATED = 256 * 1024;
@@ -350,7 +348,7 @@ export async function extractProvenanceSources(bytes: Buffer, sidecarXmp: readon
     const sidecarPacket = findXmpPacket(sidecar) ?? (sidecar.length <= PROVENANCE_SCAN_LIMIT ? sidecar.toString('utf8') : null);
     if (sidecarPacket !== null) sources.push(...xmpSources(sidecarPacket, 'xmp-sidecar'));
   }
-  return dedupe(sources).slice(0, MAX_SOURCES);
+  return dedupe(sources).slice(0, PROVENANCE_SOURCE_LIMIT);
 }
 
 function dedupe(sources: readonly ProvenanceSource[]): ProvenanceSource[] {

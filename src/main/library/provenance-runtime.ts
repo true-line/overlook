@@ -5,9 +5,13 @@ import { BlobStoreError } from '../blobs/blob-store.js';
 import { PhotosRepository } from '../db/photos-repository.js';
 import { ProvenanceRepository } from '../db/provenance-repository.js';
 import { SidecarRepository } from '../db/sidecar-repository.js';
-import { extractProvenanceSources, PROVENANCE_SCAN_LIMIT } from '../import/provenance-extractor.js';
+import { PROVENANCE_SCAN_LIMIT } from '../import/provenance-extractor.js';
 import type { LibraryParts } from './library-parts.js';
 import { ProvenanceService } from './provenance-service.js';
+import { PRODUCTION_C2PA_POLICY, provenanceEvaluatorFor } from '../provenance/c2pa-policy.js';
+import { createLocalProvenanceEvaluator } from '../provenance/local-provenance.js';
+import type { C2paPolicy } from '../provenance/c2pa-protocol.js';
+import type { PhotoRecord } from '../../shared/library/types.js';
 import { assetOwnerOf } from '../../shared/library/asset-owner.js';
 
 // Wires the provenance service (#495) to the library parts the way the edit
@@ -17,6 +21,7 @@ import { assetOwnerOf } from '../../shared/library/asset-owner.js';
 export interface ProvenanceRuntimeContext {
   readonly parts: LibraryParts;
   readonly scheduleAutoBackup: () => void;
+  readonly c2paPolicy?: C2paPolicy | undefined;
 }
 
 /**
@@ -41,6 +46,8 @@ export async function readPrefix(stream: Readable, limit: number): Promise<Buffe
 
 export function createProvenanceRuntime(ctx: ProvenanceRuntimeContext): ProvenanceService {
   const { parts } = ctx;
+  const policy = ctx.c2paPolicy ?? PRODUCTION_C2PA_POLICY;
+  const authorized = (photo: Pick<PhotoRecord, 'keyId'>) => parts.db.open && parts.keyStore.hasKey(photo.keyId);
   const sidecars = new SidecarRepository(parts.db);
   return new ProvenanceService({
     repo: new PhotosRepository(parts.db),
@@ -74,7 +81,9 @@ export function createProvenanceRuntime(ctx: ProvenanceRuntimeContext): Provenan
       }
       return loaded;
     },
-    extract: extractProvenanceSources,
+    extract: createLocalProvenanceEvaluator(policy, authorized),
+    evaluator: provenanceEvaluatorFor(policy),
+    authorized,
     now: () => new Date().toISOString(),
     changed: () => ctx.scheduleAutoBackup(),
   });

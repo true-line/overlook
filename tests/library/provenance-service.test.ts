@@ -4,11 +4,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
 
+import { C2paDeferredError } from '../../src/main/provenance/c2pa-protocol.js';
 import { openLibraryDatabase } from '../../src/main/db/database.js';
 import { PhotosRepository } from '../../src/main/db/photos-repository.js';
 import { ProvenanceRepository } from '../../src/main/db/provenance-repository.js';
 import { run } from '../../src/main/db/sql.js';
-import { ProvenanceService } from '../../src/main/library/provenance-service.js';
+import { ProvenanceService, type ProvenanceServiceDeps } from '../../src/main/library/provenance-service.js';
 import { PROVENANCE_EVALUATOR, buildProvenanceEvidence, type ProvenanceSource } from '../../src/shared/library/provenance.js';
 import type { PhotoInsert } from '../../src/shared/library/types.js';
 
@@ -56,7 +57,7 @@ interface Harness {
   sidecars: Buffer[];
 }
 
-function harness(): Harness {
+function harness(extra: Partial<Pick<ProvenanceServiceDeps, 'authorized' | 'extract' | 'evaluator'>> = {}): Harness {
   const db = openLibraryDatabase({
     path: join(mkdtempSync(join(tmpdir(), 'overlook-provenance-service-')), 'library.db'),
     dbKey: Buffer.alloc(32, 5),
@@ -94,6 +95,7 @@ function harness(): Harness {
         return `2026-09-02T10:00:${String(clock).padStart(2, '0')}.000Z`;
       },
       changed: (photoId) => calls.changed.push(photoId),
+      ...extra,
     }),
   };
   return state;
@@ -189,3 +191,92 @@ describe('provenance service (#495)', () => {
     await assert.rejects(h.service.get('nope'), /not found/u);
   });
 });
+
+test('a validator/trust-policy bump rechecks stored evidence without rewriting the library (#1112)', async (t) => {
+  const h = harness({ evaluator: 'c2pa/next;policy/next' });
+  t.after(() => h.db.close());
+  h.provenance.put('P1', buildProvenanceEvidence({ subjectHash: HASH_A, evaluatedAt: AT, sources: [], evaluator: 'c2pa/old;policy/old' }));
+  assert.equal(h.service.current('P1').stale, true);
+  const result = await h.service.get('P1');
+  assert.equal(result.stale, false);
+  assert.equal(result.evidence?.evaluator, 'c2pa/next;policy/next');
+  assert.equal(h.calls.loads, 1);
+  assert.equal(h.repo.get('P1')?.contentHash, HASH_A);
+});
+
+for (const transition of ['revoked', 'subject', 'key', 'closed'] as const)
+  test(`late provenance cannot publish after ${transition} and wipes subject/sidecars (#1112)`, async (t) => {
+    let authorized = true;
+    let finish: (sources: readonly ProvenanceSource[]) => void = () => undefined;
+    let started: () => void = () => undefined;
+    const entered = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const pending = new Promise<readonly ProvenanceSource[]>((resolve) => {
+      finish = resolve;
+    });
+    let seen: Buffer[] = [];
+    const h = harness({
+      authorized: () => authorized,
+      extract: (bytes, sidecars) => {
+        seen = [bytes, ...sidecars];
+        started();
+        return pending;
+      },
+    });
+    t.after(() => {
+      if (h.db.open) h.db.close();
+    });
+    h.sidecars = [Buffer.from('private sidecar')];
+    const running = h.service.get('P1');
+    await entered;
+    if (transition === 'revoked') authorized = false;
+    if (transition === 'subject') run(h.db, 'UPDATE photos SET content_hash = ? WHERE id = ?', 'b'.repeat(64), 'P1');
+    if (transition === 'key') run(h.db, 'UPDATE keys SET material_present = 0 WHERE id = 1');
+    if (transition === 'closed') {
+      authorized = false;
+      h.db.close();
+    }
+    finish([
+      { kind: 'credential', format: 'c2pa', container: 'jpeg-app11', bytes: 10, outcome: 'valid', validator: 'late', reason: 'late' },
+    ]);
+    if (transition === 'closed') await assert.rejects(running);
+    else {
+      assert.equal((await running).status, 'deferred');
+      assert.equal(h.provenance.get('P1'), null);
+    }
+    assert.deepEqual(h.calls.changed, []);
+    assert.equal(seen.length, 2);
+    for (const bytes of seen) assert.ok(bytes.every((byte) => byte === 0));
+  });
+
+for (const reason of ['busy', 'timeout', 'unavailable', 'revoked'] as const)
+  for (const existing of [false, true])
+    test(`${reason} defers without a fresh record or backup debt and retries on the next get (${existing ? 'stale' : 'unchecked'}) (#1112)`, async (t) => {
+      let attempts = 0;
+      const h = harness({
+        extract: () => {
+          attempts += 1;
+          return attempts === 1 ? Promise.reject(new C2paDeferredError(reason)) : Promise.resolve([]);
+        },
+      });
+      t.after(() => h.db.close());
+      if (existing)
+        h.provenance.put('P1', {
+          ...buildProvenanceEvidence({ subjectHash: HASH_A, evaluatedAt: AT, sources: [] }),
+          evaluator: 'previous',
+        });
+      const before = h.provenance.get('P1');
+      const deferred = await h.service.get('P1');
+      assert.equal(deferred.status, 'deferred');
+      assert.equal(deferred.deferredReason, reason);
+      assert.deepEqual(h.provenance.get('P1'), before);
+      assert.deepEqual(h.calls.changed, []);
+      assert.equal(deferred.stale, existing);
+      const retried = await h.service.get('P1');
+      assert.equal(attempts, 2);
+      assert.equal(retried.status, 'evaluated');
+      assert.equal(retried.stale, false);
+      assert.equal(retried.deferredReason, undefined);
+      assert.deepEqual(h.calls.changed, ['P1']);
+    });

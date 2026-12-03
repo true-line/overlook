@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { PROVENANCE_EVALUATOR } from './provenance-validator.js';
 
 // AI-generation provenance (#495, ADR-0031 §5). Provenance is evidence, not
 // a verdict: Overlook records non-collapsible tiers — Verified (a
@@ -12,8 +13,11 @@ import { z } from 'zod';
 // newer version is preserved and reported unsupported, never rewritten.
 
 export const PROVENANCE_FORMAT_VERSION = 1;
+export const PROVENANCE_SOURCE_LIMIT = 64;
+export const PROVENANCE_DEFERRAL_REASONS = ['busy', 'timeout', 'unavailable', 'revoked'] as const;
+export type ProvenanceDeferralReason = (typeof PROVENANCE_DEFERRAL_REASONS)[number];
 /** Bump whenever extraction or tier rules change so stored evidence re-evaluates. */
-export const PROVENANCE_EVALUATOR = 'overlook-provenance/1';
+export { PROVENANCE_EVALUATOR } from './provenance-validator.js';
 
 export const PROVENANCE_TIERS = ['verified', 'declared', 'detected', 'unknown'] as const;
 export type ProvenanceTier = (typeof PROVENANCE_TIERS)[number];
@@ -78,7 +82,7 @@ export const provenanceEvidenceSchema = z.strictObject({
   /** Whether any byte or metadata left the device to produce this record. */
   network: z.boolean(),
   tier: z.enum(PROVENANCE_TIERS),
-  sources: z.array(provenanceSourceSchema).max(64).readonly(),
+  sources: z.array(provenanceSourceSchema).max(PROVENANCE_SOURCE_LIMIT).readonly(),
 });
 
 export type ProvenanceEvidence = z.infer<typeof provenanceEvidenceSchema>;
@@ -136,11 +140,12 @@ export function buildProvenanceEvidence(input: {
   readonly subjectHash: string;
   readonly evaluatedAt: string;
   readonly sources: readonly ProvenanceSource[];
+  readonly evaluator?: string | undefined;
 }): ProvenanceEvidence {
   return provenanceEvidenceSchema.parse({
     version: PROVENANCE_FORMAT_VERSION,
     subjectHash: input.subjectHash,
-    evaluator: PROVENANCE_EVALUATOR,
+    evaluator: input.evaluator ?? PROVENANCE_EVALUATOR,
     evaluatedAt: input.evaluatedAt,
     network: false,
     tier: deriveProvenanceTier(input.sources),
@@ -149,6 +154,6 @@ export function buildProvenanceEvidence(input: {
 }
 
 /** True when the record no longer describes the current bytes or was produced by an older evaluator. */
-export function provenanceIsStale(evidence: ProvenanceEvidence, subjectHash: string): boolean {
-  return evidence.subjectHash !== subjectHash || evidence.evaluator !== PROVENANCE_EVALUATOR;
+export function provenanceIsStale(evidence: ProvenanceEvidence, subjectHash: string, evaluator = PROVENANCE_EVALUATOR): boolean {
+  return evidence.subjectHash !== subjectHash || evidence.evaluator !== evaluator;
 }

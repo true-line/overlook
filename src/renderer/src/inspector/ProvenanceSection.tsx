@@ -37,7 +37,7 @@ const messages = defineMessages({
   summaryInvalid: { id: 'inspector.provenance.summary.invalid', defaultMessage: 'Content Credentials invalid for these bytes' },
   summaryUnverifiable: {
     id: 'inspector.provenance.summary.unverifiable',
-    defaultMessage: 'Content Credentials present — not validated by this build',
+    defaultMessage: 'Content Credentials present — not verifiable locally',
   },
   summaryDeclared: { id: 'inspector.provenance.summary.declared', defaultMessage: '{claim} — declared by metadata, not verified' },
   summaryDetected: { id: 'inspector.provenance.summary.detected', defaultMessage: 'Detector report — not verified' },
@@ -56,6 +56,13 @@ const messages = defineMessages({
   noteVerified: { id: 'inspector.provenance.note.verified', defaultMessage: 'Validated locally against {validator}.' },
   stale: { id: 'inspector.provenance.stale', defaultMessage: 'Re-check needed — the bytes or the checker changed' },
   deferred: { id: 'inspector.provenance.deferred', defaultMessage: 'Original not local — checked when it returns' },
+  deferredBusy: { id: 'inspector.provenance.deferred.busy', defaultMessage: 'Local checker busy — try Re-check again shortly' },
+  deferredTimeout: { id: 'inspector.provenance.deferred.timeout', defaultMessage: 'Local check timed out — try Re-check again' },
+  deferredUnavailable: {
+    id: 'inspector.provenance.deferred.unavailable',
+    defaultMessage: 'Local checker unavailable — try Re-check again',
+  },
+  deferredRevoked: { id: 'inspector.provenance.deferred.revoked', defaultMessage: 'Local access changed — re-check when access returns' },
   local: { id: 'inspector.provenance.local', defaultMessage: 'Local check only · no network' },
   evidence: { id: 'inspector.provenance.evidence', defaultMessage: 'Evidence' },
   checked: { id: 'inspector.provenance.checked', defaultMessage: 'Checked' },
@@ -72,6 +79,13 @@ const messages = defineMessages({
   refresh: { id: 'inspector.provenance.refresh', defaultMessage: 'Re-check' },
   checking: { id: 'inspector.provenance.checking', defaultMessage: 'Checking…' },
 });
+
+const DEFERRED_MESSAGE = {
+  busy: 'deferredBusy',
+  timeout: 'deferredTimeout',
+  unavailable: 'deferredUnavailable',
+  revoked: 'deferredRevoked',
+} as const;
 
 const SECTION_CLASS = 'ovl-inspector__section';
 const TITLE_CLASS = 'ovl-inspector__sectionTitle';
@@ -232,7 +246,9 @@ export function ProvenanceSection({ photoId, api }: ProvenanceSectionProps): Rea
       ) : null}
       {deferred ? (
         <p className={NOTE_CLASS} style={{ color: STALE_TONE }}>
-          {intl.formatMessage(messages.deferred)}
+          {intl.formatMessage(
+            payload?.deferredReason === undefined ? messages.deferred : messages[DEFERRED_MESSAGE[payload.deferredReason]],
+          )}
         </p>
       ) : null}
       {evidence === null || state === 'unsupported' ? null : <p className={NOTE_CLASS}>{noteOf(intl, evidence.tier, sources)}</p>}
