@@ -1,5 +1,11 @@
 # photos
 
+## 0.79.1
+
+### Patch Changes
+
+- 63f6a3a: Recognize Opus audio in MP4 videos, use container-specific playback capability checks, and let existing imports recheck unknown stream facts through Retry repair.
+
 ## 0.79.0
 
 ### Minor Changes
