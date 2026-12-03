@@ -72,7 +72,7 @@ Detected renderer is exercised separately in Storybook and registry unit tests.
    network". Re-check preserves the same verified outcome. Open
    `signed-tampered.jpg`: **Declared**, "Content Credentials invalid for these
    bytes", never Verified. Open `credential-stub.jpg`. **Expected:** **Declared**, summary "Content
-   Credentials present — not validated by this build", a Credential row
+   Credentials present — not verifiable locally", a Credential row
    reading `C2PA · jpeg-app11 · N bytes · unverifiable`. The words "Verified
    provenance" appear nowhere.
 4. Open `unknown.jpg`. **Expected:** **Unknown** (neutral badge), "No
@@ -87,7 +87,8 @@ Detected renderer is exercised separately in Storybook and registry unit tests.
    and unsupported credentials remain unverifiable. The isolated SDK permits
    one active check, with a 10-second validation deadline (excluding custody
    reads), and awaits worker disposal before returning. Busy, unavailable or
-   timed-out checks claim no success; Re-check retries. Lock/key removal or a
+   timed-out checks defer without replacing stored evidence or dirtying backups;
+   the Inspector names the retry reason, and a later view or Re-check retries. Lock/key removal or a
    library switch revokes results, and late completion cannot publish them.
 6. Offload the original of an evaluated photo (or open a library whose
    originals are cloud-only) and view it. **Expected:** the existing record
@@ -142,3 +143,9 @@ policy-version rechecks and late results after key, subject or library authority
 changes, including buffer wiping and no publication after database closure.
 Heavy Electron/Storybook/build qualification runs in hosted CI; unit-level
 materialization or cryptographic evidence alone does not establish UI coverage.
+
+Review regressions also cover transient busy/timeout/unavailable/revoked checks
+with unchecked and stale records (no durable write or backup debt, next-read
+retry), the Inspector's distinct retry copy, the combined 64-source bound with
+eight detectors, SDK initialization failures, accurate structural/binding
+reasons, and FIFO message delivery across slow Blob hydration.

@@ -1529,6 +1529,18 @@
   "inspector.provenance.deferred": {
     "defaultMessage": "Original not local — checked when it returns"
   },
+  "inspector.provenance.deferred.busy": {
+    "defaultMessage": "Local checker busy — try Re-check again shortly"
+  },
+  "inspector.provenance.deferred.revoked": {
+    "defaultMessage": "Local access changed — re-check when access returns"
+  },
+  "inspector.provenance.deferred.timeout": {
+    "defaultMessage": "Local check timed out — try Re-check again"
+  },
+  "inspector.provenance.deferred.unavailable": {
+    "defaultMessage": "Local checker unavailable — try Re-check again"
+  },
   "inspector.provenance.evidence": {
     "defaultMessage": "Evidence"
   },

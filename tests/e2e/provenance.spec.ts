@@ -69,6 +69,7 @@ test('AI provenance: signed-valid, tampered, unverifiable and unknown — honest
   await expect(section).toContainText('c2pa-web/0.17.2');
   await expect(section).toContainText('no network');
   await inspector.getByRole('button', { name: 'Re-check' }).click();
+  await expect(inspector.getByRole('button', { name: 'Re-check', exact: true })).toBeEnabled();
   await expect(section).toHaveAttribute('data-status', 'evaluated');
   await expect(section).toHaveAttribute('data-stale', 'false');
   await expect(tier).toHaveText('Verified provenance');
@@ -94,6 +95,7 @@ test('AI provenance: signed-valid, tampered, unverifiable and unknown — honest
   await expect(section).toContainText('Unknown is not a claim that a person made this image.');
   // Re-check re-evaluates locally and lands on the same honest answer.
   await inspector.getByRole('button', { name: 'Re-check' }).click();
+  await expect(inspector.getByRole('button', { name: 'Re-check', exact: true })).toBeEnabled();
   await expect(section).toHaveAttribute('data-status', 'evaluated');
   await expect(section).toHaveAttribute('data-tier', 'unknown');
   await expect(section).toHaveAttribute('data-stale', 'false');

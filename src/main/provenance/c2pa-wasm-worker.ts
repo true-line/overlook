@@ -1,4 +1,5 @@
 import { parentPort, workerData, type Transferable } from 'node:worker_threads';
+import { createC2paMessageQueue } from './c2pa-message-queue.js';
 import { runInThisContext } from 'node:vm';
 
 // The fixed, bundled SDK creates a classic worker script as a local Blob.
@@ -33,14 +34,16 @@ class LocalFileReaderSync {
 }
 Reflect.set(globalThis, 'self', globalThis);
 Reflect.set(globalThis, 'FileReaderSync', LocalFileReaderSync);
+const enqueue = createC2paMessageQueue(() => {
+  process.exitCode = 1;
+  parentPort?.close();
+});
 Reflect.set(globalThis, 'addEventListener', (name: string, listener: (event: { data: unknown }) => void) => {
   parentPort?.on(name, (data: unknown) => {
-    void hydrate(data)
-      .then(() => listener({ data }))
-      .catch(() => {
-        process.exitCode = 1;
-        parentPort?.close();
-      });
+    enqueue(async () => {
+      await hydrate(data);
+      listener({ data });
+    });
   });
 });
 Reflect.set(globalThis, 'postMessage', (value: unknown, options?: { transfer?: readonly Transferable[] }) =>

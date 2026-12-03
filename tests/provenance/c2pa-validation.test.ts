@@ -12,6 +12,8 @@ import { classifyC2paReport } from '../../src/main/provenance/c2pa-report.js';
 import { PRODUCTION_C2PA_POLICY, selectC2paPolicy, provenanceEvaluatorFor } from '../../src/main/provenance/c2pa-policy.js';
 import { createLocalProvenanceEvaluator } from '../../src/main/provenance/local-provenance.js';
 import { SIGNER_ANCHORS, TSA_ANCHORS, SIGNER_ANCHORS_SHA256, TSA_ANCHORS_SHA256 } from '../../src/main/provenance/c2pa-trust-data.js';
+import { ProvenanceDetectorRegistry } from '../../src/main/provenance/detector-registry.js';
+import { C2paDeferredError } from '../../src/main/provenance/c2pa-protocol.js';
 import { deriveProvenanceTier, buildProvenanceEvidence, provenanceIsStale } from '../../src/shared/library/provenance.js';
 
 const ROOT = join(import.meta.dirname, '../../../');
@@ -141,4 +143,45 @@ test('an actual worker deadline disposes the worker and releases admission for a
   const timed = await new C2paRunner({ deadlineMs: 1 }).validate(bytes, 'image/jpeg', policy);
   assert.equal(timed.reason, 'timeout');
   assert.equal((await new C2paRunner().validate(bytes, 'image/jpeg', policy)).outcome, 'valid');
+});
+
+test('64 extracted sources plus all eight detectors stay within the evidence bound (#1112)', async () => {
+  const bytes = fixture('credential-stub.jpg');
+  const sidecars = Array.from({ length: 64 }, (_, i) =>
+    Buffer.from(`<x:xmpmeta><rdf:RDF><rdf:Description xmp:CreatorTool="Adobe Firefly ${i}"/></rdf:RDF></x:xmpmeta>`),
+  );
+  const detectors = new ProvenanceDetectorRegistry(
+    Array.from({ length: 8 }, (_, i) => ({
+      name: `reviewed-${i}`,
+      version: '1',
+      limits: 'fixture only',
+      supports: () => true,
+      detect: () => Promise.resolve({ result: 'positive' as const, confidence: 0.5 }),
+    })),
+  );
+  const sources = await createLocalProvenanceEvaluator(policy, () => true, new C2paRunner(), detectors)(bytes, sidecars, subject(bytes));
+  assert.equal(sources.length, 64);
+  assert.equal(sources.filter((s) => s.kind === 'credential').length, 1);
+  assert.equal(sources.filter((s) => s.kind === 'detector').length, 8);
+  assert.doesNotThrow(() =>
+    buildProvenanceEvidence({ subjectHash: subject(bytes).contentHash, evaluatedAt: new Date().toISOString(), sources }),
+  );
+});
+test('transient runner outcomes defer evaluation rather than becoming current-version sources (#1112)', async () => {
+  const bytes = fixture('signed-valid.jpg');
+  for (const reason of ['busy', 'timeout', 'unavailable', 'revoked'] as const) {
+    const runner = new C2paRunner();
+    runner.validate = () => Promise.resolve({ outcome: 'unverifiable', reason });
+    await assert.rejects(
+      createLocalProvenanceEvaluator(policy, () => true, runner)(bytes, [], subject(bytes)),
+      (error: unknown) => error instanceof C2paDeferredError && error.reason === reason,
+    );
+  }
+});
+test('structural and missing-binding failures do not blame the trust snapshot (#1112)', () => {
+  for (const code of ['claimSignature.missing', 'assertion.hashedURI.missing', 'assertion.dataHash.malformed'])
+    assert.equal(classifyC2paReport(report([], [code], 'Invalid')).outcome, 'invalid');
+  assert.equal(classifyC2paReport(report(success.filter((code) => code !== 'assertion.dataHash.match'))).reason, 'unsupported');
+  assert.equal(classifyC2paReport(report(success, ['unknown.structural.failure'])).reason, 'unsupported');
+  assert.equal(classifyC2paReport(report(success, ['signingCredential.untrusted'], 'Valid')).reason, 'untrusted');
 });

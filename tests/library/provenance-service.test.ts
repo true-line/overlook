@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
 
+import { C2paDeferredError } from '../../src/main/provenance/c2pa-protocol.js';
 import { openLibraryDatabase } from '../../src/main/db/database.js';
 import { PhotosRepository } from '../../src/main/db/photos-repository.js';
 import { ProvenanceRepository } from '../../src/main/db/provenance-repository.js';
@@ -248,3 +249,34 @@ for (const transition of ['revoked', 'subject', 'key', 'closed'] as const)
     assert.equal(seen.length, 2);
     for (const bytes of seen) assert.ok(bytes.every((byte) => byte === 0));
   });
+
+for (const reason of ['busy', 'timeout', 'unavailable', 'revoked'] as const)
+  for (const existing of [false, true])
+    test(`${reason} defers without a fresh record or backup debt and retries on the next get (${existing ? 'stale' : 'unchecked'}) (#1112)`, async (t) => {
+      let attempts = 0;
+      const h = harness({
+        extract: () => {
+          attempts += 1;
+          return attempts === 1 ? Promise.reject(new C2paDeferredError(reason)) : Promise.resolve([]);
+        },
+      });
+      t.after(() => h.db.close());
+      if (existing)
+        h.provenance.put('P1', {
+          ...buildProvenanceEvidence({ subjectHash: HASH_A, evaluatedAt: AT, sources: [] }),
+          evaluator: 'previous',
+        });
+      const before = h.provenance.get('P1');
+      const deferred = await h.service.get('P1');
+      assert.equal(deferred.status, 'deferred');
+      assert.equal(deferred.deferredReason, reason);
+      assert.deepEqual(h.provenance.get('P1'), before);
+      assert.deepEqual(h.calls.changed, []);
+      assert.equal(deferred.stale, existing);
+      const retried = await h.service.get('P1');
+      assert.equal(attempts, 2);
+      assert.equal(retried.status, 'evaluated');
+      assert.equal(retried.stale, false);
+      assert.equal(retried.deferredReason, undefined);
+      assert.deepEqual(h.calls.changed, ['P1']);
+    });

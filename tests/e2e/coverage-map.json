@@ -782,6 +782,8 @@
             "tests/backup/provenance-manifest.test.ts",
             "tests/provenance/c2pa-validation.test.ts",
             "tests/provenance/c2pa-runner.test.ts",
+            "tests/provenance/c2pa-infrastructure.test.ts",
+            "tests/dom/provenance-deferral.test.tsx",
             "tests/provenance/detector-registry.test.ts"
           ]
         },

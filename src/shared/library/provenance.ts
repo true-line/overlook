@@ -13,6 +13,9 @@ import { PROVENANCE_EVALUATOR } from './provenance-validator.js';
 // newer version is preserved and reported unsupported, never rewritten.
 
 export const PROVENANCE_FORMAT_VERSION = 1;
+export const PROVENANCE_SOURCE_LIMIT = 64;
+export const PROVENANCE_DEFERRAL_REASONS = ['busy', 'timeout', 'unavailable', 'revoked'] as const;
+export type ProvenanceDeferralReason = (typeof PROVENANCE_DEFERRAL_REASONS)[number];
 /** Bump whenever extraction or tier rules change so stored evidence re-evaluates. */
 export { PROVENANCE_EVALUATOR } from './provenance-validator.js';
 
@@ -79,7 +82,7 @@ export const provenanceEvidenceSchema = z.strictObject({
   /** Whether any byte or metadata left the device to produce this record. */
   network: z.boolean(),
   tier: z.enum(PROVENANCE_TIERS),
-  sources: z.array(provenanceSourceSchema).max(64).readonly(),
+  sources: z.array(provenanceSourceSchema).max(PROVENANCE_SOURCE_LIMIT).readonly(),
 });
 
 export type ProvenanceEvidence = z.infer<typeof provenanceEvidenceSchema>;

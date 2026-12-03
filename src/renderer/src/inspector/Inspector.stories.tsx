@@ -57,8 +57,8 @@ const PHOTO: PhotoRecord = {
 };
 
 // #495: provenance evidence as main would report it, per tier. The stories
-// stub the bridge because no fixture can produce Verified or Detected from
-// bytes in a build without a validator or detector.
+// stub the bridge to test presentation independently of SDK execution. Real
+// signed-byte validation is covered by the provenance unit/Electron suites.
 function provenanceOf(
   tier: 'verified' | 'declared' | 'detected' | 'unknown',
   sources: readonly ProvenanceSource[],
@@ -423,7 +423,7 @@ export const ProvenanceCredentialUnverifiable: Story = {
   },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    await expect(await canvas.findByText('Content Credentials present — not validated by this build')).toBeVisible();
+    await expect(await canvas.findByText('Content Credentials present — not verifiable locally')).toBeVisible();
     await expect(canvas.getByTestId('inspector-provenance-tier')).toHaveTextContent('Declared');
     await expect(canvas.queryByText('Verified provenance')).toBeNull();
   },

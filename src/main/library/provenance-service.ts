@@ -1,3 +1,5 @@
+import { C2paDeferredError } from '../provenance/c2pa-protocol.js';
+import type { ProvenanceDeferralReason } from '../../shared/library/provenance.js';
 import type { ProvenanceRepository } from '../db/provenance-repository.js';
 import type { PhotosRepository } from '../db/photos-repository.js';
 import type { ProvenancePayload } from '../../shared/ipc/provenance-channels.js';
@@ -63,17 +65,17 @@ export class ProvenanceService {
   }
 
   private async evaluate(photo: PhotoRecord): Promise<ProvenancePayload> {
-    if (photo.locked || this.deps.authorized?.(photo) === false) return this.payload(photo, 'deferred');
+    if (photo.locked || this.deps.authorized?.(photo) === false) return this.payload(photo, 'deferred', 'revoked');
     const bytes = await this.deps.loadOriginal(photo);
     if (bytes === null) return this.payload(photo, 'deferred');
     try {
       const sidecars = await this.deps.loadSidecarXmp(photo);
       try {
         const sources = await this.deps.extract(bytes, sidecars, photo);
-        if (this.deps.authorized?.(photo) === false) return this.payload(photo, 'deferred');
+        if (this.deps.authorized?.(photo) === false) return this.payload(photo, 'deferred', 'revoked');
         const current = this.photo(photo.id);
         if (current.locked || current.contentHash !== photo.contentHash || current.keyId !== photo.keyId)
-          return this.payload(current, 'deferred');
+          return this.payload(current, 'deferred', 'revoked');
         const evidence = buildProvenanceEvidence({
           subjectHash: photo.contentHash,
           evaluatedAt: this.deps.now(),
@@ -82,6 +84,9 @@ export class ProvenanceService {
         });
         this.deps.provenance.put(photo.id, evidence);
         this.deps.changed(photo.id);
+      } catch (error) {
+        if (error instanceof C2paDeferredError) return this.payload(this.photo(photo.id), 'deferred', error.reason);
+        throw error;
       } finally {
         for (const sidecar of sidecars) sidecar.fill(0);
       }
@@ -91,7 +96,7 @@ export class ProvenanceService {
     return this.payload(photo, 'evaluated');
   }
 
-  private payload(photo: PhotoRecord, status: ProvenancePayload['status']): ProvenancePayload {
+  private payload(photo: PhotoRecord, status: ProvenancePayload['status'], deferredReason?: ProvenanceDeferralReason): ProvenancePayload {
     const stored = this.deps.provenance.get(photo.id);
     const evidence = stored?.evidence ?? null;
     return {
@@ -100,6 +105,7 @@ export class ProvenanceService {
       unsupported: stored?.unsupported ?? null,
       stale: evidence !== null && provenanceIsStale(evidence, photo.contentHash, this.evaluator()),
       status,
+      ...(deferredReason === undefined ? {} : { deferredReason }),
     };
   }
 

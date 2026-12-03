@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { PROVENANCE_DEFERRAL_REASONS, type ProvenanceDeferralReason } from '../../shared/library/provenance.js';
 
 export const C2PA_SUBJECT_LIMIT = 32 * 1024 * 1024;
 export const C2PA_DEADLINE_MS = 10_000;
@@ -33,3 +34,14 @@ export const c2paReasons: Readonly<Record<C2paResult['reason'], string>> = {
   revoked: 'Library or key authority changed before validation completed.',
   busy: 'Another local credential check is running; re-check when it completes.',
 };
+
+/** Transient checker failure must not become a fresh, durable evidence record. */
+export class C2paDeferredError extends Error {
+  constructor(readonly reason: ProvenanceDeferralReason) {
+    super(c2paReasons[reason]);
+  }
+}
+export function deferTransientC2pa(result: C2paResult): void {
+  const reason = z.enum(PROVENANCE_DEFERRAL_REASONS).safeParse(result.reason);
+  if (reason.success) throw new C2paDeferredError(reason.data);
+}

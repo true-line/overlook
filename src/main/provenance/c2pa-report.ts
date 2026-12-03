@@ -11,6 +11,11 @@ const reportSchema = z.object({
 const HARD_BINDINGS = new Set(['assertion.dataHash.match', 'assertion.bmffHash.match', 'assertion.boxesHash.match']);
 const INTEGRITY_FAILURES = new Set([
   'claimSignature.mismatch',
+  'claimSignature.missing',
+  'assertion.hashedURI.missing',
+  'assertion.dataHash.malformed',
+  'assertion.bmffHash.malformed',
+  'assertion.boxesHash.malformed',
   'assertion.dataHash.mismatch',
   'assertion.bmffHash.mismatch',
   'assertion.boxesHash.mismatch',
@@ -26,15 +31,26 @@ export function classifyC2paReport(value: unknown): C2paResult {
   const failures = [...active.failure, ...(report.validation_status ?? [])];
   if (failures.some(({ code }) => INTEGRITY_FAILURES.has(code))) return { outcome: 'invalid', reason: 'integrity' };
   const success = new Set(active.success.map(({ code }) => code));
+  const boundSignature = success.has('claimSignature.validated') && [...HARD_BINDINGS].some((code) => success.has(code));
+  if (!boundSignature) return { outcome: 'unverifiable', reason: 'unsupported' };
   if (
     report.validation_state === 'Trusted' &&
     failures.length === 0 &&
     success.has('signingCredential.trusted') &&
-    success.has('claimSignature.validated') &&
-    success.has('claimSignature.insideValidity') &&
-    [...HARD_BINDINGS].some((code) => success.has(code))
-  ) {
+    success.has('claimSignature.insideValidity')
+  )
     return { outcome: 'valid', reason: 'validated' };
-  }
-  return { outcome: 'unverifiable', reason: 'untrusted' };
+  const trustFailures = new Set([
+    'signingCredential.untrusted',
+    'signingCredential.expired',
+    'signingCredential.revoked',
+    'signingCredential.invalid',
+    'claimSignature.outsideValidity',
+  ]);
+  if (
+    (failures.length > 0 && failures.every(({ code }) => trustFailures.has(code))) ||
+    (failures.length === 0 && report.validation_state === 'Valid')
+  )
+    return { outcome: 'unverifiable', reason: 'untrusted' };
+  return { outcome: 'unverifiable', reason: 'unsupported' };
 }
