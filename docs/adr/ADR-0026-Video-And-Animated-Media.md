@@ -295,3 +295,19 @@ per-item statuses:
 - The fixture matrix (supported / preserved-only / malformed / spoofed /
   truncated / over-budget, with recorded hashes) becomes part of the
   contract: a matrix row without a fixture is not a supported claim.
+
+## Implementation clarification — device discovery (2026-12-03, #1529)
+
+The §3 session cache describes settled device capabilities. An early
+`canPlayType` negative must not permanently freeze an uninitialized Chromium
+decoder inventory. A bounded asynchronous MediaCapabilities discovery may
+finish the initial probe, after which the original MIME/codec strings are
+revalidated and subscribed views refresh. A newly opened viewer also
+revalidates cached negatives. Share this work per renderer, not per photo;
+retain positive verdicts and do not poll unsupported codecs on a timer.
+
+This clarifies initialization of the existing Chromium capability set. It adds
+no decoder, supported container/codec row, persistent tier, or permission to
+drop an audio stream. A discovery query's result cannot authorize a different
+codec; the target's own capability verdict and the §3 all-stream rule still
+govern.
