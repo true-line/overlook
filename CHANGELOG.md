@@ -1,5 +1,11 @@
 # photos
 
+## 0.79.0
+
+### Minor Changes
+
+- 31c9bdb: Validate local Content Credentials against a versioned offline C2PA trust snapshot, with exact-subject integrity checks, honest unsupported outcomes, and automatic rechecks after validator or policy changes.
+
 ## 0.78.0
 
 ### Minor Changes
