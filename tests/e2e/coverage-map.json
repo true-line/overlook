@@ -3002,11 +3002,21 @@
       "coverage": [
         {
           "type": "playwright-e2e",
-          "path": "tests/e2e/video-media.spec.ts"
+          "paths": ["tests/e2e/video-media.spec.ts", "tests/e2e/video-playback.spec.ts"]
         },
         {
           "type": "unit-dom",
-          "paths": ["tests/library/common-video.test.ts", "tests/library/media-signatures.test.ts", "tests/library/mpeg-ts.test.ts"]
+          "paths": [
+            "tests/library/common-video.test.ts",
+            "tests/library/media-signatures.test.ts",
+            "tests/library/mpeg-ts.test.ts",
+            "tests/dom/video-playback.test.tsx",
+            "tests/dom/device-capabilities.test.tsx"
+          ]
+        },
+        {
+          "type": "manual",
+          "reason": "Signed macOS HEVC/AAC and affected-device capability verdicts require the real platform decoder; record evidence using docs/acceptance/Acceptance-Test-Common-Video-Playback.md. H.264 first-play/replay is decoded through the encrypted transport in CI."
         }
       ]
     },

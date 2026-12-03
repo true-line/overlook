@@ -10,7 +10,7 @@ import { fieldLabel } from '../disclosure/disclosure-messages.js';
 import type { AlbumSummary, PhotoRecord } from '../../../shared/library/types.js';
 import { useFormats } from '../i18n/use-formats.js';
 import { thumbUrl } from '../../../shared/library/thumb-url.js';
-import { videoTileProps } from '../media/device-capabilities.js';
+import { useDeviceMediaCapabilities, videoTileProps } from '../media/device-capabilities.js';
 import { Icon } from '../components/Icon';
 import { PhotoTile } from '../components/PhotoTile';
 import { activePredicate, anyDialogOpen } from '../../../shared/library/app-state.js';
@@ -71,6 +71,7 @@ export function LibraryGridView({
   readonly onTransfer?: ((entry: 'selection' | 'lightbox', photoIds: readonly string[]) => void) | undefined;
 }): ReactElement {
   const intl = useIntl();
+  const mediaCapabilities = useDeviceMediaCapabilities();
   const { formatCalendarDate, formatCount } = useFormats();
   const state = useAppState();
   const dispatch = useAppDispatch();
@@ -440,7 +441,7 @@ export function LibraryGridView({
             dispatchQuickActionVisibility({ type: 'target', id: active ? photo.id : null });
           }
         : undefined;
-    const tileMedia = videoTileProps(photo);
+    const tileMedia = videoTileProps(photo, mediaCapabilities);
     // Cache-bust the thumb/poster URL once a derivative is (re)generated in
     // place, so the tile reloads without a navigation (thumbEpoch, #548 §6).
     const epoch = state.thumbEpoch[photo.id];
