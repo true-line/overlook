@@ -1,5 +1,15 @@
 # photos
 
+## 0.79.0
+
+### Minor Changes
+
+- 31c9bdb: Validate local Content Credentials against a versioned offline C2PA trust snapshot, with exact-subject integrity checks, honest unsupported outcomes, and automatic rechecks after validator or policy changes.
+
+### Patch Changes
+
+- f5f8b3f: Refresh early negative decoder-capability results and attach the video source before intentional playback, fixing false preserved-only states and first-play, replay, and retry failures.
+
 ## 0.78.0
 
 ### Minor Changes
