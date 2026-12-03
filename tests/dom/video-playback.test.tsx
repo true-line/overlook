@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'react-intl';
+import mpegts from 'mpegts.js';
 
 import { AnnouncerProvider } from '../../src/renderer/src/components/LiveAnnouncer.js';
 import { LightboxVideo } from '../../src/renderer/src/lightbox/LightboxVideo.js';
@@ -29,17 +30,17 @@ const photo = {
   },
 } as PhotoRecord;
 
-function mount(capabilities: DeviceMediaCapabilities) {
+function mount(capabilities: DeviceMediaCapabilities, record = photo) {
   const container = document.createElement('div');
   document.body.append(container);
   const root = createRoot(container);
-  act(() =>
+  const render = (mediaSource = source) =>
     root.render(
       <IntlProvider locale="en">
         <AnnouncerProvider>
           <LightboxVideo
-            photo={photo}
-            src={source}
+            photo={record}
+            src={mediaSource}
             chromeVisible
             onActivity={() => undefined}
             onExport={() => undefined}
@@ -47,10 +48,11 @@ function mount(capabilities: DeviceMediaCapabilities) {
           />
         </AnnouncerProvider>
       </IntlProvider>,
-    ),
-  );
+    );
+  act(() => render());
   return {
     container,
+    updateSource: (mediaSource: string) => act(() => render(mediaSource)),
     click(name: string) {
       const button = container.querySelector<HTMLButtonElement>(`[aria-label="${name}"]`);
       assert.ok(button);
@@ -127,6 +129,23 @@ test('a native play rejection offers retry, which attaches a fresh source before
   }
 });
 
+test('refreshing a custody URL cannot remove the new source before playback (#1529)', () => {
+  const observed: (string | null)[] = [];
+  const restore = mockPlay(function () {
+    observed.push(this.getAttribute('src'));
+    return Promise.resolve();
+  });
+  const view = mount({ canDecodeCodec: () => true, transportStreamRemuxAvailable: false });
+  try {
+    view.click('Play video');
+    view.updateSource(`${source}?refreshed=1`);
+    assert.deepEqual(observed, [source, `${source}?refreshed=1`]);
+  } finally {
+    view.close();
+    restore();
+  }
+});
+
 test('a rejected video OR audio capability keeps originals unloaded and export available (#1529)', () => {
   for (const rejected of ['H.265', 'AAC']) {
     const view = mount({ canDecodeCodec: (codec) => codec !== rejected, transportStreamRemuxAvailable: false });
@@ -167,6 +186,69 @@ test('closing while play is pending clears its source and ignores a late rejecti
     });
     assert.equal(view.container.textContent, '', 'no late error UI is resurrected');
   } finally {
+    restore();
+  }
+});
+
+test('remux play, end, replay and close own exactly one transport at a time (#1529)', () => {
+  const previous = Object.getOwnPropertyDescriptors(mpegts);
+  const mediaSource = Object.getOwnPropertyDescriptor(window, 'MediaSource');
+  const events: string[] = [];
+  let nativePlays = 0;
+  const restore = mockPlay(() => {
+    nativePlays += 1;
+    return Promise.resolve();
+  });
+  Object.defineProperty(window, 'MediaSource', { configurable: true, value: { isTypeSupported: () => true } });
+  Object.defineProperty(mpegts, 'isSupported', { configurable: true, value: () => true });
+  Object.defineProperty(mpegts, 'createPlayer', {
+    configurable: true,
+    value: () => ({
+      attachMediaElement: () => events.push('attach'),
+      load: () => events.push('load'),
+      play: () => {
+        events.push('play');
+        return Promise.resolve();
+      },
+      pause: () => events.push('pause'),
+      unload: () => events.push('unload'),
+      detachMediaElement: () => events.push('detach'),
+      destroy: () => events.push('destroy'),
+    }),
+  });
+  const record: PhotoRecord = {
+    ...photo,
+    mediaInfo: {
+      animated: false,
+      frameCount: null,
+      loopCount: null,
+      container: 'MPEG-TS',
+      streams: [
+        { type: 'video', codec: 'H.264', profile: null },
+        { type: 'audio', codec: 'AAC', profile: null },
+      ],
+    },
+  };
+  const view = mount({ canDecodeCodec: () => true, transportStreamRemuxAvailable: true }, record);
+  try {
+    assert.deepEqual(events, [], 'opening the viewer does not create a transport');
+    const video = view.container.querySelector('video');
+    assert.ok(video);
+    view.click('Play video');
+    assert.deepEqual(events, ['attach', 'load', 'play']);
+    act(() => {
+      video.dispatchEvent(new Event('ended'));
+    });
+    assert.deepEqual(events.slice(-4), ['pause', 'unload', 'detach', 'destroy']);
+    view.click('Play video');
+    view.close();
+    assert.equal(events.filter((event) => event === 'play').length, 2);
+    assert.equal(events.filter((event) => event === 'destroy').length, 2);
+    assert.equal(nativePlays, 0, 'MPEG-TS must not bypass its remux adapter');
+  } finally {
+    Object.defineProperties(mpegts, previous);
+    if (mediaSource === undefined) Reflect.deleteProperty(window, 'MediaSource');
+    else Object.defineProperty(window, 'MediaSource', mediaSource);
     restore();
   }
 });

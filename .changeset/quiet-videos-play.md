@@ -2,4 +2,4 @@
 'overlook': patch
 ---
 
-Attach the video source before starting intentional playback, fixing first-play and replay failures.
+Refresh early negative decoder-capability results and attach the video source before intentional playback, fixing false preserved-only states and first-play, replay, and retry failures.

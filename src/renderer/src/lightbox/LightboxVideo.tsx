@@ -6,7 +6,7 @@ import { Icon } from '../components/Icon';
 import { formatDuration, preservedCodecLabel } from '../../../shared/library/media-info-format.js';
 import { derivePlayability, type DeviceMediaCapabilities } from '../../../shared/library/playability.js';
 import type { PhotoRecord } from '../../../shared/library/types.js';
-import { deviceMediaCapabilities } from '../media/device-capabilities.js';
+import { useDeviceMediaCapabilities } from '../media/device-capabilities.js';
 import { createTransportStreamRemux } from '../media/ts-remux.js';
 import { useAnnouncer } from '../components/LiveAnnouncer';
 import { usePrefersReducedMotion } from './use-reduced-motion.js';
@@ -85,7 +85,8 @@ export function LightboxVideo({
   const reducedMotion = usePrefersReducedMotion();
   const videoRef = useRef<HTMLVideoElement>(null);
 
-  const tier = derivePlayability('video', photo.mediaInfo, capabilities ?? deviceMediaCapabilities());
+  const deviceCapabilities = useDeviceMediaCapabilities();
+  const tier = derivePlayability('video', photo.mediaInfo, capabilities ?? deviceCapabilities);
   const preserved = tier === 'preserved-only';
   // MPEG-TS is not servable to <video> directly; it plays through the §5 remux
   // adapter (TS → fMP4 over MediaSource). Other containers set src directly.
@@ -112,8 +113,9 @@ export function LightboxVideo({
   // parent keys this component on photo.id, so no cross-photo state leaks and
   // paging always returns to the poster (never autostarts anywhere).
   useEffect(() => {
-    if (preserved) ann('annPreserved');
-  }, [preserved, ann]);
+    if (errored) ann('annError');
+    else if (preserved) ann('annPreserved');
+  }, [errored, preserved, ann]);
 
   // Start only after the intentional play action commits src to the DOM.
   // Calling play() in the click handler races React's batched src update
@@ -122,11 +124,13 @@ export function LightboxVideo({
     if (!started || errored) return;
     const el = videoRef.current;
     if (el === null) return;
+    // Cleanup may have removed the source while this same node was reused
+    // for a refreshed custody URL. Restore it before the new play request.
+    if (!isTransportStream && el.getAttribute('src') !== src) el.src = src;
     let active = true;
     const fail = (): void => {
       if (!active) return;
       setErrored(true);
-      ann('annError');
     };
     const adapter = isTransportStream ? createTransportStreamRemux(el, src) : null;
     if (isTransportStream) {
@@ -140,7 +144,7 @@ export function LightboxVideo({
       el.removeAttribute('src');
       el.load();
     };
-  }, [started, errored, ann, isTransportStream, src]);
+  }, [started, errored, isTransportStream, src]);
 
   const play = useCallback(() => {
     setStarted(true);
@@ -265,7 +269,6 @@ export function LightboxVideo({
         }}
         onError={() => {
           setErrored(true);
-          ann('annError');
         }}
       />
       {started ? null : (
