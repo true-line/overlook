@@ -120,3 +120,49 @@ test('cancellation and deadline interrupt a stalled source and release it (#1532
     null,
   );
 });
+
+function box(type: string, payload: Buffer): Buffer {
+  const header = Buffer.alloc(8);
+  header.writeUInt32BE(payload.length + 8);
+  header.write(type, 4);
+  return Buffer.concat([header, payload]);
+}
+
+test('long sample tables exceed the old 2 MiB cap but remain inside bounded recheck memory (#1532)', async () => {
+  let track = 0;
+  const rewrite = (bytes: Buffer, samples: number): Buffer => {
+    const result: Buffer[] = [];
+    for (let at = 0; at < bytes.length;) {
+      const size = bytes.readUInt32BE(at);
+      const type = bytes.toString('ascii', at + 4, at + 8);
+      let payload = bytes.subarray(at + 8, at + size);
+      if (['moov', 'trak', 'mdia', 'minf', 'stbl'].includes(type)) {
+        payload = rewrite(payload, type === 'trak' ? ([648_000, 540_000][track++] ?? 0) : samples);
+      } else if (type === 'stsz' || type === 'stco') {
+        payload = Buffer.alloc((type === 'stsz' ? 12 : 8) + samples * 4);
+        payload.writeUInt32BE(samples, type === 'stsz' ? 8 : 4);
+      }
+      result.push(box(type, payload));
+      at += size;
+    }
+    return Buffer.concat(result);
+  };
+  // Structural sizing for 3h at 60 video frames/s + 50 Opus packets/s. These
+  // are sample-table layouts, not decodable three-hour recordings.
+  const large = rewrite(moov, 0);
+  assert.ok(large.length > 9 * 1024 * 1024);
+  assert.ok(large.length < MP4_REPROBE_LIMITS.metadataBytes);
+  assert.deepEqual(
+    (await reprobeMp4Stream(() => Readable.from([ftyp, large]), signal))?.streams?.map((s) => s.codec),
+    ['VP9', 'Opus'],
+  );
+});
+
+test('metadata allocation cap accepts its exact boundary and refuses one byte over (#1532)', async () => {
+  for (const difference of [-1, 0, 1]) {
+    const padding = box('free', Buffer.alloc(MP4_REPROBE_LIMITS.metadataBytes - ftyp.length - moov.length - 8 + difference));
+    const candidate = box('moov', Buffer.concat([moov.subarray(8), padding]));
+    const found = await reprobeMp4Stream(() => Readable.from([ftyp, candidate]), signal);
+    assert.equal(found?.container ?? null, difference > 0 ? null : 'MP4');
+  }
+});

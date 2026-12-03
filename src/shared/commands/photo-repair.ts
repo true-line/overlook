@@ -5,19 +5,28 @@ import { photoCommandAvailability } from './photo-availability.js';
 export type RepairablePhoto = Pick<
   PhotoRecord,
   'id' | 'deletedAt' | 'locked' | 'syncState' | 'fileKind' | 'previewFailure' | 'dimensionStatus'
-> & { readonly mediaInfo?: MediaInfo | null };
+> & { readonly mediaInfo?: MediaInfo | null; readonly contentHash?: string };
 
 /** Old MP4 imports may have lost an unrecognized sample-entry label. Re-read
  * facts, never infer a codec from the missing label or a filename. */
-export function needsMp4MediaRepair(info: MediaInfo | null | undefined): boolean {
+export const MP4_RECHECK_VERSION = 1;
+
+export function hasUnknownMp4MediaFacts(info: MediaInfo | null | undefined): boolean {
   return info?.container === 'MP4' && (info.probeIncomplete === true || info.streams?.some((stream) => stream.codec === null) === true);
+}
+
+export function needsMp4MediaRepair(info: MediaInfo | null | undefined, contentHash?: string): boolean {
+  return (
+    hasUnknownMp4MediaFacts(info) &&
+    (info?.mp4Recheck === undefined || info.mp4Recheck.version < MP4_RECHECK_VERSION || info.mp4Recheck.contentHash !== contentHash)
+  );
 }
 
 export function needsPhotoRepair(photo: RepairablePhoto): boolean {
   return (
     photo.previewFailure !== null ||
     photo.dimensionStatus === 'unavailable' ||
-    (photo.fileKind === 'video' && needsMp4MediaRepair(photo.mediaInfo))
+    (photo.fileKind === 'video' && needsMp4MediaRepair(photo.mediaInfo, photo.contentHash))
   );
 }
 

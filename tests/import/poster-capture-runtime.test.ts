@@ -7,8 +7,10 @@ import { PassThrough, Readable } from 'node:stream';
 import { buffer } from 'node:stream/consumers';
 import { BlobStore } from '../../src/main/blobs/blob-store.js';
 import { repairMp4MediaFacts } from '../../src/main/import/mp4-media-repair.js';
+import { createPhotoRepairRouter } from '../../src/main/library/photo-repair-router.js';
+import { retryPhotoRepair } from '../../src/main/library/photo-repair-ipc.js';
 import { probeIsoBmff } from '../../src/shared/library/iso-bmff.js';
-import { photoRepairBlocker } from '../../src/shared/commands/photo-repair.js';
+import { needsMp4MediaRepair, photoRepairBlocker } from '../../src/shared/commands/photo-repair.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -31,7 +33,7 @@ function videoInsert(): PhotoInsert {
     width: 0,
     height: 0,
     bytes: 42_000,
-    contentHash: 'hash-runtime',
+    contentHash: 'a'.repeat(64),
     camera: null,
     lens: null,
     iso: null,
@@ -145,7 +147,7 @@ describe('createPosterCaptureRuntime (#548, ADR-0026 §6)', () => {
     assert.equal(captureCalls, 1);
     // The captured frame is stored through the sharp chain AS A PNG (§6),
     // under the row's own derivative key (#496).
-    assert.deepEqual(stored, [{ photoId: VIDEO_ID, derivativeKey: 'hash-runtime', fileKind: 'png', bytes: frame }]);
+    assert.deepEqual(stored, [{ photoId: VIDEO_ID, derivativeKey: 'a'.repeat(64), fileKind: 'png', bytes: frame }]);
     assert.deepEqual(changed, [[VIDEO_ID]]);
   });
 
@@ -278,3 +280,79 @@ test('a malformed re-probe cannot drop the inventoried audio track to enable vid
     options.db.close();
   }
 });
+
+for (const outcome of ['stale-opus', 'unknown', 'old-incomplete', 'poster-miss', 'malformed'] as const) {
+  test(`router/IPC reports ${outcome} truthfully after exact-photo recheck (#1532)`, async () => {
+    const source = Buffer.from(readFileSync('tests/fixtures/video/playable-vp9-opus.mp4'));
+    if (outcome === 'unknown') source.write('zzzz', source.indexOf('Opus'));
+    let reads = 0;
+    const options = runtime({
+      blobs: {
+        verifyThumbs: () => Promise.resolve(true),
+        getStream: () => {
+          reads += 1;
+          return Readable.from([outcome === 'malformed' ? source.subarray(0, 40) : source]);
+        },
+      } as unknown as BlobStore,
+      captureFrame: () =>
+        Promise.resolve(
+          outcome === 'poster-miss' || outcome === 'unknown' || outcome === 'malformed'
+            ? null
+            : { bytes: Buffer.from([1]), sourceDimensions: null },
+        ),
+    });
+    const before = staleMp4(options);
+    const repo = new PhotosRepository(options.db);
+    repo.repairGeneratedDimensions(VIDEO_ID, 96, 64);
+    if (outcome === 'old-incomplete')
+      run(
+        options.db,
+        'UPDATE photos SET media_info = ? WHERE id = ?',
+        JSON.stringify({ ...before.mediaInfo, probeIncomplete: true }),
+        VIDEO_ID,
+      );
+    const service = createPosterCaptureRuntime(options);
+    const router = createPhotoRepairRouter({
+      getPhoto: (id) => repo.get(id),
+      repairImage: () => {
+        throw new Error('wrong queue');
+      },
+      captureVideo: (id) => service.capturePhoto(id),
+    });
+    const ipc = { ...router, getPhoto: (id: string) => repo.get(id), isCurrent: () => true };
+    try {
+      assert.deepEqual(await retryPhotoRepair(ipc, VIDEO_ID), {
+        status: outcome === 'unknown' ? 'unchanged' : outcome === 'malformed' ? 'failed' : 'repaired',
+      });
+      const after = repo.get(VIDEO_ID);
+      assert.ok(after);
+      assert.equal(needsMp4MediaRepair(after.mediaInfo, after.contentHash), outcome === 'malformed');
+      assert.equal(after.contentHash, before.contentHash);
+      if (outcome !== 'malformed') {
+        assert.deepEqual(after.mediaInfo?.mp4Recheck, { version: 1, contentHash: after.contentHash });
+        assert.deepEqual(await retryPhotoRepair(ipc, VIDEO_ID), { status: 'unchanged' });
+        assert.equal(reads, 1, 'a completed inspection is terminal for its source/revision');
+      }
+      if (outcome === 'unknown') {
+        assert.equal(needsMp4MediaRepair(after.mediaInfo, 'b'.repeat(64)), true, 'source replacement invalidates provenance');
+        assert.equal(
+          needsMp4MediaRepair(
+            {
+              ...after.mediaInfo,
+              animated: false,
+              frameCount: null,
+              loopCount: null,
+              mp4Recheck: { version: 0, contentHash: after.contentHash },
+            },
+            after.contentHash,
+          ),
+          true,
+          'a newer recheck revision can retry',
+        );
+      }
+    } finally {
+      service.close();
+      options.db.close();
+    }
+  });
+}

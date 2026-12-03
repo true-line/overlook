@@ -91,7 +91,7 @@ no stale facts may be published. No original, edit, user metadata, coverage
 choice, or sibling is changed, and no remote original is downloaded.
 
 Explicit repair shares the serialized poster queue. It reads the local
-chunk-authenticated stream, retains at most 2 MiB of `ftyp`/`moov` metadata
+chunk-authenticated stream, retains at most 32 MiB of `ftyp`/`moov` metadata
 (with temporary parser buffers and the existing bounded envelope buffers),
 skips sample payload without retaining it, and stops at the first complete
 `moov`. A trailing `moov` is subject to a 512 MiB sequential scan cap, 512 root
@@ -108,3 +108,21 @@ Hosted decoding proves these synthetic streams work in that CI runtime. Signed
 macOS/Windows capability support and smooth high-resolution/high-frame-rate
 playback require actual device evidence; neither `canPlayType` nor a 96×64
 fixture measures 4K60 performance.
+
+A completed recheck records its parser revision and original content hash in
+local inspection provenance. A confirmed unknown stream remains refused but no
+longer offers the same repair; the viewer explains that the original was checked
+and is preserved. The router/IPC returns `unchanged` for this terminal case.
+Stale Opus and old incomplete facts that a recheck completes return `repaired`,
+including when an existing poster remains usable but new poster capture misses.
+Incomplete/budget/malformed/cancelled reads do not record completion. Source
+replacement or a later parser revision invalidates provenance. The marker is
+excluded from the v1 Image Trail block, so its portable schema does not expand.
+
+The 32 MiB retained-metadata cap is tested at one byte below, exactly at, and one
+byte above its boundary. Structural sample-table sizing for three hours at
+60 video samples/s plus 50 Opus packets/s creates about 9.5 MB of `stsz`/`stco`
+tables alone, demonstrating why the initial 2 MiB cap was too small. The import
+path already buffers its input; the repair still bounds its own allocation.
+This is structural sizing evidence, not a decoded multi-hour playback test.
+The scan/time caps still apply, and larger metadata remains safely refused.

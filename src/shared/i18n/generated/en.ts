@@ -805,6 +805,7 @@ export const en = {
   "lightbox.video.ann.playing": "Playing.",
   "lightbox.video.ann.preserved": "This video can’t be played on this device. The original is saved and can be exported.",
   "lightbox.video.ann.unmuted": "Unmuted.",
+  "lightbox.video.checkedBody": "The original was checked, but a stream could not be identified. This video is saved and protected and can still be exported.",
   "lightbox.video.errorBody": "This video couldn’t be decoded. The original is unchanged and can still be exported.",
   "lightbox.video.errorHeading": "Playback stopped",
   "lightbox.video.exportOriginal": "Export original",

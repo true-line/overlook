@@ -34,11 +34,13 @@ async function waitForDecodedSamples(page: Page): Promise<DecodedSamples> {
  * in Electron for its native ABI; production IPC exposes no metadata override. */
 async function seedUnknownAudio(app: ElectronApplication, userData: string, id: string): Promise<void> {
   await app.evaluate(
-    async (_electron, input) => {
-      const { createRequire } = await import('node:module');
-      const { readFileSync } = await import('node:fs');
-      const path = await import('node:path');
-      const { createDecipheriv } = await import('node:crypto');
+    (_electron, input) => {
+      // Inspector evaluation has no dynamic-import callback. Builtins remain
+      // available without an ESM loader or a production-only test seam.
+      const { createRequire } = process.getBuiltinModule('module');
+      const { readFileSync } = process.getBuiltinModule('fs');
+      const path = process.getBuiltinModule('path');
+      const { createDecipheriv } = process.getBuiltinModule('crypto');
       const require = createRequire(path.join(process.cwd(), 'package.json'));
       const Database = require('better-sqlite3-multiple-ciphers') as typeof BetterSqlite3;
       const dir = path.join(input.userData, 'library');

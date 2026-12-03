@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { mediaInfoSchema } from '../library/media-info.js';
+import { mediaInfoSchema, type MediaInfo } from '../library/media-info.js';
 import { interopJsonObjectSchema, type InteropJsonObject } from './json.js';
 
 // ADR-0026 §8: media facts cross the Image Trail boundary inside contract
@@ -21,7 +21,7 @@ export const interopMediaBlockSchema = z
     mimeType: z.string().min(1),
     /** Original lowercase filename extension without the dot, if any. */
     extension: z.string().min(1).nullable(),
-    mediaInfo: mediaInfoSchema.nullable(),
+    mediaInfo: mediaInfoSchema.omit({ mp4Recheck: true }).nullable(),
   })
   .strict();
 
@@ -34,6 +34,12 @@ export function mediaBlockFrom(overlook: InteropJsonObject): InteropMediaBlock |
   return parsed.success ? parsed.data : null;
 }
 
+function portableMediaInfo(info: MediaInfo | null): Omit<MediaInfo, 'mp4Recheck'> | null {
+  if (info === null) return null;
+  const { mp4Recheck: _local, ...facts } = info;
+  return facts;
+}
+
 /** Returns a copy of `overlook` carrying the media block (or stripped of it
  * when `block` is null); other product round-trip keys are preserved. The
  * validated block is normalized to a plain JSON object (undefined optional
@@ -41,6 +47,8 @@ export function mediaBlockFrom(overlook: InteropJsonObject): InteropMediaBlock |
 export function withMediaBlock(overlook: InteropJsonObject, block: InteropMediaBlock | null): InteropJsonObject {
   const { [INTEROP_MEDIA_BLOCK_KEY]: _existing, ...rest } = overlook;
   if (block === null) return rest;
-  const normalized = interopJsonObjectSchema.parse(JSON.parse(JSON.stringify(interopMediaBlockSchema.parse(block))));
+  const normalized = interopJsonObjectSchema.parse(
+    JSON.parse(JSON.stringify(interopMediaBlockSchema.parse({ ...block, mediaInfo: portableMediaInfo(block.mediaInfo) }))),
+  );
   return { ...rest, [INTEROP_MEDIA_BLOCK_KEY]: normalized };
 }

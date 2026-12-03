@@ -2396,6 +2396,9 @@
   "lightbox.video.ann.unmuted": {
     "defaultMessage": "Unmuted."
   },
+  "lightbox.video.checkedBody": {
+    "defaultMessage": "The original was checked, but a stream could not be identified. This video is saved and protected and can still be exported."
+  },
   "lightbox.video.errorBody": {
     "defaultMessage": "This video couldn’t be decoded. The original is unchanged and can still be exported."
   },

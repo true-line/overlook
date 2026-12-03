@@ -3,7 +3,7 @@ import { addAbortSignal, type Readable } from 'node:stream';
 import { detectIsoBmff, probeIsoBmff } from '../../shared/library/iso-bmff.js';
 import type { MediaInfo } from '../../shared/library/media-info.js';
 
-export const MP4_REPROBE_LIMITS = { scanBytes: 512 * 1024 * 1024, metadataBytes: 2 * 1024 * 1024, boxes: 512, timeoutMs: 10_000 } as const;
+export const MP4_REPROBE_LIMITS = { scanBytes: 512 * 1024 * 1024, metadataBytes: 32 * 1024 * 1024, boxes: 512, timeoutMs: 10_000 } as const;
 
 /** Sequential encrypted custody has no plaintext range API. Skip sample bytes
  * without retaining them, collecting only ftyp + moov. Fast-start files finish

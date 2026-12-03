@@ -72,6 +72,12 @@ export const mediaInfoSchema = z
      * item is preserved-only with a "probing" placeholder until a later pass
      * completes (§2). Absent/false = probe ran to a clean end. */
     probeIncomplete: z.boolean().optional(),
+    /** Completed explicit MP4 inspection provenance, bound to the original's
+     * immutable content hash. Never a device capability; omitted from interop. */
+    mp4Recheck: z
+      .object({ version: z.number().int().positive(), contentHash: z.string().regex(/^[a-f0-9]{64}$/u) })
+      .strict()
+      .optional(),
   })
   .strict();
 

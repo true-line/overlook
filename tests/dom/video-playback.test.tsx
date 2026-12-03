@@ -377,3 +377,35 @@ test('unknown MP4 audio offers the shared exact-photo repair without asserting a
     Reflect.set(window, 'overlook', previous);
   }
 });
+
+test('a completed unknown-stream recheck explains preserved custody without offering endless repair (#1532)', () => {
+  const record: PhotoRecord = {
+    ...photo,
+    contentHash: 'a'.repeat(64),
+    deletedAt: null,
+    locked: false,
+    syncState: 'local',
+    previewFailure: null,
+    dimensionStatus: 'verified',
+    mediaInfo: {
+      animated: false,
+      frameCount: null,
+      loopCount: null,
+      container: 'MP4',
+      mp4Recheck: { version: 1, contentHash: 'a'.repeat(64) },
+      streams: [
+        { type: 'video', codec: 'VP9', profile: null },
+        { type: 'audio', codec: null, profile: null },
+      ],
+    },
+  };
+  const view = mount({ canDecodeCodec: () => true, transportStreamRemuxAvailable: false }, record);
+  try {
+    assert.match(view.container.textContent ?? '', /original was checked/);
+    assert.match(view.container.textContent ?? '', /saved and protected/);
+    assert.doesNotMatch(view.container.textContent ?? '', /Retry repair|This VP9 video/);
+    assert.equal(view.container.querySelector('video'), null);
+  } finally {
+    view.close();
+  }
+});

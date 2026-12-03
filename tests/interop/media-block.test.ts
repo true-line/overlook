@@ -58,3 +58,8 @@ describe('interop media block (ADR-0026 §8, #547)', () => {
     assert.equal(parsed.original.mimeType, 'image/gif', 'original MIME preserved verbatim');
   });
 });
+
+test('local MP4 recheck provenance never expands the v1 Image Trail media block (#1532)', () => {
+  const block = { ...BLOCK, mediaInfo: { ...BLOCK.mediaInfo, mp4Recheck: { version: 1, contentHash: 'a'.repeat(64) } } };
+  assert.deepEqual(mediaBlockFrom(withMediaBlock({}, block)), BLOCK);
+});

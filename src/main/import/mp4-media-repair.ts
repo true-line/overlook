@@ -1,6 +1,6 @@
 import type BetterSqlite3 from 'better-sqlite3-multiple-ciphers';
 
-import { needsMp4MediaRepair, photoRepairBlocker } from '../../shared/commands/photo-repair.js';
+import { MP4_RECHECK_VERSION, needsMp4MediaRepair, photoRepairBlocker } from '../../shared/commands/photo-repair.js';
 import type { PhotoRecord } from '../../shared/library/types.js';
 import { markDirty } from '../backup/sync-ledger.js';
 import type { BlobStore } from '../blobs/blob-store.js';
@@ -16,7 +16,7 @@ export async function repairMp4MediaFacts(
   photo: PhotoRecord,
   signal: AbortSignal,
 ): Promise<boolean> {
-  if (signal.aborted || photoRepairBlocker(photo) !== null || !needsMp4MediaRepair(photo.mediaInfo)) return false;
+  if (signal.aborted || photoRepairBlocker(photo) !== null || !needsMp4MediaRepair(photo.mediaInfo, photo.contentHash)) return false;
   const repo = new PhotosRepository(options.db);
   const admitted = repo.get(photo.id);
   if (admitted === undefined || photoRepairBlocker(admitted) !== null || admitted.contentHash !== photo.contentHash) return false;
@@ -32,6 +32,7 @@ export async function repairMp4MediaFacts(
     const after = info.streams?.filter((stream) => stream.type === type).length ?? 0;
     if (after < before || (type === 'audio' && photo.mediaInfo?.audioPresent === true && after === 0)) return false;
   }
+  info.mp4Recheck = { version: MP4_RECHECK_VERSION, contentHash: photo.contentHash };
   const current = repo.get(photo.id);
   // Synchronous admission + mutation: never publish against a replaced source,
   // newer facts, revoked key, offload, deletion, or closed/cancelled library.
