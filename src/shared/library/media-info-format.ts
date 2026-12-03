@@ -38,12 +38,14 @@ function containerLabel(info: MediaInfo): string | null {
 export interface MediaInfoRow {
   readonly label: string;
   readonly value: string;
+  readonly unknownCodec?: boolean;
 }
 
 /**
  * The Inspector Media section rows for a probed item, in design order (Kind,
  * Container, Video, Audio, Duration, Dimensions, Frame rate, Rotation, Color).
- * Rows whose facts were not probed are omitted — never rendered as "unknown".
+ * Absent facts are omitted; an inventoried stream with an unknown codec is
+ * retained explicitly so an audio rejection cannot masquerade as video-only.
  */
 export function mediaInfoRows(fileKind: FileKind, info: MediaInfo | null): readonly MediaInfoRow[] {
   if (info === null || (fileKind !== 'video' && fileKind !== 'audio')) return [];
@@ -53,10 +55,12 @@ export function mediaInfoRows(fileKind: FileKind, info: MediaInfo | null): reado
 
   const streams = info.streams ?? [];
   const video = firstOfType(streams, 'video');
+  if (video !== undefined && video.codec === null) rows.push({ label: 'Video', value: '', unknownCodec: true });
   if (video?.codec != null) {
     rows.push({ label: 'Video', value: [video.codec, video.profile].filter((p) => p != null).join(' · ') });
   }
   const audio = firstOfType(streams, 'audio');
+  if (audio !== undefined && audio.codec === null) rows.push({ label: 'Audio', value: '', unknownCodec: true });
   if (audio?.codec != null) {
     rows.push({ label: 'Audio', value: [audio.codec, audio.profile].filter((p) => p != null).join(' · ') });
   }

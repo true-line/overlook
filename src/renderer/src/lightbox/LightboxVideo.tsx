@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactElement } from 'react';
 import { defineMessages, useIntl } from 'react-intl';
 
+import { hasUnknownMp4MediaFacts, needsMp4MediaRepair } from '../../../shared/commands/photo-repair.js';
+import { PhotoRepairAction } from '../inspector/photo-repair-action.js';
 import { Button } from '../components/Button';
 import { Icon } from '../components/Icon';
 import { formatDuration, preservedCodecLabel } from '../../../shared/library/media-info-format.js';
@@ -34,6 +36,21 @@ const messages = defineMessages({
   preservedBody: {
     id: 'lightbox.video.preservedBody',
     defaultMessage: 'This {codec} video is saved and protected. It just can’t be decoded here.',
+  },
+  incompleteHeading: { id: 'lightbox.video.incompleteHeading', defaultMessage: 'Check stream details' },
+  annIncomplete: {
+    id: 'lightbox.video.ann.incomplete',
+    defaultMessage: 'Some stream details are unknown. Retry repair to check the original before playback.',
+  },
+  checkedBody: {
+    id: 'lightbox.video.checkedBody',
+    defaultMessage:
+      'The original was checked, but a stream could not be identified. This video is saved and protected and can still be exported.',
+  },
+  incompleteBody: {
+    id: 'lightbox.video.incompleteBody',
+    defaultMessage:
+      'Some stream details are unknown. Retry repair to check the original before playback. The original is saved and protected.',
   },
   errorHeading: { id: 'lightbox.video.errorHeading', defaultMessage: 'Playback stopped' },
   errorBody: {
@@ -102,6 +119,8 @@ export function LightboxVideo({
   const discoveryRevision = selectedCapabilities.discovery?.revision;
   const tier = derivePlayability('video', photo.mediaInfo, selectedCapabilities);
   const preserved = tier === 'preserved-only';
+  const needsMediaRepair = needsMp4MediaRepair(photo.mediaInfo, photo.contentHash);
+  const checkedUnknown = !needsMediaRepair && hasUnknownMp4MediaFacts(photo.mediaInfo);
   // MPEG-TS is not servable to <video> directly; it plays through the §5 remux
   // adapter (TS → fMP4 over MediaSource). Other containers set src directly.
   const isTransportStream = photo.mediaInfo?.container === 'MPEG-TS';
@@ -118,7 +137,7 @@ export function LightboxVideo({
 
   const name = photo.fileName;
   const ann = useCallback(
-    (id: 'annPreserved' | 'annError' | 'annPlaying' | 'annPaused' | 'annEnded') =>
+    (id: 'checkedBody' | 'annIncomplete' | 'annPreserved' | 'annError' | 'annPlaying' | 'annPaused' | 'annEnded') =>
       announce(intl.formatMessage(messages[id]), 'polite', 'lightbox-video'),
     [announce, intl],
   );
@@ -139,12 +158,23 @@ export function LightboxVideo({
         (discoverySettled?.() ?? true) &&
         derivePlayability('video', photo.mediaInfo, { canDecodeCodec, transportStreamRemuxAvailable }) === 'preserved-only'
       )
-        ann('annPreserved');
+        ann(needsMediaRepair ? 'annIncomplete' : checkedUnknown ? 'checkedBody' : 'annPreserved');
     });
     return () => {
       active = false;
     };
-  }, [errored, preserved, ann, photo.mediaInfo, canDecodeCodec, transportStreamRemuxAvailable, discoverySettled, discoveryRevision]);
+  }, [
+    errored,
+    preserved,
+    ann,
+    photo.mediaInfo,
+    canDecodeCodec,
+    transportStreamRemuxAvailable,
+    discoverySettled,
+    discoveryRevision,
+    needsMediaRepair,
+    checkedUnknown,
+  ]);
 
   const requestPlay = useCallback(() => {
     const session = playbackRef.current;
@@ -244,8 +274,17 @@ export function LightboxVideo({
           <span className="ovl-video__notice-glyph">
             <Icon name={errored ? 'triangle-alert' : 'film'} size={20} />
           </span>
-          <h2 className="ovl-video__notice-heading">{intl.formatMessage(heading)}</h2>
-          <p className="ovl-video__notice-body">{body}</p>
+          <h2 className="ovl-video__notice-heading">
+            {intl.formatMessage(!errored && needsMediaRepair ? messages.incompleteHeading : heading)}
+          </h2>
+          <p className="ovl-video__notice-body">
+            {!errored && needsMediaRepair
+              ? intl.formatMessage(messages.incompleteBody)
+              : !errored && checkedUnknown
+                ? intl.formatMessage(messages.checkedBody)
+                : body}
+          </p>
+          {!errored && needsMediaRepair ? <PhotoRepairAction key={photo.id} photo={photo} /> : null}
           <div className="ovl-video__notice-actions">
             {errored ? (
               <Button

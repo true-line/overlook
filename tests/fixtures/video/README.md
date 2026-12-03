@@ -32,3 +32,30 @@ SHA-256:
 All have real decodable samples and AAC or PCM audio, unlike the structural box-only
 fixture built by `video-media.spec.ts`. HEVC decoding remains device-dependent;
 the H.264 regression executes real encrypted playback in CI.
+
+
+For #1532, four more two-second 96×64 test-pattern/sine fixtures exercise
+VP9/Opus and AV1/Opus in MP4 and WebM. Generate each container with:
+
+```sh
+ffmpeg -f lavfi -i testsrc2=size=96x64:rate=15 \
+  -f lavfi -i sine=frequency=440:sample_rate=48000 -t 2 \
+  -c:v libvpx-vp9 -deadline realtime -cpu-used 8 -threads 1 \
+  -pix_fmt yuv420p -c:a libopus -movflags +faststart -map_metadata -1 \
+  playable-vp9-opus.mp4
+ffmpeg -f lavfi -i testsrc2=size=96x64:rate=15 \
+  -f lavfi -i sine=frequency=440:sample_rate=48000 -t 2 \
+  -c:v libaom-av1 -cpu-used 8 -threads 1 \
+  -pix_fmt yuv420p -c:a libopus -movflags +faststart -map_metadata -1 \
+  playable-av1-opus.mp4
+```
+
+For WebM, change the suffix to `.webm` and omit `-movflags +faststart`.
+The application gains no runtime media-tool dependency. Hashes:
+
+| File | SHA-256 |
+| --- | --- |
+| playable-av1-opus.mp4 | 34437085bf5f44b6537bcb0d5f1b22eeaf5d014e6e3628073d48622e269e9a06 |
+| playable-av1-opus.webm | 3a5faa4ea1836a01f93b89fe8a4911c6e37aa5195f9c1c974f634bb6913f84af |
+| playable-vp9-opus.mp4 | 48afedd911643453aace7005c1b941dd9df48df5f59752f1e52cea889ce8c49f |
+| playable-vp9-opus.webm | abc1a08f06ff54cc9a3c2738bc93cc548624a34d88f7211cdcc3fdf0db25df11 |

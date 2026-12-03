@@ -1,7 +1,12 @@
 import electron from 'electron';
 import { channels } from '../../shared/ipc/channels.js';
 import { wrapHandler, type IpcHandlerRegistrar } from '../../shared/ipc/registry.js';
-import { photoRepairBlocker, type RepairablePhoto } from '../../shared/commands/photo-repair.js';
+import {
+  hasUnknownMp4MediaFacts,
+  needsMp4MediaRepair,
+  photoRepairBlocker,
+  type RepairablePhoto,
+} from '../../shared/commands/photo-repair.js';
 import type { PhotoRepairResult } from '../../shared/ipc/photo-repair-channels.js';
 
 export interface PhotoRepairRuntime {
@@ -18,7 +23,15 @@ export async function retryPhotoRepair(runtime: PhotoRepairRuntime, photoId: str
   await runtime.repairPhoto(photoId);
   // Do not touch a closed old library or inspect a different library after await.
   if (!runtime.isCurrent()) return { status: 'unavailable' };
-  const after = photoRepairBlocker(runtime.getPhoto(photoId));
+  const repaired = runtime.getPhoto(photoId);
+  const after = photoRepairBlocker(repaired);
+  if (
+    after === 'healthy' &&
+    hasUnknownMp4MediaFacts(repaired?.mediaInfo) &&
+    !needsMp4MediaRepair(repaired?.mediaInfo, repaired?.contentHash)
+  ) {
+    return { status: 'unchanged' };
+  }
   return { status: after === 'healthy' ? 'repaired' : after === null ? 'failed' : 'unavailable' };
 }
 
