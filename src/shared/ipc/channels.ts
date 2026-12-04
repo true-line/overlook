@@ -56,7 +56,7 @@ import { embeddingChannels, embeddingEvents } from './embedding-channels.js';
 import { favoriteChannels } from './favorite-channels.js';
 import { photoMetadataChannels } from './photo-metadata-channels.js';
 import { exportChannels } from './export-channels.js';
-import { nativeDragChannels } from './native-drag-channels.js';
+import { nativeDragChannels, nativeDragSessionSchema } from './native-drag-channels.js';
 import { photoKitChannels, photoKitEvents } from './photo-kit-channels.js';
 import { fileProviderChannels } from './file-provider-channels.js';
 import { photoDescriptionSchema, photoTagsSchema, photoTitleSchema } from '../library/photo-metadata.js';
@@ -1044,6 +1044,7 @@ export const channels = {
 
 export const events = {
   ...windowEvents,
+  nativeDragSession: defineEvent('native-drag:session', nativeDragSessionSchema),
   commandInvoked: defineEvent('commands:invoked', z.object({ id: commandIdSchema })),
   appLockStateChanged: defineEvent('app-lock:state-changed', appLockStatusSchema),
   appLockTouchIdChanged: defineEvent('app-lock:touch-id-changed', touchIdStatusSchema),

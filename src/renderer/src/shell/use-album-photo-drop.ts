@@ -118,7 +118,7 @@ function targetPropsFor(target: AlbumSummary, context: DropTargetContext): Album
   const { formatCount } = context;
   const accept = (event: DragEvent<HTMLElement>): PhotoDragPayload | null => {
     if (!hasPhotoDrag(event.dataTransfer)) return null;
-    const payload = readPhotoDrag(event.dataTransfer);
+    const payload = readPhotoDrag(event.dataTransfer, event.type === 'drop');
     if (payload === null) return null;
     event.preventDefault();
     event.stopPropagation();

@@ -1,4 +1,4 @@
-import type { DragEvent, KeyboardEvent, ReactElement, ReactNode } from 'react';
+import type { DragEvent, KeyboardEvent, PointerEventHandler, ReactElement, ReactNode } from 'react';
 import { defineMessages, useIntl } from 'react-intl';
 
 import './feed.css';
@@ -35,6 +35,7 @@ export interface FeedCardProps {
   readonly onContextAction?: ((point: { readonly x: number; readonly y: number; readonly origin: HTMLButtonElement }) => void) | undefined;
   readonly quickActions?: ReactNode;
   readonly onQuickActionTargetChange?: ((active: boolean) => void) | undefined;
+  readonly onPointerDown?: PointerEventHandler<HTMLButtonElement> | undefined;
   readonly onDragStart?: ((event: DragEvent<HTMLButtonElement>) => void) | undefined;
   readonly onDragEnd?: (() => void) | undefined;
   readonly tabIndex?: 0 | -1 | undefined;
@@ -91,6 +92,7 @@ export function FeedCard({
   onContextAction,
   quickActions,
   onQuickActionTargetChange,
+  onPointerDown,
   onDragStart,
   onDragEnd,
   tabIndex,
@@ -196,6 +198,7 @@ export function FeedCard({
         className="ovl-feedcard__open"
         onOpen={onOpen}
         onContextAction={onContextAction}
+        onPointerDown={onPointerDown}
         onDragStart={onDragStart}
         onDragEnd={onDragEnd}
         tabIndex={tabIndex}

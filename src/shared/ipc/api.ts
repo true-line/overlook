@@ -138,6 +138,7 @@ export interface OverlookApi {
   readonly nativeDrag: {
     readonly status: () => Promise<Res<typeof channels.nativeDragStatus>>;
     readonly start: (request: Req<typeof channels.nativeDragStart>) => Promise<Res<typeof channels.nativeDragStart>>;
+    readonly onSession: (listener: (payload: z.output<typeof events.nativeDragSession.payload>) => void) => () => void;
   };
   readonly photoKit: {
     readonly status: () => Promise<Res<typeof channels.photoKitStatus>>;

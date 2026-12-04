@@ -218,6 +218,7 @@ const overlook: OverlookApi = {
   nativeDrag: Object.freeze({
     status: async () => nativeDragStatus({}),
     start: createInvoker(channels.nativeDragStart, invokeTransport),
+    onSession: createSubscriber(events.nativeDragSession, subscribeTransport),
   }),
   photoKit: Object.freeze({
     status: async () => photoKitStatus({}),

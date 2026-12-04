@@ -3052,7 +3052,7 @@
     {
       "id": "796-native-drag-out",
       "wiki": "Acceptance-Test-Native-Drag-Out",
-      "$note": "The signed production bridge remains disabled (#1027). Main uses the public export plan for an unidentified receiver and requires all potential fields to be Public because null extraction records do not attest absence (#1137). No native Baked payload or widening is supported. Harness evidence does not satisfy #1028's signed initiation-design gate or establish #1137's signed receiver acceptance.",
+      "$note": "Ordinary packages keep the bridge disabled (#1027). Main uses the public export plan for an unidentified receiver and requires all potential fields to be Public because null extraction records do not attest absence (#1137). The opt-in candidate uses AppKit for real drag-out (#1028). Harness evidence covers materialization and does not establish signed receiver acceptance.",
       "coverage": [
         {
           "type": "playwright-e2e",
@@ -3061,6 +3061,8 @@
         {
           "type": "unit-dom",
           "paths": [
+            "tests/dom/grid-photo-drag.test.tsx",
+            "tests/library/photo-drag.test.ts",
             "tests/native-drag/native-drag-service.test.ts",
             "tests/native-drag/native-drag-bridge.test.ts",
             "tests/native-drag/native-drag-disclosure.test.ts"
@@ -3068,7 +3070,7 @@
         },
         {
           "type": "manual",
-          "reason": "Follow Acceptance-Test-Native-Drag-Out.md. Signed packaged checks keep native capability disabled and prove stable internal album drag and independent Finder and recovery-key drops. The signed initiation probe for #1028 records AppKit starts and cancellations alongside a Chromium control. Signed receiver checks still cover #1137's disclosure refusal, preview and lock/custody behavior. TestNativeDragBridge covers materialization."
+          "reason": "Follow Acceptance-Test-Native-Drag-Out.md. Signed packaged checks keep native capability disabled and prove stable internal album drag and independent Finder and recovery-key drops. The separate signed candidate exercises actual selected-photo drops, cancellation, album handling and receiver compatibility. Signed receiver checks still cover #1137's disclosure refusal, preview and lock/custody behavior. TestNativeDragBridge covers materialization."
         }
       ]
     },

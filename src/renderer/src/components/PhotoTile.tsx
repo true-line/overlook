@@ -1,4 +1,4 @@
-import { Fragment, type DragEvent, type KeyboardEvent, type ReactElement, type ReactNode } from 'react';
+import { Fragment, type DragEvent, type KeyboardEvent, type PointerEventHandler, type ReactElement, type ReactNode } from 'react';
 import { defineMessages, useIntl } from 'react-intl';
 
 import './phototile.css';
@@ -50,6 +50,7 @@ export interface PhotoTileProps {
   readonly quickActions?: ReactNode;
   readonly quickActionPhotoId?: string | undefined;
   readonly onQuickActionTargetChange?: ((active: boolean) => void) | undefined;
+  readonly onPointerDown?: PointerEventHandler<HTMLButtonElement> | undefined;
   readonly onDragStart?: ((event: DragEvent<HTMLButtonElement>) => void) | undefined;
   readonly onDragEnd?: (() => void) | undefined;
   readonly tabIndex?: 0 | -1 | undefined;
@@ -115,6 +116,7 @@ export function PhotoTile({
   quickActions,
   quickActionPhotoId,
   onQuickActionTargetChange,
+  onPointerDown,
   onDragStart,
   onDragEnd,
   tabIndex,
@@ -158,6 +160,7 @@ export function PhotoTile({
         className="ovl-tile__open"
         onOpen={onClick}
         onContextAction={onContextAction}
+        onPointerDown={onPointerDown}
         onDragStart={onDragStart}
         onDragEnd={onDragEnd}
         tabIndex={tabIndex}

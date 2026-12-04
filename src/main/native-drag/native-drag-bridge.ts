@@ -1,6 +1,7 @@
 import { createRequire } from 'node:module';
 
 import { OVERLOOK_MAC_BUNDLE_ID } from '../../shared/app-identity.js';
+import type { NativeDragGesture } from '../../shared/ipc/native-drag-channels.js';
 import { PHOTO_DRAG_TYPE } from '../../shared/library/photo-drag.js';
 
 const nativeRequire = createRequire(import.meta.url);
@@ -22,12 +23,20 @@ export interface NativeDragStartInput {
   readonly windowHandle: Buffer;
   readonly items: readonly NativePromiseItem[];
   readonly internalPayload: string;
+  readonly pointer?:
+    | {
+        readonly gesture: NativeDragGesture;
+        readonly token: string;
+        readonly mayBegin: () => boolean;
+        readonly began: () => void;
+      }
+    | undefined;
   readonly materialize: (request: NativePromiseRequest) => Promise<void>;
-  readonly ended: () => void;
+  readonly ended: (acceptedInsideWindow?: boolean) => void;
 }
 
 export interface NativeDragBridge {
-  status(): { readonly available: boolean; readonly reason: NativeDragUnavailableReason | null };
+  status(): { readonly available: boolean; readonly reason: NativeDragUnavailableReason | null; readonly pointerDriven?: true };
   start(input: NativeDragStartInput): boolean;
   cancelAll(): void;
   close(): void;
@@ -36,14 +45,15 @@ export interface NativeDragBridge {
 interface NativeBinding {
   readonly status: (bundleId: string) => unknown;
   readonly installInitiationProbe?: ((bundleId: string, windowHandle: Buffer) => unknown) | undefined;
-  readonly startDrag: (
+  readonly prepareDrag: (
     bundleId: string,
     windowHandle: Buffer,
     items: readonly NativePromiseItem[],
-    internalType: string,
-    internalPayload: string,
+    customData: Buffer,
+    gesture: NativeDragGesture,
     onRequest: (requestId: string, token: string, destinationPath: string) => void,
-    onEnded: () => void,
+    onEnded: (acceptedInsideWindow?: boolean) => void,
+    lifecycle: { readonly mayBegin: () => boolean; readonly began: () => void },
   ) => unknown;
   readonly complete: (requestId: string, error: string | null) => void;
   readonly cancelAll: () => void;
@@ -68,10 +78,27 @@ function validBinding(value: unknown): value is NativeBinding {
   const binding = value as Partial<NativeBinding>;
   return (
     typeof binding.status === 'function' &&
-    typeof binding.startDrag === 'function' &&
+    typeof binding.prepareDrag === 'function' &&
     typeof binding.complete === 'function' &&
     typeof binding.cancelAll === 'function'
   );
+}
+
+/** Chromium's macOS drag pasteboard custom-data type carries a Pickle with
+ * a size header and a map of length-prefixed, four-byte-aligned UTF-16 strings.
+ * Only the opaque drag token crosses the pasteboard. */
+function chromiumCustomData(token: string): Buffer {
+  const entries = [PHOTO_DRAG_TYPE, token].map((text) => {
+    const value = Buffer.from(text, 'utf16le');
+    const entry = Buffer.alloc(4 + Math.ceil(value.length / 4) * 4);
+    entry.writeUInt32LE(text.length);
+    value.copy(entry, 4);
+    return entry;
+  });
+  const header = Buffer.alloc(8);
+  header.writeUInt32LE(4 + entries.reduce((total, entry) => total + entry.length, 0));
+  header.writeUInt32LE(1, 4);
+  return Buffer.concat([header, ...entries]);
 }
 
 export function createNativeDragBridge(options: {
@@ -94,10 +121,7 @@ export function createNativeDragBridge(options: {
       unavailable = 'unsigned-build';
       return null;
     }
-    // The signed AppKit bridge starts a second native session from Chromium's
-    // active HTML drag and can terminate the process before the pointer leaves
-    // Overlook (#1027). Keep production fail-closed until drag initiation is
-    // redesigned around one authoritative session.
+    // The signed candidate build is used to qualify receiver interoperability.
     if (!options.enabled) {
       unavailable = 'disabled';
       return null;
@@ -120,20 +144,21 @@ export function createNativeDragBridge(options: {
     }
   };
   return {
-    status: () => {
-      const available = resolve() !== null;
-      return { available, reason: available ? null : (unavailable ?? 'native-unavailable') };
-    },
+    status: () =>
+      resolve() === null
+        ? { available: false, reason: unavailable ?? 'native-unavailable' }
+        : { available: true, reason: null, pointerDriven: true },
     start: (input) => {
       const native = resolve();
-      if (native === null || input.items.length === 0) return false;
+      const pointer = input.pointer;
+      if (native === null || pointer === undefined || input.items.length === 0) return false;
       try {
-        const started = native.startDrag(
+        const started = native.prepareDrag(
           options.bundleId ?? 'com.zts1.overlook',
           input.windowHandle,
           input.items,
-          PHOTO_DRAG_TYPE,
-          input.internalPayload,
+          chromiumCustomData(pointer.token),
+          pointer.gesture,
           (requestId, token, destinationPath) => {
             void input.materialize({ token, destinationPath }).then(
               () => native.complete(requestId, null),
@@ -141,6 +166,7 @@ export function createNativeDragBridge(options: {
             );
           },
           input.ended,
+          { mayBegin: pointer.mayBegin, began: pointer.began },
         );
         return started === true;
       } catch {

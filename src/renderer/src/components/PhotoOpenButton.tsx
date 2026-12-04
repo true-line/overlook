@@ -1,4 +1,4 @@
-import type { DragEvent, KeyboardEvent, ReactElement } from 'react';
+import type { DragEvent, KeyboardEvent, PointerEventHandler, ReactElement } from 'react';
 import { useIntl } from 'react-intl';
 
 import { directionOf } from '../../../shared/i18n/locales.js';
@@ -10,6 +10,7 @@ export interface PhotoOpenButtonProps {
   readonly className: string;
   readonly onOpen?: (() => void) | undefined;
   readonly onContextAction?: ((point: { readonly x: number; readonly y: number; readonly origin: HTMLButtonElement }) => void) | undefined;
+  readonly onPointerDown?: PointerEventHandler<HTMLButtonElement> | undefined;
   readonly onDragStart?: ((event: DragEvent<HTMLButtonElement>) => void) | undefined;
   readonly onDragEnd?: (() => void) | undefined;
   readonly tabIndex?: 0 | -1 | undefined;
@@ -24,6 +25,7 @@ export function PhotoOpenButton({
   className,
   onOpen,
   onContextAction,
+  onPointerDown,
   onDragStart,
   onDragEnd,
   tabIndex,
@@ -42,6 +44,7 @@ export function PhotoOpenButton({
       tabIndex={tabIndex}
       data-grid-focus-target={gridFocusTarget}
       draggable={onDragStart !== undefined}
+      onPointerDown={onPointerDown}
       onDragStart={onDragStart}
       onDragEnd={onDragEnd}
       onClick={onOpen}

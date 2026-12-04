@@ -15,6 +15,42 @@ describe('native drag-out materialization (#796)', () => {
     assert.throws(() => uniquePromiseNames(['../']));
   });
 
+  test('requires a physical press for the signed bridge and rechecks authority when AppKit claims it', () => {
+    const bridge = new FakeBridge();
+    bridge.status = () => ({ available: true, reason: null, pointerDriven: true });
+    let admitted = true;
+    const published: string[] = [];
+    const service = new NativeDragOutService({
+      disclosure: defaultPlanner,
+      bridge,
+      getPhoto: photo,
+      openOriginal: () => {
+        throw new Error('preparing a drag may not read an original');
+      },
+      admit: () => admitted,
+    });
+    const selection = { photoIds: ['P1'], sourceAlbumId: 'A1' };
+    assert.equal(service.start(Buffer.alloc(8), selection).started, false);
+    assert.equal(
+      service.start(Buffer.alloc(8), selection, {
+        gesture: { screenX: 30, screenY: 40, time: 1000 },
+        emit: (event) => published.push(event.phase),
+      }).started,
+      true,
+    );
+    const input = bridge.input;
+    assert.ok(input?.pointer);
+    assert.deepEqual(published, []);
+    admitted = false;
+    assert.equal(input.pointer.mayBegin(), false);
+    admitted = true;
+    assert.equal(input.pointer.mayBegin(), true);
+    input.pointer.began();
+    input.ended();
+    assert.deepEqual(published, ['began', 'ended']);
+    assert.equal(input.pointer.mayBegin(), false);
+  });
+
   test('stays lazy until a receiver accepts each promise and preserves the internal payload', async () => {
     const bridge = new FakeBridge();
     const rows = new Map([

@@ -30,7 +30,7 @@ test('probe installation requires the opt-in binding and an explicit success res
 });
 
 describe('native macOS file-promise bridge (#796/#1027)', () => {
-  test('retains the dormant NSFilePromiseProvider custody contract for a safe redesign', () => {
+  test('uses the original pointer event and retains NSFilePromiseProvider custody', () => {
     const source = readFileSync(join(process.cwd(), 'native/touch-id/native_drag.mm'), 'utf8');
     for (const contract of [
       'NSFilePromiseProvider',
@@ -39,12 +39,16 @@ describe('native macOS file-promise bridge (#796/#1027)', () => {
       'NSDragOperationCopy',
       'SecCodeCheckValidity',
       'kSecCodeSignatureAdhoc',
-      'overlookInternalType',
+      'org.chromium.web-custom-data',
+      'addLocalMonitorForEventsMatchingMask',
+      'Napi::CallbackScope',
       'napi_add_env_cleanup_hook',
     ]) {
       assert.ok(source.includes(contract), `native bridge must enforce ${contract}`);
     }
     assert.doesNotMatch(source, /NSTemporaryDirectory|mkdtemp|temporaryDirectory/u);
+    assert.doesNotMatch(source, /NSApp\.currentEvent/u);
+    assert.doesNotMatch(source, /event\.eventNumber != pointerDown\.eventNumber/u);
     assert.doesNotMatch(source, /URLByAppendingPathComponent:self\.fileName/u, 'AppKit already supplies the complete destination URL');
     assert.match(source, /CallRequest\(callbacks_, requestId, self\.token, url\.path\)/u);
     assert.match(readFileSync(join(process.cwd(), 'native/touch-id/drag.cjs'), 'utf8'), /drag\.node\.napi/u);
@@ -71,7 +75,7 @@ describe('native macOS file-promise bridge (#796/#1027)', () => {
     });
   });
 
-  test('keeps the signed production session disabled without loading native code (#1027)', () => {
+  test('keeps ordinary packages disabled without loading native code (#1027)', () => {
     let loads = 0;
     const bridge = createNativeDragBridge({
       platform: 'darwin',
@@ -85,25 +89,31 @@ describe('native macOS file-promise bridge (#796/#1027)', () => {
 
     assert.deepEqual(bridge.status(), { available: false, reason: 'disabled' });
     assert.equal(loads, 0);
-    assert.match(
-      readFileSync(join(process.cwd(), 'src/main/egress-runtime.ts'), 'utf8'),
-      /createNativeDragBridge\(\{ platform: process\.platform, packaged: app\.isPackaged, enabled: false \}\)/u,
-    );
+    assert.match(readFileSync(join(process.cwd(), 'src/main/egress-runtime.ts'), 'utf8'), /enabled: nativeDragProbeIncluded\(\)/u);
   });
 
   test('completes receiver promises only after the bounded materializer settles', async () => {
     const completions: Array<readonly [string, string | null]> = [];
     let request: ((requestId: string, token: string, destinationPath: string) => void) | undefined;
+    const gesture = { screenX: 82, screenY: 75, time: 1234 };
     const binding = {
       status: () => true,
-      startDrag: (
+      prepareDrag: (
         _bundle: string,
         _handle: Buffer,
         _items: unknown,
-        _type: string,
-        _payload: string,
+        data: Buffer,
+        receivedGesture: typeof gesture,
         onRequest: (requestId: string, token: string, destinationPath: string) => void,
       ) => {
+        assert.deepEqual(receivedGesture, gesture);
+        assert.equal(data.readUInt32LE(0), data.length - 4);
+        assert.equal(data.readUInt32LE(4), 1);
+        const typeBytes = data.readUInt32LE(8) * 2;
+        assert.equal(data.toString('utf16le', 12, 12 + typeBytes), 'application/x-overlook-photo-selection+json');
+        const tokenOffset = 12 + Math.ceil(typeBytes / 4) * 4;
+        assert.equal(data.readUInt32LE(tokenOffset), 'ticket'.length);
+        assert.equal(data.toString('utf16le', tokenOffset + 4, tokenOffset + 16), 'ticket');
         request = onRequest;
         return true;
       },
@@ -112,19 +122,18 @@ describe('native macOS file-promise bridge (#796/#1027)', () => {
     };
     const bridge = createNativeDragBridge({ platform: 'darwin', packaged: true, enabled: true, loadBinding: () => binding });
     let materialized = '';
-    assert.equal(
-      bridge.start({
-        windowHandle: Buffer.alloc(8),
-        items: [{ token: 'token', fileName: 'IMG.JPG', fileType: 'public.jpeg' }],
-        internalPayload: '{}',
-        materialize: ({ destinationPath }) => {
-          materialized = destinationPath;
-          return Promise.resolve();
-        },
-        ended: () => undefined,
-      }),
-      true,
-    );
+    const input = {
+      windowHandle: Buffer.alloc(8),
+      items: [{ token: 'token', fileName: 'IMG.JPG', fileType: 'public.jpeg' }],
+      internalPayload: '{}',
+      materialize: ({ destinationPath }: { destinationPath: string }) => {
+        materialized = destinationPath;
+        return Promise.resolve();
+      },
+      ended: () => undefined,
+    };
+    assert.equal(bridge.start(input), false, 'HTML dragstart cannot prepare a native session');
+    assert.equal(bridge.start({ ...input, pointer: { gesture, token: 'ticket', mayBegin: () => true, began: () => undefined } }), true);
     request?.('request', 'token', '/receiver/IMG.JPG');
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(materialized, '/receiver/IMG.JPG');

@@ -20,16 +20,34 @@ const unavailableReason = z.enum([
   'disclosure-withheld',
 ]);
 
+const selection = {
+  photoIds: z.array(z.string().min(1)).min(1).max(100),
+  sourceAlbumId: z.string().min(1).nullable(),
+};
+const gesture = z.object({ screenX: z.number(), screenY: z.number(), time: z.number() }).strict();
+export type NativeDragGesture = z.output<typeof gesture>;
+
 export const nativeDragChannels = {
-  nativeDragStatus: channel('native-drag:status', z.object({}), z.object({ available: z.boolean(), reason: unavailableReason.nullable() })),
+  nativeDragStatus: channel(
+    'native-drag:status',
+    z.object({}),
+    z.object({ available: z.boolean(), reason: unavailableReason.nullable(), pointerDriven: z.literal(true).optional() }),
+  ),
   nativeDragStart: channel(
     'native-drag:start',
     z
       .object({
-        photoIds: z.array(z.string().min(1)).min(1).max(100),
-        sourceAlbumId: z.string().min(1).nullable(),
+        ...selection,
+        gesture: gesture.optional(),
       })
       .strict(),
     z.object({ started: z.boolean(), reason: unavailableReason.nullable(), withheld: z.array(disclosureFieldSchema).optional() }),
   ),
 } as const;
+
+export const nativeDragSessionSchema = z.discriminatedUnion('phase', [
+  z.object({ phase: z.literal('began'), token: z.uuid(), ...selection }),
+  z.object({ phase: z.literal('ended'), token: z.uuid(), acceptedInsideWindow: z.boolean() }),
+]);
+
+export type NativeDragSessionEvent = z.output<typeof nativeDragSessionSchema>;
