@@ -17,12 +17,11 @@ export function registerNativeDragHandlers(getService: () => NativeDragOutServic
       const emit = createEmitter(events.nativeDragSession, (name, payload) => {
         if (!event.sender.isDestroyed() && frame !== null && event.sender.mainFrame === frame) event.sender.send(name, payload);
       });
-      const { withheld, ...result } = getService().start(
-        window.getNativeWindowHandle(),
-        { photoIds, sourceAlbumId },
-        gesture === undefined ? undefined : { gesture, emit },
-      );
-      return { ...result, ...(withheld === undefined ? {} : { withheld: [...withheld] }) };
+      const { withheld, ...result } = getService().start(window.getNativeWindowHandle(), { photoIds, sourceAlbumId }, { gesture, emit });
+      return {
+        ...result,
+        ...(withheld === undefined ? {} : { withheld: [...withheld] }),
+      };
     })(request),
   );
 }

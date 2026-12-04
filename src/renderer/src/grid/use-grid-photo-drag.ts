@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { DragEvent, PointerEvent } from 'react';
 import { useIntl } from 'react-intl';
 
@@ -16,6 +16,21 @@ export function useGridPhotoDrag(selection: ReadonlySet<string>, sourceAlbumId: 
   const preparedRef = useRef<{ readonly photoId: string; readonly result: ReturnType<typeof window.overlook.nativeDrag.start> } | null>(
     null,
   );
+  const showPrivacyNotice = useCallback(
+    (fields: readonly DisclosureField[] | undefined, baked = false): void => {
+      if (fields === undefined || fields.length === 0) return;
+      dispatch({
+        type: 'toast/shown',
+        toast: {
+          title: intl.formatMessage(baked ? libraryGridMessages.nativeDragBaked : libraryGridMessages.nativeDragWithheld, {
+            fields: intl.formatList(fields.map((field) => fieldLabel(intl, field))),
+          }),
+          tone: 'neutral',
+        },
+      });
+    },
+    [dispatch, intl],
+  );
 
   useEffect(() => {
     let mounted = true;
@@ -31,14 +46,16 @@ export function useGridPhotoDrag(selection: ReadonlySet<string>, sourceAlbumId: 
   }, []);
 
   useEffect(() => {
-    if (mode !== 'pointer') return;
+    if (mode === 'unavailable') return;
     let suppressReleaseClick = false;
     const unsubscribe = window.overlook.nativeDrag.onSession((session) => {
       if (session.phase === 'began') {
         suppressReleaseClick = true;
         beginNativePhotoDrag(session.token, { version: 1, photoIds: session.photoIds, sourceAlbumId: session.sourceAlbumId });
-      } else {
+      } else if (session.phase === 'ended') {
         endNativePhotoDrag(session.token, session.acceptedInsideWindow);
+      } else {
+        showPrivacyNotice(session.fields, true);
       }
     });
     const resetOnPress = (): void => {
@@ -51,34 +68,23 @@ export function useGridPhotoDrag(selection: ReadonlySet<string>, sourceAlbumId: 
       event.preventDefault();
       event.stopPropagation();
     };
-    window.addEventListener('mousedown', resetOnPress, true);
-    window.addEventListener('click', onClick, true);
+    if (mode === 'pointer') {
+      window.addEventListener('mousedown', resetOnPress, true);
+      window.addEventListener('click', onClick, true);
+    }
     return () => {
       unsubscribe();
       endNativePhotoDrag();
       window.removeEventListener('mousedown', resetOnPress, true);
       window.removeEventListener('click', onClick, true);
     };
-  }, [mode]);
+  }, [mode, showPrivacyNotice]);
 
   const payloadFor = (photoId: string): PhotoDragPayload => ({
     version: 1,
     photoIds: selection.has(photoId) ? [...selection] : [photoId],
     sourceAlbumId,
   });
-
-  const showWithheld = (fields: readonly DisclosureField[] | undefined): void => {
-    if (fields === undefined || fields.length === 0) return;
-    dispatch({
-      type: 'toast/shown',
-      toast: {
-        title: intl.formatMessage(libraryGridMessages.nativeDragWithheld, {
-          fields: intl.formatList(fields.map((field) => fieldLabel(intl, field))),
-        }),
-        tone: 'neutral',
-      },
-    });
-  };
 
   return (photoId: string, enabled: boolean) => ({
     onPointerDown:
@@ -110,13 +116,14 @@ export function useGridPhotoDrag(selection: ReadonlySet<string>, sourceAlbumId: 
           if (mode === 'pointer') {
             const attempt = preparedRef.current;
             preparedRef.current = null;
-            if (attempt?.photoId === photoId) void attempt.result.then(({ withheld }) => showWithheld(withheld)).catch(() => undefined);
+            if (attempt?.photoId === photoId)
+              void attempt.result.then(({ withheld }) => showPrivacyNotice(withheld)).catch(() => undefined);
           } else if (mode === 'test' && payload.photoIds.length <= 100) {
             void window.overlook.nativeDrag
               .start({ photoIds: [...payload.photoIds], sourceAlbumId })
               .then(({ started, withheld }) => {
                 if (started) endPhotoDrag();
-                showWithheld(withheld);
+                showPrivacyNotice(withheld);
               })
               .catch(() => undefined);
           }

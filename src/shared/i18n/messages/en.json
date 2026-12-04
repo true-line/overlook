@@ -2063,8 +2063,11 @@
   "libmove.title.one": {
     "defaultMessage": "Move library"
   },
+  "library.nativeDrag.baked": {
+    "defaultMessage": "Exported a Baked JPEG because privacy settings withhold {fields}."
+  },
   "library.nativeDrag.withheld": {
-    "defaultMessage": "Original drag blocked. Withheld: {fields}. Use Export → Baked."
+    "defaultMessage": "Privacy settings withhold {fields}. A Baked JPEG is unavailable for this selection."
   },
   "library.photo.locked": {
     "defaultMessage": "Locked — this device lacks its encryption key"

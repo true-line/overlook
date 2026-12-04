@@ -2,6 +2,7 @@ import { app } from 'electron';
 import { nativeDragProbeIncluded } from './build-config.js';
 import type { EphemeralOriginalService } from './backup/ephemeral-originals.js';
 import { PhotosRepository } from './db/photos-repository.js';
+import { EditRevisionRepository } from './db/edit-revision-repository.js';
 import { createExportFacade } from './export/export-facade-factory.js';
 import type { DrainableExportFacade } from './export/export-runtime.js';
 import type { LibraryParts } from './library/library-parts.js';
@@ -66,6 +67,7 @@ export class EgressRuntime {
     if (this.dragOut !== undefined) return this.dragOut;
     const parts = this.options.parts();
     const repo = new PhotosRepository(parts.db);
+    const revisions = new EditRevisionRepository(parts.db);
     const testDestination = this.options.harnessEnv('OVERLOOK_NATIVE_DRAG_DESTINATION');
     this.dragOut = new NativeDragOutService({
       disclosure: {
@@ -77,12 +79,9 @@ export class EgressRuntime {
           ? createNativeDragBridge({ platform: process.platform, packaged: app.isPackaged, enabled: nativeDragProbeIncluded() })
           : new TestNativeDragBridge(testDestination),
       getPhoto: (photoId) => repo.get(photoId),
+      editHead: (photoId) => revisions.head(photoId).head,
       isMigrating: (photoId) => repo.isInProtectedMigration(photoId),
-      openOriginal: async (photo, _signal) => {
-        const service = this.options.ephemeral();
-        const opened = await service.open(photo.id, 'export');
-        return { stream: opened.stream, release: opened.custody === 'ephemeral' ? () => service.release(photo.id, 'export') : undefined };
-      },
+      openOriginal: (photo, signal) => this.options.ephemeral().open(photo.id, 'export', signal),
       admit: () => this.options.unlocked() && this.options.parts() === parts,
     });
     return this.dragOut;
