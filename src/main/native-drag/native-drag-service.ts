@@ -13,6 +13,7 @@ import { BOUNDARY_FIELDS, type DisclosureField } from '../../shared/disclosure/p
 import type { DisclosurePlanner } from '../disclosure/disclosure-service.js';
 import type { EditRevisionView } from '../db/edit-revision-repository.js';
 import { transcodeToJpeg } from '../export/transcode.js';
+import { resolveHeicPreview } from '../import/heic-preview.js';
 import type { ActivityFacade } from '../activity/activity-publication.js';
 import { NativeDragDisclosureError, nativeDragActivity, nativeWithheldFields } from './native-drag-disclosure.js';
 import type { NativeDragBridge, NativeDragUnavailableReason, NativePromiseItem } from './native-drag-bridge.js';
@@ -72,13 +73,23 @@ function withSuffix(fileName: string, counter: number): string {
   return dot <= 0 ? `${fileName} (${String(counter)})` : `${fileName.slice(0, dot)} (${String(counter)})${fileName.slice(dot)}`;
 }
 
+function safePromiseName(candidate: string): string {
+  const normalized = candidate.normalize('NFC');
+  if (
+    path.basename(normalized) !== normalized ||
+    normalized === '' ||
+    normalized === '.' ||
+    normalized === '..' ||
+    normalized.includes('\0')
+  )
+    throw new Error('invalid drag filename');
+  return normalized;
+}
+
 export function uniquePromiseNames(fileNames: readonly string[]): string[] {
   const used = new Set<string>();
   return fileNames.map((candidate) => {
-    const normalized = candidate.normalize('NFC');
-    const safe = path.basename(normalized);
-    if (safe !== normalized) throw new Error('invalid drag filename');
-    if (safe === '' || safe === '.' || safe === '..' || safe.includes('\0')) throw new Error('invalid drag filename');
+    const safe = safePromiseName(candidate);
     let output = safe;
     let counter = 2;
     while (used.has(output.toLocaleLowerCase('en-US'))) {
@@ -148,12 +159,29 @@ function fileType(photo: PhotoRecord): string {
 }
 
 function bakedName(fileName: string): string {
-  const extension = path.extname(fileName);
-  return `${fileName.slice(0, fileName.length - extension.length)}.jpg`;
+  const safe = safePromiseName(fileName);
+  const extension = path.extname(safe);
+  return `${safe.slice(0, safe.length - extension.length)}.jpg`;
 }
 
 function orderedFields(fields: ReadonlySet<DisclosureField>): DisclosureField[] {
   return BOUNDARY_FIELDS.export.filter((field) => fields.has(field));
+}
+
+async function renderBakedJpeg(
+  bytes: Buffer,
+  photo: PhotoRecord,
+  head: EditRevisionView | null | undefined,
+  signal: AbortSignal,
+): Promise<Buffer> {
+  const heic = photo.fileKind === 'heic' ? await resolveHeicPreview(bytes, { signal }) : null;
+  const preview = heic?.ok === true ? heic.preview.bytes : undefined;
+  try {
+    const { jpeg } = await transcodeToJpeg(preview ?? bytes, photo.fileKind, { transform: head?.transform, signal });
+    return jpeg;
+  } finally {
+    preview?.fill(0);
+  }
 }
 
 export class NativeDragOutService {
@@ -201,9 +229,14 @@ export class NativeDragOutService {
       return { started: false, reason: 'content-unavailable' };
     }
     if (withheld.size > 0) return { started: false, reason: 'disclosure-withheld', withheld: orderedFields(withheld) };
-    const names = uniquePromiseNames(
-      available.map(({ photo, withheld }) => (withheld.length > 0 ? bakedName(photo.fileName) : photo.fileName)),
-    );
+    let names: string[];
+    try {
+      names = uniquePromiseNames(
+        available.map(({ photo, withheld }) => (withheld.length > 0 ? bakedName(photo.fileName) : photo.fileName)),
+      );
+    } catch {
+      return { started: false, reason: 'content-unavailable' };
+    }
     const records = new Map<string, PromiseRecord>();
     for (const [index, entry] of available.entries()) {
       const token = randomUUID();
@@ -320,12 +353,14 @@ export class NativeDragOutService {
     return unsupported === null || unsupported === undefined;
   }
 
-  private currentForPromise(record: PromiseRecord, signal: AbortSignal): PhotoRecord {
+  private currentForPromise(record: PromiseRecord, signal: AbortSignal): { photo: PhotoRecord; head: EditRevisionView | null | undefined } {
     const current = this.current(record.photo, signal);
     if (record.withheld.length === 0 && current.withheld.length > 0) {
       throw new NativeDragDisclosureError(current.withheld);
     }
-    return current.photo;
+    const head = record.withheld.length === 0 ? undefined : this.deps.editHead?.(current.photo.id);
+    if (head?.unsupported != null) throw new Error('drag edit revision cannot be rendered');
+    return { photo: current.photo, head };
   }
 
   private async materialize(
@@ -339,13 +374,11 @@ export class NativeDragOutService {
     if (!path.isAbsolute(destinationPath)) {
       throw new Error('invalid drag destination');
     }
-    const photo = this.currentForPromise(record, signal);
+    const { photo, head } = this.currentForPromise(record, signal);
     const baked = record.withheld.length > 0;
-    const head = baked ? this.deps.editHead?.(photo.id) : undefined;
-    if (head?.unsupported != null) throw new Error('drag edit revision cannot be rendered');
     const check = (): void => {
-      this.currentForPromise(record, signal);
-      if (baked && head?.id !== this.deps.editHead?.(photo.id)?.id) {
+      const current = this.currentForPromise(record, signal);
+      if (head?.id !== current.head?.id) {
         throw new Error('drag edit revision changed');
       }
     };
@@ -358,10 +391,15 @@ export class NativeDragOutService {
       checked.on('error', () => undefined);
       if (baked) {
         const bytes = await buffer(checked);
-        check();
-        const { jpeg } = await transcodeToJpeg(bytes, photo.fileKind, { transform: head?.transform, signal });
-        check();
-        checked = Readable.from([jpeg], { objectMode: false, signal });
+        try {
+          check();
+          const jpeg = await renderBakedJpeg(bytes, photo, head, signal);
+          check();
+          checked = Readable.from([jpeg], { objectMode: false, signal });
+          checked.on('error', () => undefined);
+        } finally {
+          bytes.fill(0);
+        }
       }
       await (this.deps.writeFile ?? writeReceiverFile)(destinationPath, checked, signal);
       try {

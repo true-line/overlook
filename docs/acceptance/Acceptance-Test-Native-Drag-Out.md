@@ -124,8 +124,9 @@ Overlook instance and launch the extracted app in its ordinary photo-library mod
    Put the Mac to sleep, wake it, and repeat a desktop drop without restarting Overlook.
 5. Set Precise location to Private and drag the GPS photo onto the desktop.
    Verify that the notice names the privacy setting and that Finder receives a
-   Baked JPEG without the source metadata. Check that an internal album drop
-   still works. Repeat the protected, offloaded and lock-revocation cases in
+   Baked JPEG without the source metadata. Repeat with an iPhone HEIC, which
+   uses the macOS decoder's bounded preview for its Baked output. Check that
+   an internal album drop still works. Repeat the protected, offloaded and lock-revocation cases in
    [Automated contract](#automated-contract).
 
 The candidate logs `overlook-photo-drag:` entries. A successful external

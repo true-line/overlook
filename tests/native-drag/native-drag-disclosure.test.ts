@@ -9,12 +9,14 @@ import sharp from 'sharp';
 
 import { openLibraryDatabase } from '../../src/main/db/database.js';
 import { PhotosRepository } from '../../src/main/db/photos-repository.js';
+import type { EditRevisionView } from '../../src/main/db/edit-revision-repository.js';
 import { run } from '../../src/main/db/sql.js';
 import { createActivityFacade } from '../../src/main/activity/activity-publication.js';
 import { DisclosureService } from '../../src/main/disclosure/disclosure-service.js';
 import { NativeDragOutService, type NativeDragOutDeps } from '../../src/main/native-drag/native-drag-service.js';
 import { nativeDragChannels, type NativeDragSessionEvent } from '../../src/shared/ipc/native-drag-channels.js';
 import { BOUNDARY_FIELDS, type DisclosureField } from '../../src/shared/disclosure/policy.js';
+import { IDENTITY_TRANSFORM, type EditTransform } from '../../src/shared/library/edit-revision.js';
 import { FakeBridge, photo } from './native-drag-fixture.js';
 
 function world(t: TestContext) {
@@ -36,6 +38,7 @@ function world(t: TestContext) {
   const activity = createActivityFacade(db, () => undefined);
   for (const field of BOUNDARY_FIELDS.export) if (field !== 'location') disclosure.setField(field, 'public');
   const bridge = new FakeBridge();
+  const heads = new Map<string, EditRevisionView>();
   let opens = 0;
   let releases = 0;
   let admitted = true;
@@ -53,6 +56,7 @@ function world(t: TestContext) {
     disclosure,
     activity: () => activity,
     getPhoto: (id) => rows.get(id),
+    editHead: (id) => heads.get(id) ?? null,
     isMigrating: (id) => migrating.has(id),
     openOriginal: (row, signal) => {
       opens++;
@@ -70,13 +74,14 @@ function world(t: TestContext) {
   const start = (ids = ['P1']) =>
     service.start(Buffer.alloc(8), { photoIds: ids, sourceAlbumId: 'internal-album' }, { emit: (event) => events.push(event) });
   const output = join(directory, 'receiver.JPG');
+  const outputFor = (index: number) => (index === 0 ? output : join(directory, `receiver-${String(index)}.JPG`));
   const materialize = (index = 0) => {
     const input = bridge.input;
     const item = input?.items[index];
     assert.ok(input && item);
     return input.materialize({
       token: item.token,
-      destinationPath: index === 0 ? output : join(directory, `receiver-${String(index)}.JPG`),
+      destinationPath: outputFor(index),
     });
   };
   return {
@@ -89,6 +94,8 @@ function world(t: TestContext) {
     events,
     materialize,
     output,
+    outputFor,
+    heads,
     migrating,
     opens: () => opens,
     releases: () => releases,
@@ -100,6 +107,16 @@ function world(t: TestContext) {
       service.cancel();
     },
   };
+}
+
+function revision(id: string, transform: EditTransform = IDENTITY_TRANSFORM, unsupported: string | null = null): EditRevisionView {
+  return { id, parentId: null, createdAt: '2026-12-04T00:00:00Z', operations: [], transform, unsupported };
+}
+
+function smallPng() {
+  return sharp({ create: { width: 4, height: 2, channels: 3, background: 'red' } })
+    .png()
+    .toBuffer();
 }
 
 describe('native drag disclosure and Baked materialization (#1137)', () => {
@@ -153,6 +170,93 @@ describe('native drag disclosure and Baked materialization (#1137)', () => {
       ],
     );
     assert.equal(f.opens(), 0);
+  });
+
+  test('a permitted PNG stays byte-exact alongside a privacy-blocked photo rendered to JPEG', async (t) => {
+    const f = world(t);
+    const png = await smallPng();
+    const jpeg = readFileSync(join(process.cwd(), 'tests/fixtures/exif/exif-full.jpg'));
+    f.rows.set('P2', { ...photo('P2', 'public.png'), fileKind: 'png' });
+    f.disclosure.setOverride('photo', 'P2', 'location', 'public');
+    f.setOpen((row) => Promise.resolve({ stream: Readable.from([row.id === 'P2' ? png : jpeg]) }));
+    assert.equal(f.start(['P2', 'P1']).started, true);
+    assert.deepEqual(
+      f.bridge.input?.items.map((item) => item.fileType),
+      ['public.png', 'public.jpeg'],
+    );
+    await Promise.all([f.materialize(0), f.materialize(1)]);
+    assert.deepEqual(readFileSync(f.output), png);
+    const baked = await sharp(f.outputFor(1)).metadata();
+    assert.equal(baked.format, 'jpeg');
+    assert.equal(baked.exif, undefined);
+  });
+
+  test('Baked renders the current edit revision into the receiver pixels', async (t) => {
+    const f = world(t);
+    const png = await smallPng();
+    f.rows.set('P1', { ...photo('P1', 'private.png'), fileKind: 'png' });
+    f.heads.set('P1', revision('rotated', { ...IDENTITY_TRANSFORM, quarterTurns: 1 }));
+    f.setOpen(() => Promise.resolve({ stream: Readable.from([png]) }));
+    assert.equal(f.start().started, true);
+    await f.materialize();
+    const baked = await sharp(f.output).metadata();
+    assert.deepEqual([baked.width, baked.height], [2, 4]);
+  });
+
+  test('an unsupported edit is refused at preparation and rechecked before AppKit claims the gesture', (t) => {
+    const f = world(t);
+    const unsupported = revision('unsupported', IDENTITY_TRANSFORM, 'future edit');
+    f.heads.set('P1', unsupported);
+    assert.deepEqual(f.start(), { started: false, reason: 'disclosure-withheld', withheld: ['location'] });
+    f.heads.set('P1', revision('supported'));
+    const selection = { photoIds: ['P1'], sourceAlbumId: null };
+    const gesture = { screenX: 10, screenY: 20, time: 1000 };
+    assert.equal(f.service.start(Buffer.alloc(8), selection, { gesture, emit: () => undefined }).started, true);
+    const pointer = f.bridge.input?.pointer;
+    assert.ok(pointer);
+    assert.equal(pointer.mayBegin(), true);
+    f.heads.set('P1', unsupported);
+    assert.equal(pointer.mayBegin(), false);
+    assert.equal(f.opens(), 0);
+  });
+
+  test('changing the edit revision while buffering prevents receiver output', async (t) => {
+    const f = world(t);
+    f.heads.set('P1', revision('old'));
+    f.setOpen(() =>
+      Promise.resolve({
+        stream: Readable.from(
+          (function* () {
+            yield Buffer.from('source');
+            f.heads.set('P1', revision('new'));
+            yield Buffer.from('rest of source');
+          })(),
+        ),
+      }),
+    );
+    assert.equal(f.start().started, true);
+    await assert.rejects(f.materialize(), /drag edit revision changed/u);
+    assert.equal(existsSync(f.output), false);
+    assert.deepEqual(f.events, []);
+  });
+
+  test('Baked RAW preparation uses the supported RAF format', (t) => {
+    const f = world(t);
+    f.rows.set('P1', { ...photo('P1', 'private.dng'), fileKind: 'raw' });
+    assert.deepEqual(f.start(), { started: false, reason: 'disclosure-withheld', withheld: ['location'] });
+    f.rows.set('P1', { ...photo('P1', 'private.RAF'), fileKind: 'raw' });
+    assert.equal(f.start().started, true);
+    assert.equal(f.bridge.input?.items[0]?.fileName, 'private.jpg');
+    assert.equal(f.opens(), 0);
+  });
+
+  test('Baked validates filenames before changing the extension', (t) => {
+    const f = world(t);
+    for (const name of ['', '.', '..']) {
+      f.rows.set('P1', photo('P1', name));
+      assert.deepEqual(f.start(), { started: false, reason: 'content-unavailable' });
+    }
+    assert.equal(f.bridge.input, null);
   });
 
   test('the notice accumulates privacy settings from the Baked copies that were actually delivered', async (t) => {
