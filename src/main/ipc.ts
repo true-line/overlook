@@ -731,13 +731,13 @@ export function registerImportHandlers(
     wrapHandler(channels.importListSources, async () => ({ sources: await getService().listSources() }))(request),
   );
   ipcMain.handle(channels.importScanSource.name, (_event, request: unknown) =>
-    wrapHandler(channels.importScanSource, async ({ path }) => getService().scanSource(path))(request),
+    wrapHandler(channels.importScanSource, ({ path, requestId }) => getService().scanSource(path, requestId))(request),
   );
   ipcMain.handle(channels.importPickFolder.name, (_event, request: unknown) =>
     wrapHandler(channels.importPickFolder, async () => ({ path: await pickFolder() }))(request),
   );
   ipcMain.handle(channels.importScanFiles.name, (_event, request: unknown) =>
-    wrapHandler(channels.importScanFiles, async ({ paths }) => getService().scanDropped(paths))(request),
+    wrapHandler(channels.importScanFiles, ({ paths, requestId }) => getService().scanDropped(paths, requestId))(request),
   );
   ipcMain.handle(channels.importGoogleDrivePick.name, (_event, request: unknown) =>
     wrapHandler(channels.importGoogleDrivePick, () => getService().pickGoogleDrive())(request),
@@ -749,12 +749,12 @@ export function registerImportHandlers(
     })(request),
   );
   ipcMain.handle(channels.importGoogleDriveRun.name, (_event, request: unknown) =>
-    wrapHandler(channels.importGoogleDriveRun, async ({ selectionId }) => {
-      const summary = await getService().runGoogleDrive(selectionId);
+    wrapHandler(channels.importGoogleDriveRun, async ({ selectionId, requestId }) => {
+      const summary = await getService().runGoogleDrive(selectionId, requestId);
       if (summary.imported > 0) onImported?.();
       getActivity?.().record({
         eventType: 'import.completed',
-        outcome: summary.failed > 0 || summary.cancelled > 0 ? 'partial' : 'succeeded',
+        outcome: summary.failed > 0 || summary.cancelled > 0 || summary.cancelledDuringScan === true ? 'partial' : 'succeeded',
         payload: {
           mode: 'copy',
           imported: summary.imported,
@@ -773,6 +773,7 @@ export function registerImportHandlers(
         failed: summary.failed,
         cancelled: summary.cancelled,
         sidecars: summary.sidecars,
+        cancelledDuringScan: summary.cancelledDuringScan,
       };
     })(request),
   );
@@ -789,7 +790,7 @@ export function registerImportHandlers(
     })(request),
   );
   ipcMain.handle(channels.importRun.name, (event, request: unknown) =>
-    wrapHandler(channels.importRun, async ({ path, files, mode }) => {
+    wrapHandler(channels.importRun, async ({ path, files, mode, requestId }) => {
       const confirmForSender =
         confirmMove === undefined
           ? undefined
@@ -808,7 +809,8 @@ export function registerImportHandlers(
       }
       // The zod refinement guarantees exactly one of path/files. Both paths
       // use the engine's verified per-file Move boundary (#489).
-      const summary = files !== undefined ? await getService().runFiles(files, mode) : await getService().run(path ?? '', mode);
+      const summary =
+        files !== undefined ? await getService().runFiles(files, mode, requestId) : await getService().run(path ?? '', mode, requestId);
       // The auto-backup-on-import subscription seam (#105/#111): fires only
       // when the batch actually landed photos.
       if (summary.imported > 0) {
@@ -817,7 +819,7 @@ export function registerImportHandlers(
       getActivity?.().record(
         {
           eventType: 'import.completed',
-          outcome: summary.failed > 0 || summary.cancelled > 0 ? 'partial' : 'succeeded',
+          outcome: summary.failed > 0 || summary.cancelled > 0 || summary.cancelledDuringScan === true ? 'partial' : 'succeeded',
           payload: {
             mode,
             imported: summary.imported,
@@ -838,6 +840,7 @@ export function registerImportHandlers(
         failed: summary.failed,
         cancelled: summary.cancelled,
         sidecars: summary.sidecars,
+        cancelledDuringScan: summary.cancelledDuringScan,
       };
     })(request),
   );

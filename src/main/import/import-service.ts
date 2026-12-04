@@ -1,5 +1,6 @@
 import { isAbsolute, relative, resolve } from 'node:path';
 
+import type { ImportStage } from '../../shared/ipc/channels.js';
 import {
   defaultVolumeListerDeps,
   folderSource,
@@ -13,17 +14,16 @@ import {
   type SourceScanSummary,
 } from './source-scanner.js';
 import type { GoogleDriveImportSource, GoogleDrivePickFailure, GoogleDriveStagedSelection } from './google-drive-source.js';
-import type { ImportEngine, ImportMode, ImportSummary } from './import-engine.js';
+import type { ImportEngine, ImportMode, ImportProgressEvents, ImportSummary } from './import-engine.js';
 import type { PhotosRepository } from '../db/photos-repository.js';
 
 // Import domain service (#84/#87): source discovery, scanning, and batch
 // runs behind the typed IPC boundary. The engine owns crash-safety; this
 // layer owns "which files" (a fresh scan's NEW files) and event fan-out.
 
-export interface ImportServiceEvents {
+export interface ImportServiceEvents extends ImportProgressEvents {
   scanProgress(path: string, progress: SourceScanProgress): void;
-  copyProgress(done: number, total: number): void;
-  thumbProgress(done: number, total: number): void;
+  stageProgress?(requestId: string, progress: ImportStage): void;
   /** Batch landed: ids for the library:changed push + pending recount. */
   imported(photoIds: readonly string[]): void;
 }
@@ -34,6 +34,8 @@ export interface ImportScanners {
 }
 
 const defaultScanners: ImportScanners = { source: scanSource, files: scanFiles };
+
+type ImportRunSummary = ImportSummary & { readonly cancelledDuringScan?: true };
 
 export type GoogleDriveImportPickResult =
   | {
@@ -129,13 +131,22 @@ export class ImportService {
     return folderSource(path);
   }
 
-  async scanSource(path: string): Promise<SourceScanSummary> {
+  private reportStage(requestId: string | undefined, progress: ImportStage): void {
+    if (requestId !== undefined) this.events.stageProgress?.(requestId, progress);
+  }
+
+  private reportChecking(requestId: string | undefined, progress: SourceScanProgress): void {
+    this.reportStage(requestId, { stage: 'checking', done: progress.scanned, total: progress.candidateCount });
+  }
+
+  async scanSource(path: string, requestId?: string): Promise<SourceScanSummary> {
     const { summary } = await this.trackScan((signal) =>
       this.scanners.source(
         path,
         { hasContentHash: (hash) => this.repo.hasContentHash(hash) },
         (progress) => {
           this.events.scanProgress(path, progress);
+          this.reportChecking(requestId, progress);
         },
         signal,
       ),
@@ -144,55 +155,32 @@ export class ImportService {
   }
 
   /** Runs a batch over the source's NEW files (fresh scan → engine). */
-  async run(path: string, mode: ImportMode): Promise<ImportSummary> {
-    return this.serialize(async () => {
-      const controller = new AbortController();
-      this.controller = controller;
-      try {
-        // The signal reaches the fresh scan too — Cancel during hashing on a
-        // big card must stop the I/O promptly (PR #186 review); the engine
-        // then finalizes whatever the truncated scan surfaced as cancelled.
-        const { files } = await this.scanners.source(
-          path,
-          { hasContentHash: (hash) => this.repo.hasContentHash(hash) },
-          () => undefined,
-          controller.signal,
-        );
-        const fresh = files
-          .filter((file) => file.isNew)
-          .map(({ path: filePath, fileName, kind, sidecars }) => ({
-            path: filePath,
-            fileName,
-            kind,
-            ...(sidecars.length === 0 ? {} : { sidecars }),
-          }));
-        this.assertMoveOutsideLibrary(fresh, mode);
-        const existing = files.length - fresh.length;
-        const result = await this.engine.importFiles(fresh, mode, path, controller.signal);
-        const summary = { ...result, duplicates: result.duplicates + existing, retained: result.retained + existing };
-        if (summary.photoIds.length > 0) {
-          this.events.imported(summary.photoIds);
-        }
-        return summary;
-      } finally {
-        this.controller = null;
-      }
-    });
+  async run(path: string, mode: ImportMode, requestId?: string): Promise<ImportRunSummary> {
+    return this.runLocal(path, mode, requestId, (onProgress, signal) =>
+      this.scanners.source(path, { hasContentHash: (hash) => this.repo.hasContentHash(hash) }, onProgress, signal),
+    );
   }
 
   /** Dropped files/folders share the same verified per-file Move boundary as
    * selected folders. Expansion never deletes a directory or sibling. */
-  async runFiles(paths: readonly string[], mode: ImportMode): Promise<ImportSummary> {
+  async runFiles(paths: readonly string[], mode: ImportMode, requestId?: string): Promise<ImportRunSummary> {
+    return this.runLocal('dropped', mode, requestId, (onProgress, signal) =>
+      this.scanners.files(paths, { hasContentHash: (hash) => this.repo.hasContentHash(hash) }, onProgress, signal),
+    );
+  }
+
+  private async runLocal(
+    source: string,
+    mode: ImportMode,
+    requestId: string | undefined,
+    scan: (onProgress: (progress: SourceScanProgress) => void, signal: AbortSignal) => Promise<{ files: readonly ScannedFile[] }>,
+  ): Promise<ImportRunSummary> {
     return this.serialize(async () => {
       const controller = new AbortController();
       this.controller = controller;
       try {
-        const { files } = await this.scanners.files(
-          paths,
-          { hasContentHash: (hash) => this.repo.hasContentHash(hash) },
-          () => undefined,
-          controller.signal,
-        );
+        const { files } = await scan((progress) => this.reportChecking(requestId, progress), controller.signal);
+        const cancelledDuringScan = controller.signal.aborted;
         const fresh = files
           .filter((file) => file.isNew)
           .map(({ path: filePath, fileName, kind, sidecars }) => ({
@@ -203,12 +191,23 @@ export class ImportService {
           }));
         this.assertMoveOutsideLibrary(fresh, mode);
         const existing = files.length - fresh.length;
-        const result = await this.engine.importFiles(fresh, mode, 'dropped', controller.signal);
+        const result = await this.engine.importFiles(
+          fresh,
+          mode,
+          source,
+          controller.signal,
+          undefined,
+          () => {
+            if (!cancelledDuringScan) this.reportStage(requestId, { stage: 'importing', total: fresh.length });
+          },
+          requestId,
+        );
+        this.reportStage(requestId, { stage: 'finalizing' });
         const summary = { ...result, duplicates: result.duplicates + existing, retained: result.retained + existing };
         if (summary.photoIds.length > 0) {
           this.events.imported(summary.photoIds);
         }
-        return summary;
+        return cancelledDuringScan ? { ...summary, cancelledDuringScan: true } : summary;
       } finally {
         this.controller = null;
       }
@@ -284,9 +283,14 @@ export class ImportService {
   }
 
   /** Dropped-file scan (#237): the dialog's Dropped card numbers. */
-  async scanDropped(paths: readonly string[]): Promise<SourceScanSummary> {
+  async scanDropped(paths: readonly string[], requestId?: string): Promise<SourceScanSummary> {
     const { summary } = await this.trackScan((signal) =>
-      this.scanners.files(paths, { hasContentHash: (hash) => this.repo.hasContentHash(hash) }, undefined, signal),
+      this.scanners.files(
+        paths,
+        { hasContentHash: (hash) => this.repo.hasContentHash(hash) },
+        (progress) => this.reportChecking(requestId, progress),
+        signal,
+      ),
     );
     return summary;
   }
@@ -342,7 +346,7 @@ export class ImportService {
     this.googlePickScanController?.abort();
   }
 
-  async runGoogleDrive(selectionId: string): Promise<ImportSummary> {
+  async runGoogleDrive(selectionId: string, requestId?: string): Promise<ImportRunSummary> {
     const selection = this.googleSelections.get(selectionId);
     if (selection === undefined) throw new Error('Google Drive import selection is unavailable');
     this.googleSelections.delete(selectionId);
@@ -353,9 +357,10 @@ export class ImportService {
         const { files } = await scanCandidates(
           selection.files,
           { hasContentHash: (hash) => this.repo.hasContentHash(hash) },
-          undefined,
+          (progress) => this.reportChecking(requestId, progress),
           controller.signal,
         );
+        const cancelledDuringScan = controller.signal.aborted;
         const fresh = files
           .filter((file) => file.isNew)
           .map(({ path: filePath, fileName, kind, sidecars }) => ({
@@ -364,9 +369,20 @@ export class ImportService {
             kind,
             ...(sidecars.length === 0 ? {} : { sidecars }),
           }));
-        const summary = await this.engine.importFiles(fresh, 'copy', 'Google Drive', controller.signal, selection.rootPath ?? undefined);
+        const summary = await this.engine.importFiles(
+          fresh,
+          'copy',
+          'Google Drive',
+          controller.signal,
+          selection.rootPath ?? undefined,
+          () => {
+            if (!cancelledDuringScan) this.reportStage(requestId, { stage: 'importing', total: fresh.length });
+          },
+          requestId,
+        );
+        this.reportStage(requestId, { stage: 'finalizing' });
         if (summary.photoIds.length > 0) this.events.imported(summary.photoIds);
-        return summary;
+        return cancelledDuringScan ? { ...summary, cancelledDuringScan: true } : summary;
       } finally {
         this.controller = null;
       }

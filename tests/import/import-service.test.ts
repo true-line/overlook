@@ -1,12 +1,13 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { ImportService } from '../../src/main/import/import-service.js';
 import type { ImportEngine, ImportSummary } from '../../src/main/import/import-engine.js';
+import type { ImportStage } from '../../src/shared/ipc/channels.js';
 import type { PhotosRepository } from '../../src/main/db/photos-repository.js';
 import type { SourceScanSummary } from '../../src/main/import/source-scanner.js';
 import { GoogleDriveImportSource } from '../../src/main/import/google-drive-source.js';
@@ -35,6 +36,55 @@ const EMPTY_SCAN: SourceScanSummary = {
   newSidecars: 0,
   unmatchedCompanions: 0,
 };
+
+test('drop preview and import report scoped checking, journal readiness and finalization', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'overlook-progress-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const path = join(dir, 'photo.jpg');
+  writeFileSync(path, Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
+  const updates: { requestId: string; progress: ImportStage }[] = [];
+  const engine = {
+    importFiles: (...args: Parameters<ImportEngine['importFiles']>): Promise<ImportSummary> => {
+      const [files, , , , , onJournaled, requestId] = args;
+      assert.equal(files.length, 1);
+      assert.equal(requestId, 'run');
+      onJournaled?.();
+      return Promise.resolve({
+        imported: 1,
+        moved: 0,
+        retained: 1,
+        duplicates: 0,
+        failed: 0,
+        cancelled: 0,
+        sidecars: 0,
+        photoIds: ['photo'],
+        moveCompensations: [],
+      });
+    },
+  } as ImportEngine;
+  const service = new ImportService(
+    fakeRepo(),
+    {
+      ...IDLE_EVENTS,
+      stageProgress: (requestId, progress) => updates.push({ requestId, progress }),
+      imported: () => assert.equal(updates.at(-1)?.progress.stage, 'finalizing'),
+    },
+    engine,
+  );
+
+  await service.scanDropped([path], 'preview');
+  assert.deepEqual(updates.splice(0), [
+    { requestId: 'preview', progress: { stage: 'checking', done: 0, total: 1 } },
+    { requestId: 'preview', progress: { stage: 'checking', done: 1, total: 1 } },
+  ]);
+  await service.runFiles([path], 'copy', 'run');
+  assert.deepEqual(updates, [
+    { requestId: 'run', progress: { stage: 'checking', done: 0, total: 1 } },
+    { requestId: 'run', progress: { stage: 'checking', done: 1, total: 1 } },
+    { requestId: 'run', progress: { stage: 'importing', total: 1 } },
+    { requestId: 'run', progress: { stage: 'finalizing' } },
+  ]);
+});
 
 describe('import service serialization (#87)', () => {
   test('overlapping run()/resume() calls execute strictly in turn', async () => {

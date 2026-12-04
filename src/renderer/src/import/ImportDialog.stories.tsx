@@ -94,6 +94,7 @@ function installStub(options?: {
     run: () => new Promise(() => undefined),
     cancel: () => Promise.resolve({}),
     onScanProgress: () => () => undefined,
+    onStageProgress: () => () => undefined,
     onCopyProgress: () => () => undefined,
     onThumbProgress: () => () => undefined,
   } as unknown as OverlookApi['import'];
