@@ -1,6 +1,7 @@
 import { copyFileSync, mkdtempSync, readdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import sharp from 'sharp';
 
 import { expect, test } from './support/app.js';
 import type { Page } from '@playwright/test';
@@ -56,7 +57,7 @@ test('selected photos enter the bounded materializer; this does not exercise a s
   await transfer.dispose();
 });
 
-test('private GPS refuses original materialization and retains the internal drag payload (#1137)', async ({ launchOverlook }) => {
+test('private GPS falls back to Baked and retains the internal drag payload (#1137)', async ({ launchOverlook }) => {
   const source = mkdtempSync(join(tmpdir(), 'overlook-native-gps-source-'));
   const destination = mkdtempSync(join(tmpdir(), 'overlook-native-gps-receiver-'));
   copyFileSync(join(import.meta.dirname, '../fixtures/exif/exif-full.jpg'), join(source, 'native-gps.jpg'));
@@ -74,9 +75,21 @@ test('private GPS refuses original materialization and retains the internal drag
   );
   await page.getByRole('button', { name: /^Open native-gps\.jpg(?:,|$)/u }).dispatchEvent('dragstart', { dataTransfer: transfer });
   await expect(page.getByRole('group', { name: 'Notification' })).toContainText(
-    'Original drag blocked. Withheld: Precise location. Use Export → Baked.',
+    'Exported a Baked JPEG because privacy settings withhold Precise location.',
   );
-  expect(readdirSync(destination)).toEqual([]);
+  await expect
+    .poll(async () => {
+      const output = join(destination, 'native-gps.jpg');
+      try {
+        const bytes = readFileSync(output);
+        await sharp(bytes).stats();
+        const { format, exif, iptc, xmp } = await sharp(bytes).metadata();
+        return { format, exif, iptc, xmp };
+      } catch {
+        return undefined;
+      }
+    })
+    .toEqual({ format: 'jpeg', exif: undefined, iptc: undefined, xmp: undefined });
   const payload = decodePhotoDrag(await transfer.evaluate((value, mime) => value.getData(mime), PHOTO_DRAG_TYPE));
   expect(payload?.photoIds).toHaveLength(1);
   expect(payload?.sourceAlbumId).toBeNull();

@@ -8,30 +8,26 @@ export class NativeDragDisclosureError extends Error {
   }
 }
 
-export function nativeOriginalFields(plan: DisclosurePlan): readonly DisclosureField[] {
+export function nativeWithheldFields(plan: DisclosurePlan): readonly DisclosureField[] {
   if (plan.boundary !== 'export' || plan.destination !== 'public' || plan.widened.length > 0)
     throw new Error('Native drag disclosure plan unavailable');
   // Null extraction results do not attest that original bytes are metadata-free.
   // Preserve lazy custody by requiring permission for every potential field.
-  const fields = BOUNDARY_FIELDS.export;
-  const withheld = fields.filter((field) => !discloses(plan, field));
-  if (withheld.length > 0) throw new NativeDragDisclosureError(withheld);
-  return fields;
+  return BOUNDARY_FIELDS.export.filter((field) => !discloses(plan, field));
 }
 
-export function nativeDragActivity(photo: PhotoRecord, plan: DisclosurePlan): ActivityDraft {
-  const fields = nativeOriginalFields(plan);
+export function nativeDragActivity(photo: PhotoRecord, baked: boolean): ActivityDraft {
   return {
     eventType: 'photo.exported',
     entityIds: [photo.id],
     outcome: 'succeeded',
     payload: {
       scope: 'native-drag',
-      format: 'original',
+      format: baked ? 'jpeg' : 'original',
       disclosureClass: 'public',
       disclosureWidened: '',
       disclosureNarrowed: '',
-      disclosurePublic: fields.join(','),
+      disclosurePublic: baked ? '' : BOUNDARY_FIELDS.export.join(','),
     },
   };
 }

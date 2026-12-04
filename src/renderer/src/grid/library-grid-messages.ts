@@ -3,7 +3,11 @@ import { defineMessages } from 'react-intl';
 export const libraryGridMessages = defineMessages({
   nativeDragWithheld: {
     id: 'library.nativeDrag.withheld',
-    defaultMessage: 'Original drag blocked. Withheld: {fields}. Use Export → Baked.',
+    defaultMessage: 'Privacy settings withhold {fields}. A Baked JPEG is unavailable for this selection.',
+  },
+  nativeDragBaked: {
+    id: 'library.nativeDrag.baked',
+    defaultMessage: 'Exported a Baked JPEG because privacy settings withhold {fields}.',
   },
   trashPolicyDays: {
     id: 'library.trash.retentionPolicy.days',

@@ -41,13 +41,18 @@ export const nativeDragChannels = {
         gesture: gesture.optional(),
       })
       .strict(),
-    z.object({ started: z.boolean(), reason: unavailableReason.nullable(), withheld: z.array(disclosureFieldSchema).optional() }),
+    z.object({
+      started: z.boolean(),
+      reason: unavailableReason.nullable(),
+      withheld: z.array(disclosureFieldSchema).optional(),
+    }),
   ),
 } as const;
 
 export const nativeDragSessionSchema = z.discriminatedUnion('phase', [
   z.object({ phase: z.literal('began'), token: z.uuid(), ...selection }),
   z.object({ phase: z.literal('ended'), token: z.uuid(), acceptedInsideWindow: z.boolean() }),
+  z.object({ phase: z.literal('baked-exported'), fields: z.array(disclosureFieldSchema) }),
 ]);
 
 export type NativeDragSessionEvent = z.output<typeof nativeDragSessionSchema>;

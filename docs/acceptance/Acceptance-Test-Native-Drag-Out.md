@@ -7,17 +7,14 @@ Native drag-out is disabled in ordinary packages after the signed AppKit session
 introduced by #796 was found to crash at drag initiation. The materializer and
 native source are available in a signed candidate package for #1028.
 
-The disclosure posture is **refuse originals carrying withheld embedded
-fields**, using main's shared policy compiler with the **public export plan**:
-initiation does not establish a trusted recipient. Extraction completeness is
-not attested, so null photo-record fields cannot authorize original bytes.
-Conservatively require every potential export field (title, description, tags,
-capture time, camera, lens, location) to be Public before any original promise.
-Even an apparently metadata-free original is refused under a withheld plan.
-The materializer copies no source sidecars or authored metadata and adds no new
-boundary. It has no operation
-widening or native Baked mode. Use ordinary **Export → Baked** instead; that
-separate export path is covered by the disclosure/export tests.
+Main uses the **public export plan** for unidentified drag recipients. An
+original promise requires Public permission for every potentially embedded
+field, including title, description, tags, capture time, camera, lens, and
+location. Null extraction fields cannot establish that a file lacks metadata.
+When a field is withheld, a supported photo is promised as a **Baked JPEG**
+and the notice names the fields withheld by Privacy settings. Baked applies
+the renderable edits and omits metadata and sidecars. A privacy-blocked item
+with no Baked output prevents an external drag for that selection.
 
 ## Automated contract
 
@@ -26,15 +23,14 @@ separate export path is covered by the disclosure/export tests.
 - Confirm missing, deleted, protected/migrating, locked, malformed, and oversized selections produce no promise.
 - Confirm offloaded originals use verified ephemeral custody, release it after the promise settles, and never become durable as a side effect.
 - Cancel or lock during materialization. Confirm the stream aborts, partial output is removed, native promises fail, and library shutdown waits for release.
-- In the materialization harness, mark the other export fields Public and
-  import the EXIF GPS fixture with location Private. The materialization harness
-  must refuse the whole native selection before advertising a promise or
-  opening an original. The refusal names `location`; the renderer notice names
-  Precise location and suggests Export → Baked. Internal album-drag data remains
-  present. Repeat with withheld capture time, camera and lens.
-- Repeat with an all-null extraction record: private GPS remains potentially
-  present, so a native promise is refused without opening original bytes.
-  Shared photo overrides also cannot authorize an unidentified public receiver.
+- In the materialization harness, make location Private and drag the EXIF GPS
+  fixture. Expect a Baked JPEG promise with no source opened until a receiver
+  accepts it. The notice names Precise location, the JPEG has no EXIF, IPTC,
+  or XMP, and album-drag data remains present. Repeat with withheld capture
+  time, camera, and lens, and with a null extraction record or Shared override.
+- Mix an allowed original with a Baked photo that would have the same output
+  name. Verify separate promises with the correct types and disambiguated names.
+  A video whose required fields are withheld still uses the internal album drag.
 - With all potential export fields Public, accept a promise and confirm byte-exact
   output and lazy custody release. Activity records `photo.exported` with field
   names authorized by the Public plan only, without claiming byte-inspection
@@ -45,12 +41,12 @@ separate export path is covered by the disclosure/export tests.
   withheld bytes are refused, partial output is removed, custody is released,
   and no successful crossing is recorded. Repeat after lock, protected
   migration, deletion or source replacement.
-- Direct native-drag IPC cannot request a Baked mode, shared-recipient trust,
-  or operation widening.
+- Main chooses the original or Baked format. Native-drag IPC grants neither
+  shared-recipient trust nor operation widening.
 
 `tests/native-drag/*` proves the planner/materializer and disabled-bridge
 contracts. `tests/e2e/native-drag-out.spec.ts` exercises real app import,
-renderer refusal and materialization through **TestNativeDragBridge**. Neither
+the privacy notice and Baked materialization through **TestNativeDragBridge**. Neither
 enters the signed AppKit session initiation path or satisfies #1028's evidence
 gate. Automated materialization evidence does not close #1137's remaining
 native-session acceptance.
@@ -126,9 +122,11 @@ Overlook instance and launch the extracted app in its ordinary photo-library mod
    drags with Escape while holding the button. Check that the next click
    and drag still work, including after a rapid release and new press.
    Put the Mac to sleep, wake it, and repeat a desktop drop without restarting Overlook.
-5. Set a disclosure field to Private. Verify that dropping outside Overlook
-   creates no file and that an internal album drop still works. Repeat the
-   protected, offloaded and lock-revocation cases above.
+5. Set Precise location to Private and drag the GPS photo onto the desktop.
+   Verify that the notice names the privacy setting and that Finder receives a
+   Baked JPEG without the source metadata. Check that an internal album drop
+   still works. Repeat the protected, offloaded and lock-revocation cases in
+   [Automated contract](#automated-contract).
 
 The candidate logs `overlook-photo-drag:` entries. A successful external
 drop should include `session-began`, `session-ended`, and a completed file

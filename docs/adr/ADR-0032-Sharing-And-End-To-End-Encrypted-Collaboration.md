@@ -501,7 +501,7 @@ initiation/session/preview evidence gate above remains unchanged.
 A native photo drag uses the public export plan. Main promises the original
 when every potentially embedded export field is Public. When privacy settings
 withhold any of those fields, main promises a Baked JPEG for that photo and
-tells the user which settings caused the substitution. The Baked renderer
+tells the user which settings caused the substitution after delivery. The Baked renderer
 applies the current renderable edit revision and omits embedded source
 metadata and sidecars. This supersedes the original-only refusal for photos
 with a supported Baked output. Each item in a mixed selection keeps its own

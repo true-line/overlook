@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { describe, test, type TestContext } from 'node:test';
+import sharp from 'sharp';
 
 import { openLibraryDatabase } from '../../src/main/db/database.js';
 import { PhotosRepository } from '../../src/main/db/photos-repository.js';
@@ -12,7 +13,7 @@ import { run } from '../../src/main/db/sql.js';
 import { createActivityFacade } from '../../src/main/activity/activity-publication.js';
 import { DisclosureService } from '../../src/main/disclosure/disclosure-service.js';
 import { NativeDragOutService, type NativeDragOutDeps } from '../../src/main/native-drag/native-drag-service.js';
-import { nativeDragChannels } from '../../src/shared/ipc/native-drag-channels.js';
+import { nativeDragChannels, type NativeDragSessionEvent } from '../../src/shared/ipc/native-drag-channels.js';
 import { BOUNDARY_FIELDS, type DisclosureField } from '../../src/shared/disclosure/policy.js';
 import { FakeBridge, photo } from './native-drag-fixture.js';
 
@@ -65,7 +66,9 @@ function world(t: TestContext) {
     db.close();
     rmSync(directory, { recursive: true, force: true });
   });
-  const start = (ids = ['P1']) => service.start(Buffer.alloc(8), { photoIds: ids, sourceAlbumId: 'internal-album' });
+  const events: NativeDragSessionEvent[] = [];
+  const start = (ids = ['P1']) =>
+    service.start(Buffer.alloc(8), { photoIds: ids, sourceAlbumId: 'internal-album' }, { emit: (event) => events.push(event) });
   const output = join(directory, 'receiver.JPG');
   const materialize = () => {
     const input = bridge.input;
@@ -80,6 +83,7 @@ function world(t: TestContext) {
     bridge,
     service,
     start,
+    events,
     materialize,
     output,
     migrating,
@@ -95,26 +99,93 @@ function world(t: TestContext) {
   };
 }
 
-describe('native original disclosure materialization only (#1137; signed session remains gated by #1028)', () => {
-  test('private GPS refuses the entire selection before advertising or opening any original', (t) => {
+describe('native drag disclosure and Baked materialization (#1137)', () => {
+  test('private GPS selects Baked lazily and the receiver gets a JPEG without source metadata', async (t) => {
     const f = world(t);
-    assert.deepEqual(f.start(['P2', 'P1']), { started: false, reason: 'disclosure-withheld', withheld: ['location'] });
-    assert.equal(f.bridge.input, null);
+    const source = readFileSync(join(process.cwd(), 'tests/fixtures/exif/exif-full.jpg'));
+    assert.ok((await sharp(source).metadata()).exif);
+    let released = false;
+    f.setOpen(() =>
+      Promise.resolve({
+        stream: Readable.from([source]),
+        release: () => {
+          released = true;
+          return Promise.resolve();
+        },
+      }),
+    );
+    const row = f.rows.get('P1');
+    assert.ok(row);
+    f.rows.set('P1', { ...row, fileName: 'private.jpeg' });
+    assert.deepEqual(f.start(), { started: true, reason: null });
+    assert.equal(f.bridge.input?.items[0]?.fileName, 'private.jpg');
+    assert.equal(f.bridge.input?.items[0]?.fileType, 'public.jpeg');
     assert.equal(f.opens(), 0);
     assert.equal(f.activity.page(10).events.length, 0);
+    assert.deepEqual(f.events, []);
+    await f.materialize();
+    const output = await sharp(f.output).metadata();
+    assert.equal(output.format, 'jpeg');
+    assert.equal(output.exif, undefined);
+    assert.equal(output.iptc, undefined);
+    assert.equal(output.xmp, undefined);
+    assert.deepEqual(readFileSync(f.output).equals(source), false);
+    assert.equal(released, true);
+    assert.equal(f.activity.page(10).events[0]?.payload['format'], 'jpeg');
+    assert.equal(f.activity.page(10).events[0]?.payload['disclosurePublic'], '');
+    assert.deepEqual(f.events, [{ phase: 'baked-exported', fields: ['location'] }]);
   });
 
-  test('refusal aggregates all selected photos in stable field order without opening bytes', (t) => {
+  test('a mixed selection keeps safe originals and fixes Baked names before advertising promises', (t) => {
     const f = world(t);
+    f.rows.set('P1', { ...photo('P1', 'same.png'), fileKind: 'png' });
+    f.rows.set('P2', photo('P2', 'same.jpg'));
     f.disclosure.setOverride('photo', 'P2', 'location', 'public');
-    f.disclosure.setOverride('photo', 'P2', 'camera', 'private');
-    for (const ids of [
-      ['P1', 'P2'],
-      ['P2', 'P1'],
-    ])
-      assert.deepEqual(f.start(ids), { started: false, reason: 'disclosure-withheld', withheld: ['camera', 'location'] });
+    assert.deepEqual(f.start(['P2', 'P1']), { started: true, reason: null });
+    assert.deepEqual(
+      f.bridge.input?.items.map(({ fileName, fileType }) => [fileName, fileType]),
+      [
+        ['same.jpg', 'public.jpeg'],
+        ['same (2).jpg', 'public.jpeg'],
+      ],
+    );
+    assert.equal(f.opens(), 0);
+  });
+
+  test('a privacy-blocked video refuses the selection because Baked cannot render it', (t) => {
+    const f = world(t);
+    f.rows.set('P2', { ...photo('P2', 'video.mp4'), fileKind: 'video' });
+    assert.deepEqual(f.start(['P1', 'P2']), { started: false, reason: 'disclosure-withheld', withheld: ['location'] });
     assert.equal(f.bridge.input, null);
     assert.equal(f.opens(), 0);
+  });
+
+  test('locking while buffering a Baked source releases custody without writing a receiver file', async (t) => {
+    const f = world(t);
+    let released = false;
+    f.setOpen(() =>
+      Promise.resolve({
+        stream: Readable.from(
+          (async function* () {
+            yield Buffer.from('source');
+            await Promise.resolve();
+            f.lock();
+            yield Buffer.from('metadata');
+          })(),
+        ),
+        release: () => {
+          released = true;
+          return Promise.resolve();
+        },
+      }),
+    );
+    assert.equal(f.start().started, true);
+    await assert.rejects(f.materialize(), /cancelled/u);
+    await f.service.drain();
+    assert.equal(released, true);
+    assert.equal(existsSync(f.output), false);
+    assert.equal(f.activity.page(10).events.length, 0);
+    assert.deepEqual(f.events, []);
   });
 
   test('custody refusal takes precedence over accumulated metadata fields', (t) => {
@@ -135,7 +206,8 @@ describe('native original disclosure materialization only (#1137; signed session
       f.rows.set('P1', { ...row, gpsLat: null, gpsLon: null, takenAt: '2026-01-01', camera: 'PRIVATE CAMERA', lens: 'PRIVATE LENS' });
       f.disclosure.setField('location', 'public');
       f.disclosure.setField(field, 'private');
-      assert.deepEqual(f.start().withheld, [field]);
+      assert.equal(f.start().started, true);
+      assert.equal(f.bridge.input?.items[0]?.fileName, 'P1.jpg');
       assert.equal(f.opens(), 0);
     });
 
@@ -180,14 +252,16 @@ describe('native original disclosure materialization only (#1137; signed session
 
   test('all-null extraction cannot authorize potentially private original metadata', (t) => {
     const f = world(t);
-    assert.deepEqual(f.start(['P2']), { started: false, reason: 'disclosure-withheld', withheld: ['location'] });
+    assert.equal(f.start(['P2']).started, true);
+    assert.equal(f.bridge.input?.items[0]?.fileName, 'P2.jpg');
     assert.equal(f.opens(), 0);
   });
 
   test('a shared photo override cannot authorize an unidentified public receiver', (t) => {
     const f = world(t);
     f.disclosure.setOverride('photo', 'P1', 'location', 'shared');
-    assert.deepEqual(f.start().withheld, ['location']);
+    assert.equal(f.start().started, true);
+    assert.equal(f.bridge.input?.items[0]?.fileName, 'P1.jpg');
     assert.equal(f.opens(), 0);
   });
 
@@ -256,7 +330,7 @@ describe('native original disclosure materialization only (#1137; signed session
       assert.equal(f.opens(), 0);
     });
 
-  test('no renderer-supplied Baked payload or widening intent is supported by native drag', () => {
+  test('the renderer cannot select a broader recipient, an output format, or widening', () => {
     for (const extra of [
       { mode: 'baked' },
       { destination: 'shared' },
