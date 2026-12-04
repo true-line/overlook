@@ -2,10 +2,35 @@ import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 
 import {
+  describeImportMoveSource,
   isAbsoluteImportPath,
   isCanonicalImportPath,
   requireMoveImportConfirmation,
 } from '../../src/main/import/import-move-confirmation.js';
+
+describe('Move import confirmation detail', () => {
+  test('shows a folder or a small selection without omitting paths', () => {
+    assert.equal(describeImportMoveSource({ path: '/card' }), 'Requested source folder:\n/card');
+    assert.equal(describeImportMoveSource({ files: ['/drop/a.jpg'] }), '1 requested source path:\n/drop/a.jpg');
+  });
+
+  test('shows the full selection count with a bounded preview for 1,000 files', () => {
+    const files = Array.from({ length: 1_000 }, (_, index) => `/drop/photo-${String(index)}.jpg`);
+    assert.deepEqual(describeImportMoveSource({ files }).split('\n'), [
+      `${files.length.toLocaleString()} requested source paths:`,
+      ...files.slice(0, 3),
+      `… and ${(997).toLocaleString()} more`,
+    ]);
+  });
+
+  test('bounds long paths and escapes embedded line breaks', () => {
+    const path = `/drop/${'nested/'.repeat(100)}photo.jpg`;
+    const [, shortened, escaped] = describeImportMoveSource({ files: [path, '/drop/line\nbreak.jpg'] }).split('\n');
+    assert.match(shortened ?? '', /^\/drop\/.*….*\/photo\.jpg$/u);
+    assert.equal(shortened?.length, 96);
+    assert.equal(escaped, '/drop/line\\u{a}break.jpg');
+  });
+});
 
 describe('Move import confirmation boundary', () => {
   test('copy imports do not require destructive authorization', async () => {

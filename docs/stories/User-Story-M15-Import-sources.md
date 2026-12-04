@@ -13,6 +13,9 @@ stories).
   but every dialog requires fresh explicit consent before the import button is
   enabled. Main also presents a native confirmation for the exact source before
   accepting a Move request; renderer state alone cannot authorize deletion.
+  For drops, the prompt shows the total number of requested paths and up to
+  three preview paths with an omitted count when needed. Long paths are
+  shortened for display so the native prompt stays compact.
 - Move is never a filesystem rename. Each admitted file is read, encrypted,
   recorded, given required derivatives, decrypted and SHA-256 verified, then
   its exact source path is unlinked. Cleanup is per-file and journaled.

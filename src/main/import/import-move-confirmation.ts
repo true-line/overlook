@@ -5,6 +5,36 @@ export interface ImportMoveSource {
   readonly files?: readonly string[] | undefined;
 }
 
+const MAX_PREVIEW_PATHS = 3;
+const MAX_PREVIEW_PATH_LENGTH = 96;
+
+function previewPath(path: string): string {
+  // A filename can contain line breaks and other controls. Keep each path
+  // on one logical line and preserve its root and filename when shortened.
+  const escaped = path.replaceAll(
+    /[\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}]/gu,
+    (character) => `\\u{${character.codePointAt(0)?.toString(16)}}`,
+  );
+  const characters = Array.from(escaped);
+  if (characters.length <= MAX_PREVIEW_PATH_LENGTH) return escaped;
+  const prefixLength = Math.floor(MAX_PREVIEW_PATH_LENGTH / 3);
+  return `${characters.slice(0, prefixLength).join('')}…${characters.slice(-(MAX_PREVIEW_PATH_LENGTH - prefixLength - 1)).join('')}`;
+}
+
+export function describeImportMoveSource(source: ImportMoveSource): string {
+  if (source.path !== undefined) return `Requested source folder:\n${previewPath(source.path)}`;
+
+  // Native message boxes do not provide a scrollable path list.
+  const paths = source.files ?? [];
+  const preview = paths.slice(0, MAX_PREVIEW_PATHS).map(previewPath);
+  const remaining = paths.length - preview.length;
+  return [
+    `${paths.length.toLocaleString()} requested source ${paths.length === 1 ? 'path' : 'paths'}:`,
+    ...preview,
+    ...(remaining > 0 ? [`… and ${remaining.toLocaleString()} more`] : []),
+  ].join('\n');
+}
+
 export function isAbsoluteImportPath(candidate: string, platform: NodeJS.Platform = process.platform): boolean {
   if (platform !== 'win32') return posix.isAbsolute(candidate);
   const root = win32.parse(candidate).root;
