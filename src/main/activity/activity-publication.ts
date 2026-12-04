@@ -104,7 +104,7 @@ export function createActivityFacade(db: BetterSqlite3.Database, onChanged: () =
         repository.transaction(() => {
           const appended = append(event);
           const drafts: readonly CommandDraft[] = command === undefined ? [] : 'commandId' in command ? [command] : command;
-          for (const draft of drafts) commands.append(materializeCommand(draft, appended));
+          commands.appendAll(drafts.map((draft) => materializeCommand(draft, appended)));
         });
         status = 'published';
       } catch {
@@ -122,7 +122,7 @@ export function createActivityFacade(db: BetterSqlite3.Database, onChanged: () =
           const appended = append(event);
           const undoable = command?.(completed);
           const drafts = undoable === undefined ? [] : 'commandId' in undoable ? [undoable] : undoable;
-          for (const draft of drafts) commands.append(materializeCommand(draft, appended));
+          commands.appendAll(drafts.map((draft) => materializeCommand(draft, appended)));
           recorded = true;
         }
         return completed;

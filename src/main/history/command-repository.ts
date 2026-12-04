@@ -82,18 +82,58 @@ export class CommandRepository {
   }
 
   append(draft: CommandRecordDraft): CommandRecord {
-    const existing = this.byId(draft.recordId);
-    if (existing !== undefined) return existing;
-    run(this.db, "UPDATE command_records SET stack = 'discarded' WHERE stack = 'redo'");
-    run(this.db, "DELETE FROM activity_retention_holds WHERE hold_id IN (SELECT record_id FROM command_records WHERE stack = 'discarded')");
+    this.appendAll([draft]);
+    const inserted = this.byId(draft.recordId);
+    if (inserted === undefined) throw new Error('command record insert was not readable');
+    return inserted;
+  }
+
+  appendAll(drafts: readonly CommandRecordDraft[]): void {
+    if (drafts.length === 0) return;
+    this.transaction(() => {
+      let budget: number | undefined;
+      let redactedAt: string | undefined;
+      for (const draft of drafts) {
+        if (
+          queryGet<{ record_id: string }>(this.db, 'SELECT record_id FROM command_records WHERE record_id = ?', draft.recordId) !==
+          undefined
+        )
+          continue;
+        if (budget === undefined) {
+          this.discardRedo();
+          budget = this.byteBudget();
+        }
+        this.insert(draft, budget);
+        this.pruneStack(draft.createdAt);
+        // Commands from the same activity share a timestamp, so check for
+        // expired paths once unless a new draft is already expired.
+        if (redactedAt !== draft.createdAt || (draft.sensitiveExpiresAt != null && draft.sensitiveExpiresAt <= draft.createdAt)) {
+          this.redactExpiredPaths(draft.createdAt);
+          redactedAt = draft.createdAt;
+        }
+      }
+    });
+  }
+
+  private discardRedo(): void {
+    run(
+      this.db,
+      `DELETE FROM activity_retention_holds WHERE (event_id, hold_id) IN (
+         SELECT activity_event_id, record_id FROM command_records WHERE stack = 'redo'
+       )`,
+    );
+    run(this.db, "UPDATE command_records SET stack = 'discarded', byte_charge = 0 WHERE stack = 'redo'");
+  }
+
+  private insert(draft: CommandRecordDraft, budget: number): void {
     const byteCharge = draft.byteCharge ?? 0;
     const charged =
       queryGet<{ total: number }>(
         this.db,
-        "SELECT coalesce(sum(byte_charge), 0) AS total FROM command_records WHERE stack != 'discarded' AND expires_at > ?",
+        "SELECT coalesce(sum(byte_charge), 0) AS total FROM command_records WHERE stack IN ('undo', 'redo') AND expires_at > ?",
         draft.createdAt,
       )?.total ?? 0;
-    const admitted = charged + byteCharge <= this.byteBudget();
+    const admitted = charged + byteCharge <= budget;
     runNamed(
       this.db,
       `INSERT INTO command_records (
@@ -129,10 +169,6 @@ export class CommandRepository {
         holdExpiresAt,
       );
     }
-    this.prune(new Date(draft.createdAt));
-    const inserted = this.byId(draft.recordId);
-    if (inserted === undefined) throw new Error('command record insert was not readable');
-    return inserted;
   }
 
   private byteBudget(): number {
@@ -203,14 +239,14 @@ export class CommandRepository {
   }
 
   discard(recordId: string, expected: 'undo' | 'redo'): void {
-    const changed = queryGet<{ record_id: string }>(
+    const changed = queryGet<{ activity_event_id: string }>(
       this.db,
-      "UPDATE command_records SET stack = 'discarded' WHERE record_id = ? AND stack = ? RETURNING record_id",
+      "UPDATE command_records SET stack = 'discarded', byte_charge = 0 WHERE record_id = ? AND stack = ? RETURNING activity_event_id",
       recordId,
       expected,
     );
     if (changed === undefined) throw new Error('command stack changed before compensation completed');
-    run(this.db, 'DELETE FROM activity_retention_holds WHERE hold_id = ?', recordId);
+    run(this.db, 'DELETE FROM activity_retention_holds WHERE event_id = ? AND hold_id = ?', changed.activity_event_id, recordId);
   }
 
   execution(requestId: string): HistoryExecutionResult | undefined {
@@ -227,33 +263,53 @@ export class CommandRepository {
     );
   }
 
-  prune(now: Date): number {
+  prune(now: Date): void {
     const nowIso = now.toISOString();
-    const ageCutoff = new Date(now.getTime() - this.policy.maxAgeMs).toISOString();
-    const sensitiveCutoff = new Date(now.getTime() - this.policy.maxSensitiveAgeMs).toISOString();
-    const rows = queryAll<CommandRow>(this.db, 'SELECT * FROM command_records ORDER BY sequence DESC');
-    const remove = rows.filter((row, index) => index >= this.policy.maxCommands || row.created_at < ageCutoff).map((row) => row.record_id);
-    for (const recordId of remove) {
-      run(this.db, "UPDATE command_records SET stack = 'discarded', byte_charge = 0 WHERE record_id = ?", recordId);
-      run(this.db, 'DELETE FROM activity_retention_holds WHERE hold_id = ?', recordId);
+    this.transaction(() => {
+      this.pruneStack(nowIso);
+      this.redactExpiredPaths(nowIso);
+    });
+  }
+
+  private pruneStack(now: string): void {
+    const removed = queryAll<{ activity_event_id: string; record_id: string }>(
+      this.db,
+      `UPDATE command_records SET stack = 'discarded', byte_charge = 0
+       WHERE stack IN ('undo', 'redo') AND (
+         created_at < @ageCutoff OR sequence <= (
+           SELECT sequence FROM command_records ORDER BY sequence DESC LIMIT 1 OFFSET @maxCommands
+         )
+       )
+       RETURNING activity_event_id, record_id`,
+      {
+        ageCutoff: new Date(Date.parse(now) - this.policy.maxAgeMs).toISOString(),
+        maxCommands: this.policy.maxCommands,
+      },
+    );
+    for (const { activity_event_id, record_id } of removed) {
+      run(this.db, 'DELETE FROM activity_retention_holds WHERE event_id = ? AND hold_id = ?', activity_event_id, record_id);
     }
-    for (const row of rows) {
-      if (row.sensitive_expires_at !== null && (row.sensitive_expires_at <= nowIso || row.created_at < sensitiveCutoff)) {
-        const inverse = JSON.parse(row.inverse_json) as InverseParameters;
-        if (inverse.kind === 'move-compensation' && inverse.sourcePath !== '') {
-          runNamed(
-            this.db,
-            `UPDATE command_records SET inverse_json = @inverseJson, byte_charge = 0, expires_at = @now
-             WHERE record_id = @recordId`,
-            {
-              recordId: row.record_id,
-              now: nowIso,
-              inverseJson: JSON.stringify({ ...inverse, sourcePath: '', parentIdentity: '' }),
-            },
-          );
-        }
-      }
-    }
-    return remove.length;
+  }
+
+  private redactExpiredPaths(now: string): void {
+    // Match the partial indexes from migration 54. Separate range searches
+    // keep both deadlines indexed, including for discarded commands.
+    const pending = `sensitive_expires_at IS NOT NULL
+      AND json_extract(inverse_json, '$.kind') = 'move-compensation'
+      AND json_extract(inverse_json, '$.sourcePath') != ''`;
+    runNamed(
+      this.db,
+      `UPDATE command_records
+       SET inverse_json = json_set(inverse_json, '$.sourcePath', '', '$.parentIdentity', ''),
+           byte_charge = 0, expires_at = @now
+       WHERE sequence IN (
+         SELECT sequence FROM command_records INDEXED BY idx_command_move_path_expiry
+          WHERE ${pending} AND sensitive_expires_at <= @now
+         UNION ALL
+         SELECT sequence FROM command_records INDEXED BY idx_command_move_path_age
+          WHERE ${pending} AND created_at < @sensitiveCutoff
+       )`,
+      { now, sensitiveCutoff: new Date(Date.parse(now) - this.policy.maxSensitiveAgeMs).toISOString() },
+    );
   }
 }
