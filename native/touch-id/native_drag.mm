@@ -461,4 +461,24 @@ void Cleanup(void*) {
   environmentAlive.store(false, std::memory_order_release);
   if (mouseMonitor != nil) [NSEvent removeMonitor:mouseMonitor];
   mouseMonitor = nil;
-  trustedBundle …161 tokens truncated…_MODULE(overlook_native_drag, Init)
+  trustedBundle = nil;
+  ClearGesture();
+  pending.clear();
+  activeSources = nil;
+}
+
+Napi::Object Init(Napi::Env env, Napi::Object exports) {
+  napi_add_env_cleanup_hook(env, Cleanup, nullptr);
+  exports.Set("status", Napi::Function::New(env, Status));
+#ifdef OVERLOOK_NATIVE_DRAG_PROBE
+  exports.Set("installInitiationProbe", Napi::Function::New(env, InstallInitiationProbe));
+#endif
+  exports.Set("prepareDrag", Napi::Function::New(env, PrepareDrag));
+  exports.Set("complete", Napi::Function::New(env, Complete));
+  exports.Set("cancelAll", Napi::Function::New(env, CancelAll));
+  return exports;
+}
+
+}  // namespace
+
+NODE_API_MODULE(overlook_native_drag, Init)
