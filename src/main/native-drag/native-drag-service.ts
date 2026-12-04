@@ -216,7 +216,7 @@ export class NativeDragOutService {
       this.cancel();
       this.controller = controller;
     }
-    let notifiedBaked = false;
+    const bakedFields = new Set<DisclosureField>();
     const started = this.deps.bridge.start({
       windowHandle,
       items: [...records.values()].map(({ item }) => item),
@@ -252,9 +252,10 @@ export class NativeDragOutService {
       materialize: ({ token, destinationPath }) =>
         this.schedule(async () => {
           const fields = await this.materialize(records, token, destinationPath, controller.signal);
-          if (fields.length > 0 && !notifiedBaked) {
-            notifiedBaked = true;
-            session?.emit({ phase: 'baked-exported', fields: [...fields] });
+          const previousCount = bakedFields.size;
+          for (const field of fields) bakedFields.add(field);
+          if (bakedFields.size > previousCount) {
+            session?.emit({ phase: 'baked-exported', fields: orderedFields(bakedFields) });
           }
         }, controller.signal),
       // A file-promise receiver may ask for bytes after AppKit reports that

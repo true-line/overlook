@@ -70,11 +70,14 @@ function world(t: TestContext) {
   const start = (ids = ['P1']) =>
     service.start(Buffer.alloc(8), { photoIds: ids, sourceAlbumId: 'internal-album' }, { emit: (event) => events.push(event) });
   const output = join(directory, 'receiver.JPG');
-  const materialize = () => {
+  const materialize = (index = 0) => {
     const input = bridge.input;
-    const item = input?.items[0];
+    const item = input?.items[index];
     assert.ok(input && item);
-    return input.materialize({ token: item.token, destinationPath: output });
+    return input.materialize({
+      token: item.token,
+      destinationPath: index === 0 ? output : join(directory, `receiver-${String(index)}.JPG`),
+    });
   };
   return {
     rows,
@@ -150,6 +153,23 @@ describe('native drag disclosure and Baked materialization (#1137)', () => {
       ],
     );
     assert.equal(f.opens(), 0);
+  });
+
+  test('the notice accumulates privacy settings from the Baked copies that were actually delivered', async (t) => {
+    const f = world(t);
+    const source = readFileSync(join(process.cwd(), 'tests/fixtures/exif/exif-full.jpg'));
+    f.setOpen(() => Promise.resolve({ stream: Readable.from([source]) }));
+    f.disclosure.setOverride('photo', 'P2', 'location', 'public');
+    f.disclosure.setOverride('photo', 'P2', 'camera', 'private');
+    assert.equal(f.start(['P1', 'P2']).started, true);
+    assert.deepEqual(f.events, []);
+    await f.materialize(0);
+    assert.deepEqual(f.events, [{ phase: 'baked-exported', fields: ['location'] }]);
+    await f.materialize(1);
+    assert.deepEqual(f.events, [
+      { phase: 'baked-exported', fields: ['location'] },
+      { phase: 'baked-exported', fields: ['camera', 'location'] },
+    ]);
   });
 
   test('a privacy-blocked video refuses the selection because Baked cannot render it', (t) => {
