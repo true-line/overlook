@@ -71,6 +71,37 @@ session, repeated in-window initiation/cancellation and the actual event
 lifecycle. That evidence must land before the session redesign is implemented.
 Do not flip production `enabled: false` to exercise the materializer tests.
 
+### Run the signed initiation probe
+
+Use the macOS artifact built by the Package workflow for the reviewed probe
+commit. Unzip it to a separate directory. From the directory containing
+`Overlook.app`, verify the signature and launch the probe.
+
+```sh
+codesign --verify --deep --strict --verbose=2 ./Overlook.app
+spctl --assess --type execute --verbose=2 ./Overlook.app
+./Overlook.app/Contents/MacOS/Overlook --overlook-native-drag-probe 2>&1 | tee ~/Desktop/overlook-drag-probe.log
+```
+
+The probe opens a dedicated Electron window with a temporary profile. The
+AppKit surface sends synthetic pasteboard data. The Chromium control runs an
+ordinary HTML drag in the upper part of the same window.
+
+1. Drag within the AppKit surface window ten times. Release the mouse over the
+   window each time. Repeat another ten times, using Escape during the drag
+   and then releasing the mouse.
+2. Between native attempts, click the Chromium control. Drag the control
+   within the window several times as well. The mouse should stay responsive.
+3. Close the window. Attach the trace to #1028 with the Package run link,
+   macOS version, and any failure or pointer state you observed.
+
+For each initiated AppKit attempt, the trace should show a left-mouse-dragged
+event (`eventType: 6`), one `session-began`, and one `session-ended` with
+`operation: 0` for release without a receiver or cancellation. The session may
+begin before the native start call returns. Chromium should log `dragstart` and
+`dragend` only while using the control. A refusal, exception, missing end,
+duplicate start, or stuck pointer is evidence to investigate before proceeding.
+
 After #1028 supplies the accepted signed path, repeat the disclosure cases
 above in a signed packaged build with Finder, browser and native-app receivers.
 Verify the actual refusal notice, permitted field/value preview, receiver

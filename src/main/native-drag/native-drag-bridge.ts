@@ -1,5 +1,6 @@
 import { createRequire } from 'node:module';
 
+import { OVERLOOK_MAC_BUNDLE_ID } from '../../shared/app-identity.js';
 import { PHOTO_DRAG_TYPE } from '../../shared/library/photo-drag.js';
 
 const nativeRequire = createRequire(import.meta.url);
@@ -34,6 +35,7 @@ export interface NativeDragBridge {
 
 interface NativeBinding {
   readonly status: (bundleId: string) => unknown;
+  readonly installInitiationProbe?: ((bundleId: string, windowHandle: Buffer) => unknown) | undefined;
   readonly startDrag: (
     bundleId: string,
     windowHandle: Buffer,
@@ -49,6 +51,11 @@ interface NativeBinding {
 
 function loadNativeBinding(): NativeBinding {
   return nativeRequire('@overlook/touch-id/drag.cjs') as NativeBinding;
+}
+
+/** Main-process-only entry for the signed synthetic probe. */
+export function installNativeDragInitiationProbe(windowHandle: Buffer): boolean {
+  return loadNativeBinding().installInitiationProbe?.(OVERLOOK_MAC_BUNDLE_ID, windowHandle) === true;
 }
 
 function validBinding(value: unknown): value is NativeBinding {

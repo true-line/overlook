@@ -41,7 +41,7 @@
     },
     {
       "target_name": "overlook_native_drag",
-      "sources": ["native_drag.mm"],
+      "sources": ["native_drag.mm", "drag_initiation_probe.mm"],
       "include_dirs": ["<!@(node -p \"require('node-addon-api').include\")"],
       "dependencies": ["<!(node -p \"require('node-addon-api').gyp\")"],
       "defines": ["NAPI_DISABLE_CPP_EXCEPTIONS", "NAPI_VERSION=8"],
