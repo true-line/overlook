@@ -495,3 +495,24 @@ Activity names the fields authorized by that public plan, not claimed findings
 from byte inspection. No native widening or trusted-recipient ceremony is
 introduced. Ordinary Export → Baked remains the alternative, and the signed
 initiation/session/preview evidence gate above remains unchanged.
+
+### Amendment — automatic Baked fallback for native drag (#1137)
+
+A native photo drag uses the public export plan. Main promises the original
+when every potentially embedded export field is Public. When privacy settings
+withhold any of those fields, main promises a Baked JPEG for that photo and
+tells the user which settings caused the substitution. The Baked renderer
+applies the current renderable edit revision and omits embedded source
+metadata and sidecars. This supersedes the original-only refusal for photos
+with a supported Baked output. Each item in a mixed selection keeps its own
+promised format. A selection with a privacy-blocked item that has no Baked
+output cannot start an external drag.
+
+The promise fixes the filename and file type before a receiver accepts it.
+An original promise loses authorization if policy becomes stricter. It
+cannot change into a JPEG after advertising the original format. Baked
+promises use the existing renderer, lazy custody, and lock revocation.
+Main rechecks identity, policy and custody before and during delivery. Drops
+into Overlook albums carry only the internal selection token. Activity
+records the format and any disclosed field names. The signed Mac receiver
+acceptance requirement from #1028 applies to original and Baked drops.
