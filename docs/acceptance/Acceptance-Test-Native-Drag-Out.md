@@ -125,6 +125,7 @@ Overlook instance and launch the extracted app in its ordinary photo-library mod
 4. Start and release inside the grid several times. Cancel several more
    drags with Escape while holding the button. Check that the next click
    and drag still work, including after a rapid release and new press.
+   Put the Mac to sleep, wake it, and repeat a desktop drop without restarting Overlook.
 5. Set a disclosure field to Private. Verify that dropping outside Overlook
    creates no file and that an internal album drop still works. Repeat the
    protected, offloaded and lock-revocation cases above.

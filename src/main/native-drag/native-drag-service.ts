@@ -223,8 +223,8 @@ export class NativeDragOutService {
       // A file-promise receiver may ask for bytes after AppKit reports that
       // the pointer session ended. Keep the authority controller until the
       // next drag or library close so Locking can still revoke that work.
-      ended: () => {
-        if (token !== undefined) pointer?.emit({ phase: 'ended', token });
+      ended: (acceptedInsideWindow) => {
+        if (token !== undefined) pointer?.emit({ phase: 'ended', token, acceptedInsideWindow: acceptedInsideWindow === true });
       },
     });
     if (!started) {

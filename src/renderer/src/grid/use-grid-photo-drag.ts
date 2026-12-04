@@ -13,7 +13,9 @@ export function useGridPhotoDrag(selection: ReadonlySet<string>, sourceAlbumId: 
   const dispatch = useAppDispatch();
   const intl = useIntl();
   const [mode, setMode] = useState<'unavailable' | 'pointer' | 'test'>('unavailable');
-  const prepared = useRef<{ readonly photoId: string; readonly result: ReturnType<typeof window.overlook.nativeDrag.start> } | null>(null);
+  const preparedRef = useRef<{ readonly photoId: string; readonly result: ReturnType<typeof window.overlook.nativeDrag.start> } | null>(
+    null,
+  );
 
   useEffect(() => {
     let mounted = true;
@@ -36,11 +38,12 @@ export function useGridPhotoDrag(selection: ReadonlySet<string>, sourceAlbumId: 
         suppressReleaseClick = true;
         beginNativePhotoDrag(session.token, { version: 1, photoIds: session.photoIds, sourceAlbumId: session.sourceAlbumId });
       } else {
-        endNativePhotoDrag(session.token);
+        endNativePhotoDrag(session.token, session.acceptedInsideWindow);
       }
     });
     const resetOnPress = (): void => {
       suppressReleaseClick = false;
+      endNativePhotoDrag();
     };
     const onClick = (event: MouseEvent): void => {
       if (!suppressReleaseClick || event.detail === 0) return;
@@ -82,25 +85,31 @@ export function useGridPhotoDrag(selection: ReadonlySet<string>, sourceAlbumId: 
       !enabled || mode !== 'pointer'
         ? undefined
         : (event: PointerEvent<HTMLButtonElement>): void => {
-            prepared.current = null;
+            preparedRef.current = null;
             if (!event.isPrimary || event.pointerType !== 'mouse' || event.button !== 0 || event.ctrlKey) return;
             const { photoIds, sourceAlbumId } = payloadFor(photoId);
             if (photoIds.length > 100) return;
             const result = window.overlook.nativeDrag.start({
               photoIds: [...photoIds],
               sourceAlbumId,
-              gesture: { screenX: event.screenX, screenY: event.screenY, time: performance.timeOrigin + event.timeStamp },
+              gesture: {
+                screenX: event.screenX,
+                screenY: event.screenY,
+                // Use the current wall clock with the event's elapsed dispatch time.
+                // A navigation-time origin can lag after sleep or clock adjustments.
+                time: Date.now() - (performance.now() - event.timeStamp),
+              },
             });
             void result.catch(() => undefined);
-            prepared.current = { photoId, result };
+            preparedRef.current = { photoId, result };
           },
     onDragStart: enabled
       ? (event: DragEvent<HTMLButtonElement>): void => {
           const payload = payloadFor(photoId);
           beginPhotoDrag(event.dataTransfer, payload);
           if (mode === 'pointer') {
-            const attempt = prepared.current;
-            prepared.current = null;
+            const attempt = preparedRef.current;
+            preparedRef.current = null;
             if (attempt?.photoId === photoId) void attempt.result.then(({ withheld }) => showWithheld(withheld)).catch(() => undefined);
           } else if (mode === 'test' && payload.photoIds.length <= 100) {
             void window.overlook.nativeDrag

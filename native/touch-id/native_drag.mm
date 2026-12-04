@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <initializer_list>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -21,6 +22,7 @@
 namespace {
 
 std::atomic<bool> environmentAlive{true};
+std::unique_ptr<Napi::AsyncContext> callbackContext;
 
 struct Callbacks {
   Napi::FunctionReference request;
@@ -95,17 +97,33 @@ bool HasTrustedSignature(const std::string& expectedBundleId) {
   }
 }
 
-void CallRequest(const std::shared_ptr<Callbacks>& callbacks, NSString* requestId, NSString* token, NSString* path) {
-  if (!environmentAlive.load(std::memory_order_acquire)) return;
-  Napi::Env env = callbacks->request.Env();
-  Napi::HandleScope scope(env);
-  callbacks->request.Call({Napi::String::New(env, Utf8(requestId)), Napi::String::New(env, Utf8(token)), Napi::String::New(env, Utf8(path))});
+Napi::Value CallSafely(const Napi::FunctionReference& callback, std::initializer_list<napi_value> arguments) {
+  auto result = callback.Call(arguments);
+  Napi::Env env = callback.Env();
+  if (env.IsExceptionPending()) {
+    env.GetAndClearPendingException();
+    TraceSession("callback-error");
+    return Napi::Value();
+  }
+  return result;
 }
 
-void CallEnded(const std::shared_ptr<Callbacks>& callbacks) {
+bool CallRequest(const std::shared_ptr<Callbacks>& callbacks, NSString* requestId, NSString* token, NSString* path) {
+  if (!environmentAlive.load(std::memory_order_acquire)) return false;
+  Napi::Env env = callbacks->request.Env();
+  Napi::HandleScope scope(env);
+  Napi::CallbackScope callbackScope(env, *callbackContext);
+  Napi::Value result = CallSafely(callbacks->request,
+      {Napi::String::New(env, Utf8(requestId)), Napi::String::New(env, Utf8(token)), Napi::String::New(env, Utf8(path))});
+  return !result.IsEmpty();
+}
+
+void CallEnded(const std::shared_ptr<Callbacks>& callbacks, bool acceptedInsideWindow) {
   if (!environmentAlive.load(std::memory_order_acquire)) return;
-  Napi::HandleScope scope(callbacks->ended.Env());
-  callbacks->ended.Call({});
+  Napi::Env env = callbacks->ended.Env();
+  Napi::HandleScope scope(env);
+  Napi::CallbackScope callbackScope(env, *callbackContext);
+  CallSafely(callbacks->ended, {Napi::Boolean::New(env, acceptedInsideWindow)});
 }
 
 }  // namespace
@@ -160,7 +178,9 @@ void CallEnded(const std::shared_ptr<Callbacks>& callbacks) {
   NSString* requestId = NSUUID.UUID.UUIDString;
   TraceSession("promise-requested");
   pending.emplace(Utf8(requestId), PendingCompletion{[completionHandler copy], callbacks_});
-  CallRequest(callbacks_, requestId, self.token, url.path);
+  if (!CallRequest(callbacks_, requestId, self.token, url.path) && pending.erase(Utf8(requestId)) != 0) {
+    completionHandler(DragError());
+  }
 }
 @end
 
@@ -198,8 +218,9 @@ static NSMutableArray<OverlookDragSource*>* activeSources;
   if (!environmentAlive.load(std::memory_order_acquire)) return NO;
   Napi::Env env = callbacks_->mayBegin.Env();
   Napi::HandleScope scope(env);
-  auto allowed = callbacks_->mayBegin.Call({});
-  if (!allowed.IsBoolean() || !allowed.As<Napi::Boolean>().Value()) return NO;
+  Napi::CallbackScope callbackScope(env, *callbackContext);
+  Napi::Value allowed = CallSafely(callbacks_->mayBegin, {});
+  if (allowed.IsEmpty() || !allowed.IsBoolean() || !allowed.As<Napi::Boolean>().Value()) return NO;
   NSView* view = self.view;
   if (view == nil || view.window != event.window || !view.window.isKeyWindow) return NO;
   if (activeSources == nil) activeSources = [[NSMutableArray alloc] init];
@@ -222,15 +243,18 @@ static NSMutableArray<OverlookDragSource*>* activeSources;
 - (void)draggingSession:(NSDraggingSession*)session willBeginAtPoint:(NSPoint)screenPoint {
   TraceSession("session-began");
   if (!environmentAlive.load(std::memory_order_acquire)) return;
-  Napi::HandleScope scope(callbacks_->began.Env());
-  callbacks_->began.Call({});
+  Napi::Env env = callbacks_->began.Env();
+  Napi::HandleScope scope(env);
+  Napi::CallbackScope callbackScope(env, *callbackContext);
+  CallSafely(callbacks_->began, {});
 }
 
 - (void)draggingSession:(NSDraggingSession*)session
              endedAtPoint:(NSPoint)screenPoint
                 operation:(NSDragOperation)operation {
   TraceSession("session-ended", operation);
-  CallEnded(callbacks_);
+  NSWindow* window = self.view.window;
+  CallEnded(callbacks_, operation == NSDragOperationCopy && window != nil && NSPointInRect(screenPoint, window.frame));
   self.session = nil;
   self.promiseDelegates = nil;
   [activeSources removeObject:self];
@@ -252,16 +276,20 @@ void ClearGesture() {
 
 // The local monitor runs before Chromium receives mouse movement. Once any
 // unclaimed drag event has been forwarded, that press belongs to Chromium.
-void InstallMouseMonitor() {
+void InstallMouseMonitor(Napi::Env env) {
   if (mouseMonitor != nil) return;
+  callbackContext = std::make_unique<Napi::AsyncContext>(env, "overlook-photo-drag");
   mouseMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:
       NSEventMaskLeftMouseDown | NSEventMaskLeftMouseUp | NSEventMaskLeftMouseDragged
       handler:^NSEvent* (NSEvent* event) {
+    NSWindow* owningWindow = activeSources.lastObject.view.window;
     if (event.type == NSEventTypeLeftMouseDown) {
-      if (activeSources.count != 0) return nil;
       claimedPress = false;
       ClearGesture();
-      pointerDown = event;
+      if (owningWindow == nil) {
+        [activeSources removeAllObjects];
+        pointerDown = event;
+      }
       return event;
     }
     if (event.type == NSEventTypeLeftMouseUp) {
@@ -269,9 +297,8 @@ void InstallMouseMonitor() {
       ClearGesture();
       return event;
     }
-    if (claimedPress) return nil;
-    if (preparedSource == nil ||
-        pointerDown == nil || event.window != pointerDown.window || event.eventNumber != pointerDown.eventNumber) {
+    if (claimedPress || (owningWindow != nil && event.window == owningWindow)) return nil;
+    if (pointerDown == nil || pointerDown.window == nil || event.window != pointerDown.window) {
       ClearGesture();
       return event;
     }
@@ -281,11 +308,16 @@ void InstallMouseMonitor() {
     NSEvent* initiatingEvent = pointerDown;
     OverlookDragSource* source = preparedSource;
     ClearGesture();
+    if (source == nil) {
+      TraceSession("chromium-fallback");
+      return event;
+    }
     // Suppress any remaining mouse movement from this press, including
     // movement after Escape and before the button is released.
     claimedPress = true;
     if ([source beginWithMouseDown:initiatingEvent]) return nil;
     claimedPress = false;
+    TraceSession("chromium-fallback");
     return event;
   }];
 }
@@ -295,7 +327,7 @@ Napi::Value Status(const Napi::CallbackInfo& info) {
   @try {
     const std::string bundle = info[0].As<Napi::String>().Utf8Value();
     if (!HasTrustedSignature(bundle)) return Napi::Boolean::New(info.Env(), false);
-    InstallMouseMonitor();
+    InstallMouseMonitor(info.Env());
     if (mouseMonitor != nil) trustedBundle = String(bundle);
     return Napi::Boolean::New(info.Env(), mouseMonitor != nil);
   } @catch (NSException* exception) {
@@ -465,6 +497,7 @@ void Cleanup(void*) {
   ClearGesture();
   pending.clear();
   activeSources = nil;
+  callbackContext.reset();
 }
 
 Napi::Object Init(Napi::Env env, Napi::Object exports) {

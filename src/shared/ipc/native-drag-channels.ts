@@ -47,7 +47,7 @@ export const nativeDragChannels = {
 
 export const nativeDragSessionSchema = z.discriminatedUnion('phase', [
   z.object({ phase: z.literal('began'), token: z.uuid(), ...selection }),
-  z.object({ phase: z.literal('ended'), token: z.uuid() }),
+  z.object({ phase: z.literal('ended'), token: z.uuid(), acceptedInsideWindow: z.boolean() }),
 ]);
 
 export type NativeDragSessionEvent = z.output<typeof nativeDragSessionSchema>;

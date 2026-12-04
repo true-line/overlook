@@ -32,7 +32,7 @@ export interface NativeDragStartInput {
       }
     | undefined;
   readonly materialize: (request: NativePromiseRequest) => Promise<void>;
-  readonly ended: () => void;
+  readonly ended: (acceptedInsideWindow?: boolean) => void;
 }
 
 export interface NativeDragBridge {
@@ -52,7 +52,7 @@ interface NativeBinding {
     customData: Buffer,
     gesture: NativeDragGesture,
     onRequest: (requestId: string, token: string, destinationPath: string) => void,
-    onEnded: () => void,
+    onEnded: (acceptedInsideWindow?: boolean) => void,
     lifecycle: { readonly mayBegin: () => boolean; readonly began: () => void },
   ) => unknown;
   readonly complete: (requestId: string, error: string | null) => void;

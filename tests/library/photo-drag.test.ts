@@ -68,8 +68,12 @@ describe('internal photo drag contract (#279)', () => {
     assert.equal(readPhotoDrag(transfer, true), null);
     transfer.setData('application/x-overlook-photo-selection+json', 'different-ticket');
     assert.equal(readPhotoDrag(transfer, true), null);
+    endNativePhotoDrag('current-ticket', true);
+    assert.equal(readPhotoDrag(transfer), null, 'hover state is cleared when AppKit ends');
     transfer.setData('application/x-overlook-photo-selection+json', 'current-ticket');
     assert.deepEqual(readPhotoDrag(transfer, true), payload);
+    assert.equal(readPhotoDrag(transfer, true), null, 'a deferred drop is consumed once');
+    beginNativePhotoDrag('current-ticket', payload);
     endNativePhotoDrag('current-ticket');
     assert.equal(readPhotoDrag(transfer, true), null);
   });

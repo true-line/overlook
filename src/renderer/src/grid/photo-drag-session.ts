@@ -2,6 +2,7 @@ import { decodePhotoDrag, encodePhotoDrag, PHOTO_DRAG_TYPE, type PhotoDragPayloa
 
 let activePayload: PhotoDragPayload | null = null;
 let nativeSelection: { readonly token: string; readonly payload: PhotoDragPayload } | null = null;
+let pendingNativeDrop: ReturnType<typeof setTimeout> | undefined;
 
 export interface PhotoDragDataTransfer {
   effectAllowed: 'none' | 'copy' | 'copyLink' | 'copyMove' | 'link' | 'linkMove' | 'move' | 'all' | 'uninitialized';
@@ -25,7 +26,14 @@ export function beginPhotoDrag(dataTransfer: PhotoDragDataTransfer, payload: Pho
 export function readPhotoDrag(dataTransfer: PhotoDragDataTransfer, dropping = false): PhotoDragPayload | null {
   const encoded = dataTransfer.getData(PHOTO_DRAG_TYPE);
   if (nativeSelection !== null && Array.from(dataTransfer.types).includes(PHOTO_DRAG_TYPE)) {
-    if (encoded === nativeSelection.token || (!dropping && encoded === '')) return nativeSelection.payload;
+    if (dropping && encoded === nativeSelection.token) {
+      const payload = nativeSelection.payload;
+      endNativePhotoDrag();
+      return payload;
+    }
+    if (!dropping && pendingNativeDrop === undefined && (encoded === '' || encoded === nativeSelection.token)) {
+      return nativeSelection.payload;
+    }
   }
   return (encoded === '' ? null : decodePhotoDrag(encoded)) ?? activePayload;
 }
@@ -40,9 +48,19 @@ export function endPhotoDrag(): void {
 
 export function beginNativePhotoDrag(token: string, payload: PhotoDragPayload): void {
   endPhotoDrag();
+  endNativePhotoDrag();
   nativeSelection = { token, payload };
 }
 
-export function endNativePhotoDrag(token?: string): void {
-  if (token === undefined || token === nativeSelection?.token) nativeSelection = null;
+export function endNativePhotoDrag(token?: string, acceptedInsideWindow = false): void {
+  if (token !== undefined && token !== nativeSelection?.token) return;
+  clearTimeout(pendingNativeDrop);
+  if (acceptedInsideWindow) {
+    // Chromium can dispatch the DOM drop after the AppKit end callback, while
+    // it resolves the target frame. Hold one matching drop briefly, excluding hover.
+    pendingNativeDrop = setTimeout(() => endNativePhotoDrag(token), 2000);
+  } else {
+    pendingNativeDrop = undefined;
+    nativeSelection = null;
+  }
 }

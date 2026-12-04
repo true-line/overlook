@@ -3061,6 +3061,8 @@
         {
           "type": "unit-dom",
           "paths": [
+            "tests/dom/grid-photo-drag.test.tsx",
+            "tests/library/photo-drag.test.ts",
             "tests/native-drag/native-drag-service.test.ts",
             "tests/native-drag/native-drag-bridge.test.ts",
             "tests/native-drag/native-drag-disclosure.test.ts"
