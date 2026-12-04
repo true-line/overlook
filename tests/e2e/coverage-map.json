@@ -3068,7 +3068,7 @@
         },
         {
           "type": "manual",
-          "reason": "Follow Acceptance-Test-Native-Drag-Out.md: signed packaged checks keep native capability disabled and prove stable internal album drag and independent Finder/recovery-key drops. #1028 must first land signed initiation-design evidence before redesign/re-enablement; then signed receiver evidence must prove #1137's disclosure refusal/preview and lock/custody behavior. TestNativeDragBridge proves materialization only and cannot satisfy those signed gates."
+          "reason": "Follow Acceptance-Test-Native-Drag-Out.md. Signed packaged checks keep native capability disabled and prove stable internal album drag and independent Finder and recovery-key drops. The signed initiation probe for #1028 records AppKit starts and cancellations alongside a Chromium control. Signed receiver checks still cover #1137's disclosure refusal, preview and lock/custody behavior. TestNativeDragBridge covers materialization."
         }
       ]
     },

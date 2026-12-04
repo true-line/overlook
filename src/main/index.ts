@@ -6,7 +6,6 @@ import { events } from '../shared/ipc/channels.js';
 import { createActivityFacade } from './activity/activity-publication.js';
 import { createHistoryService } from './history/history-runtime.js';
 import { createEmitter } from '../shared/ipc/registry.js';
-import { configureAppProfile } from './app-profile.js';
 import { BlobStore, BlobStoreError } from './blobs/blob-store.js';
 import { broadcast, registerWindowAllClosedQuit, reloadContentWindowsForLock, relaunchLocked } from './app-window.js';
 import { createAppLockRuntime, registerAppLockIpc } from './crypto/app-lock-runtime.js';
@@ -20,7 +19,6 @@ import { KeyringRepository } from './db/keyring-repository.js';
 import { PhotosRepository, verifyInAllPhotosAsync, verifySearchIndexAsync } from './db/photos-repository.js';
 import type { FullService } from './fullres/full-service.js';
 import { createFullRuntime } from './fullres/full-runtime.js';
-import { createExternalOpenRuntime, createHeadlessExternalOpenRuntime } from './import/external-open-runtime.js';
 import type { ImportRuntime, ImportService } from './import/import-runtime.js';
 import { createImportApplicationRuntime } from './import/import-application-runtime.js';
 import { buildMaintenanceServices, maintenanceEnvironment, type MaintenanceServices } from './import/maintenance-runtime.js';
@@ -66,13 +64,13 @@ import { acquireLibraryLock, readLockHolder } from './library/library-lock.js';
 import { createLibraryLifecycle } from './library/library-lifecycle-wiring.js';
 import { pickLibraryCreateLocation, pickLibraryDirectory } from './library/library-picker.js';
 import { AppLockHost } from './crypto/app-lock-host.js';
-import { registerQuitTeardown, registerSingleInstance } from './app-bootstrap.js';
+import { registerQuitTeardown } from './app-bootstrap.js';
 import { ProtectedRuntime, protectedLibraryAuthority } from './library/protected-runtime.js';
 import { registerAppServices } from './register-app-services.js';
 import { devSeedAccess, runDevSeeds } from './library/dev-seed.js';
 import { ThumbService } from './thumbs/thumb-service.js';
-import { configureReleaseImportSmoke, exitForReleaseSmokeIfRequested, releaseImportSmokeProfileIfRequested } from './release-smoke.js';
-import { registerEarlyRuntime } from './early-runtime.js';
+import { configureReleaseImportSmoke, exitForReleaseSmokeIfRequested } from './release-smoke.js';
+import { configureStartupProfile, registerStartupIntake } from './early-runtime.js';
 import { installApplicationMenu, refreshApplicationMenu } from './application-menu.js';
 import { interopRuntimeBusy, lockInteropRuntime } from './interop/runtime.js';
 import { closeProductionInboundMoveLibrary } from './interop/inbound-move-production.js';
@@ -82,26 +80,22 @@ import type { LibraryParts } from './library/library-parts.js';
 import type { EmbeddingRuntime } from './embedding/embedding-runtime.js';
 import { createEmbeddingApplicationRuntime } from './embedding/embedding-application-runtime.js';
 import { EgressRuntime } from './egress-runtime.js';
+import { runNativeDragInitiationProbe } from './native-drag/native-drag-initiation-probe.js';
 import { applicationEvents } from './application-events.js';
 import { installThemeRuntime } from './theme/theme-runtime.js';
 // Test/dev steering hooks (#72/#129) are unpackaged-only; runtime tuning stays outside this gate.
 const harnessEnv = (name: string): string | undefined => (app.isPackaged ? undefined : process.env[name]);
 
 // Configure the stable profile identity before the first userData lookup.
-const userDataOverride = configureAppProfile(app, process.env['OVERLOOK_USER_DATA'], releaseImportSmokeProfileIfRequested(app));
+const { userDataOverride, nativeDragProbe } = configureStartupProfile();
 const productionInterop = createProductionInteropAppRuntime({
   harnessEnv,
   library: () => requireParts('inbound Move'),
   imports: () => getImportService() && importRuntime,
   imported: () => scheduleAutoBackup(),
 });
-const externalOpen = productionInterop.headlessRequested
-  ? createHeadlessExternalOpenRuntime()
-  : createExternalOpenRuntime({ isolatedHarnessProfile: userDataOverride !== undefined && userDataOverride !== '' });
-if (!productionInterop.headlessRequested) {
-  registerSingleInstance();
-  registerEarlyRuntime();
-}
+const startupMode = nativeDragProbe !== undefined ? 'drag-probe' : productionInterop.headlessRequested ? 'headless' : 'desktop';
+const externalOpen = registerStartupIntake(startupMode, userDataOverride);
 
 // Lazy bootstrap: no keychain or database access before the renderer's first library call.
 let libraryService: LibraryService | undefined, releaseLibraryLock: (() => void) | undefined;
@@ -769,6 +763,7 @@ function getRestoreRuntime(): RestoreRuntime {
 }
 
 void externalOpen.whenReady().then(async () => {
+  if (nativeDragProbe !== undefined) return runNativeDragInitiationProbe(nativeDragProbe);
   if (await productionInterop.runHeadless()) return;
   if (await exitForReleaseSmokeIfRequested(app)) return;
   await productionInterop.startDesktop();
@@ -874,7 +869,7 @@ void externalOpen.whenReady().then(async () => {
   externalOpen.finishBootstrap();
 });
 
-if (!productionInterop.headlessRequested) {
+if (startupMode === 'desktop') {
   registerWindowAllClosedQuit();
   registerQuitTeardown({
     isLibraryOpen: () => libraryService !== undefined,

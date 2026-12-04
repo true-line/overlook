@@ -56,6 +56,7 @@ export default defineConfig({
       __OVERLOOK_PCLOUD_ENABLED__: JSON.stringify(process.env['OVERLOOK_PCLOUD_ENABLED'] ?? ''),
       __OVERLOOK_PCLOUD_CLIENT_ID__: JSON.stringify(process.env['OVERLOOK_PCLOUD_CLIENT_ID'] ?? ''),
       __OVERLOOK_IMAGE_TRAIL_EXTENSION_ID__: JSON.stringify(process.env['OVERLOOK_IMAGE_TRAIL_EXTENSION_ID'] ?? ''),
+      __OVERLOOK_NATIVE_DRAG_PROBE__: process.env['OVERLOOK_NATIVE_DRAG_PROBE'] === '1' ? 'true' : 'false',
     },
     build: {
       ...HARDENED_BUILD,

@@ -41,7 +41,16 @@
     },
     {
       "target_name": "overlook_native_drag",
+      "variables": {
+        "overlook_native_drag_probe": "<!(node -p \"process.env.OVERLOOK_NATIVE_DRAG_PROBE === '1' ? 1 : 0\")"
+      },
       "sources": ["native_drag.mm"],
+      "conditions": [
+        ["overlook_native_drag_probe==1", {
+          "sources": ["drag_initiation_probe.mm"],
+          "defines": ["OVERLOOK_NATIVE_DRAG_PROBE"]
+        }]
+      ],
       "include_dirs": ["<!@(node -p \"require('node-addon-api').include\")"],
       "dependencies": ["<!(node -p \"require('node-addon-api').gyp\")"],
       "defines": ["NAPI_DISABLE_CPP_EXCEPTIONS", "NAPI_VERSION=8"],

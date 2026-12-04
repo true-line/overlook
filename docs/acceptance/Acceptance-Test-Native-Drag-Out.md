@@ -71,6 +71,42 @@ session, repeated in-window initiation/cancellation and the actual event
 lifecycle. That evidence must land before the session redesign is implemented.
 Do not flip production `enabled: false` to exercise the materializer tests.
 
+### Run the signed initiation probe
+
+Run the Package workflow for the reviewed commit with `native_drag_probe`
+enabled. The signed `overlook-macos-drag-probe` artifact includes the probe.
+Ordinary packages
+exclude the native probe entry point and reject its launch flag.
+Unzip the macOS artifact to a separate directory. From the directory containing
+`Overlook.app`, verify the signature and launch the probe.
+
+```sh
+codesign --verify --deep --strict --verbose=2 ./Overlook.app
+spctl --assess --type execute --verbose=2 ./Overlook.app
+./Overlook.app/Contents/MacOS/Overlook --overlook-native-drag-probe 2>&1 | tee ~/Desktop/overlook-drag-probe.log
+```
+
+The probe opens a dedicated Electron window with a temporary profile. The
+AppKit surface sends synthetic pasteboard data. The Chromium control runs an
+ordinary HTML drag in the upper part of the same window.
+
+1. Drag within the AppKit surface window ten times. Release the mouse over the
+   window each time. Repeat another ten times, using Escape during the drag
+   and then releasing the mouse.
+2. Between native attempts, click the Chromium control. Drag the control
+   within the window several times as well. The mouse should stay responsive.
+3. Close the window. Attach the trace to #1028 with the Package run link,
+   macOS version, and any failure or pointer state you observed.
+
+For each initiated AppKit attempt, the trace should show the left-mouse-dragged
+threshold event (`eventType: 6`) and the original left-mouse-down event passed
+to AppKit (`eventType: 1`, with the same event number as `mouse-down`). Expect
+one `session-began` and one `session-ended` with
+`operation: 0` for release without a receiver or cancellation. The session may
+begin before the native start call returns. Chromium should log `dragstart` and
+`dragend` only while using the control. A refusal, exception, missing end,
+duplicate start, or stuck pointer is evidence to investigate before proceeding.
+
 After #1028 supplies the accepted signed path, repeat the disclosure cases
 above in a signed packaged build with Finder, browser and native-app receivers.
 Verify the actual refusal notice, permitted field/value preview, receiver

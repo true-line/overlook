@@ -25,7 +25,7 @@ describe('Windows ARM64 packaging + signing (#683)', () => {
     const builder = source('electron-builder.yml');
     assert.match(
       workflow,
-      /name: overlook-\$\{\{ matrix\.win-arch != '' && format\('windows-\{0\}', matrix\.win-arch\) \|\| matrix\.os \}\}/u,
+      /name: overlook-\$\{\{ env\.OVERLOOK_NATIVE_DRAG_PROBE == '1' && 'macos-drag-probe' \|\| matrix\.win-arch != '' && format\('windows-\{0\}', matrix\.win-arch\) \|\| matrix\.os \}\}/u,
     );
     assert.match(builder, /artifactName: \$\{productName\}-\$\{version\}-\$\{arch\}\.\$\{ext\}/u);
   });
