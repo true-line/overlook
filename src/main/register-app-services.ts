@@ -14,6 +14,7 @@ import { createBackupFacade, type BackupFacadeOptions } from './backup/backup-fa
 import type { FullService } from './fullres/full-service.js';
 import { registerFullProtocol } from './fullres/full-protocol.js';
 import type { ImportService } from './import/import-service.js';
+import { describeImportMoveSource, type ImportMoveSource } from './import/import-move-confirmation.js';
 import { ulid } from './import/ulid.js';
 import type { KeyStore } from './crypto/keystore.js';
 import { createLibraryMasterBackup } from './crypto/library-master-native.js';
@@ -165,17 +166,11 @@ async function pickImportFolder(options: AppServicesOptions): Promise<string | n
   return result.canceled ? null : (result.filePaths[0] ?? null);
 }
 
-async function confirmImportMove(
-  options: AppServicesOptions,
-  source: { path?: string | undefined; files?: readonly string[] | undefined },
-  parent: BrowserWindow | null,
-): Promise<boolean> {
+async function confirmImportMove(options: AppServicesOptions, source: ImportMoveSource, parent: BrowserWindow | null): Promise<boolean> {
   // Browser tests cannot operate native dialogs; this switch is fixed by the
   // main-process test harness environment and is unavailable to the renderer.
   if (!app.isPackaged && options.harnessEnv('OVERLOOK_E2E') !== undefined) return true;
   if (parent === null) return false;
-  const lineBreak = String.fromCharCode(10);
-  const sourceDescription = source.path ?? source.files?.join(lineBreak) ?? '';
   const result = await dialog.showMessageBox(parent, {
     type: 'warning',
     buttons: ['Cancel', 'Move originals'],
@@ -184,12 +179,7 @@ async function confirmImportMove(
     noLink: true,
     title: 'Confirm moving originals',
     message: 'Move these originals into Overlook?',
-    detail: [
-      'Requested source paths:',
-      sourceDescription,
-      '',
-      'The originals will be deleted only after their encrypted copies are verified.',
-    ].join(lineBreak),
+    detail: `${describeImportMoveSource(source)}\n\nThe originals will be deleted only after their encrypted copies are verified.`,
   });
   return result.response === 1;
 }

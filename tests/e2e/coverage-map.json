@@ -2094,7 +2094,7 @@
         },
         {
           "type": "manual",
-          "reason": "Use a packaged build to verify the native Move confirmation lists the exact requested paths, defaults to Cancel, leaves every source untouched on cancellation, and proceeds only after explicit confirmation."
+          "reason": "Use a packaged build to verify the native Move confirmation shows the folder or dropped-path count and compact preview, keeps Cancel and Move originals reachable with 1,000 dropped files, defaults to Cancel, leaves every source untouched on cancellation, and proceeds only after explicit confirmation."
         }
       ]
     },
