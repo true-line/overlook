@@ -4,11 +4,13 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
+import Database from 'better-sqlite3-multiple-ciphers';
 
 import { createActivityFacade } from '../../src/main/activity/activity-publication.js';
 import { ActivityRepository } from '../../src/main/activity/activity-repository.js';
 import { openLibraryDatabase } from '../../src/main/db/database.js';
-import { queryGet, run } from '../../src/main/db/sql.js';
+import { migrate } from '../../src/main/db/migrations.js';
+import { queryAll, queryGet, run } from '../../src/main/db/sql.js';
 import { moveCompensationCommand } from '../../src/main/history/command-drafts.js';
 import { CommandRepository, DEFAULT_COMMAND_RETENTION } from '../../src/main/history/command-repository.js';
 
@@ -67,7 +69,7 @@ describe('CommandRepository (#615, ADR-0025)', () => {
     state.db.close();
   });
 
-  test('bounds byte leases and redacts expired sensitive paths', () => {
+  test('redacts Move paths at the earlier of the explicit expiry and the retention age limit', () => {
     const state = world();
     const event = state.activity.append({
       eventId: 'event-move',
@@ -76,7 +78,7 @@ describe('CommandRepository (#615, ADR-0025)', () => {
       occurredAt: '2026-07-01T00:00:00.000Z',
       outcome: 'succeeded',
     });
-    state.commands.append({
+    const draft = {
       recordId: 'record-move',
       activityEventId: event.eventId,
       commandId: 'library.import',
@@ -91,21 +93,72 @@ describe('CommandRepository (#615, ADR-0025)', () => {
       },
       createdAt: '2026-07-01T00:00:00.000Z',
       expiresAt: '2026-07-31T00:00:00.000Z',
-      sensitiveExpiresAt: '2026-07-08T00:00:00.000Z',
+      sensitiveExpiresAt: '2026-07-04T00:00:00.000Z',
       byteCharge: 10,
-    });
+    } as const;
+    state.commands.appendAll([draft, { ...draft, recordId: 'record-age', sensitiveExpiresAt: '2026-07-18T00:00:00.000Z' }]);
     const hold = queryGet<{ expires_at: string }>(
       state.db,
       'SELECT expires_at FROM activity_retention_holds WHERE event_id = ? AND hold_id = ?',
       'event-move',
       'record-move',
     );
-    assert.equal(hold?.expires_at, '2026-07-08T00:00:00.000Z');
-    state.commands.prune(new Date('2026-07-21T00:00:00.000Z'));
-    const inverse = state.commands.byId('record-move')?.inverse;
-    assert.equal(inverse?.kind, 'move-compensation');
-    if (inverse?.kind === 'move-compensation') assert.equal(inverse.sourcePath, '');
+    assert.equal(hold?.expires_at, '2026-07-04T00:00:00.000Z');
+    state.commands.prune(new Date('2026-07-04T00:00:00.000Z'));
+    const pathFor = (id: string): string | undefined => {
+      const inverse = state.commands.byId(id)?.inverse;
+      return inverse?.kind === 'move-compensation' ? inverse.sourcePath : undefined;
+    };
+    assert.equal(pathFor('record-move'), '');
+    assert.equal(pathFor('record-age'), draft.inverse.sourcePath);
+    state.commands.prune(new Date('2026-07-09T00:00:00.000Z'));
+    assert.equal(pathFor('record-age'), '');
+    assert.equal(state.commands.byId('record-move')?.expiresAt, draft.sensitiveExpiresAt);
     state.db.close();
+  });
+
+  test('admits each Move lease against the byte budget before evicting old commands', () => {
+    const db = new Database(':memory:');
+    try {
+      migrate(db);
+      const commands = new CommandRepository(db, { ...DEFAULT_COMMAND_RETENTION, maxCommands: 2, maxByteCharge: 3 });
+      const createdAt = '2026-07-21T00:00:00.000Z';
+      const event = new ActivityRepository(db).append({
+        eventId: 'batch',
+        operationId: 'batch',
+        eventType: 'import.completed',
+        occurredAt: createdAt,
+        outcome: 'succeeded',
+      });
+      commands.appendAll(
+        [2, 2, 1, 2].map((byteCharge, index) => ({
+          ...moveCompensationCommand({
+            photoId: `photo-${String(index)}`,
+            contentHash: 'a'.repeat(64),
+            sourcePath: `/Volumes/Card/photo-${String(index)}.jpg`,
+            parentIdentity: 'card',
+            byteCharge,
+          }),
+          recordId: `record-${String(index)}`,
+          activityEventId: event.eventId,
+          createdAt,
+          expiresAt: '2026-08-20T00:00:00.000Z',
+          sensitiveExpiresAt: '2026-07-28T00:00:00.000Z',
+        })),
+      );
+      assert.equal(commands.byId('record-0')?.stack, 'discarded');
+      assert.equal(commands.byId('record-1')?.expiresAt, createdAt);
+      assert.equal(commands.byId('record-1')?.byteCharge, 0);
+      assert.equal(commands.byId('record-2')?.byteCharge, 1);
+      assert.equal(commands.byId('record-3')?.byteCharge, 2);
+      const holds = queryAll<{ hold_id: string }>(db, 'SELECT hold_id FROM activity_retention_holds ORDER BY hold_id');
+      assert.deepEqual(
+        holds.map(({ hold_id }) => hold_id),
+        ['record-2', 'record-3'],
+      );
+    } finally {
+      db.close();
+    }
   });
 
   test('large Move imports discard each old command once and keep the newest Undo leases', () => {

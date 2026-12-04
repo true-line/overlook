@@ -24,6 +24,7 @@ import { migrateDisclosurePolicy } from './disclosure-migration.js';
 import { migrateConfirmedPreviewAbsence, migratePreviewRepairDebt } from './preview-repair-migration.js';
 import { migrateSidecarOwners } from './sidecar-owner-migration.js';
 import { migratePendingManifestPublication } from './manifest-publication-migration.js';
+import { migrateCommandPathExpiryIndexes } from './command-history-migration.js';
 
 // ADR-0030 collection migrations (27..30), kept together so `migrations.ts`
 // stays a ledger: gallery inclusion rules (#512), collection visibility
@@ -76,4 +77,5 @@ export const COLLECTION_MIGRATIONS: readonly {
   { version: 51, name: 'fingerprint-candidate-index', up: migrateFingerprintCandidateIndex },
   { version: 52, name: 'embedding-eligibility-index', up: migrateEmbeddingEligibilityIndex },
   { version: 53, name: 'shared-unprotect-custody', up: migrateSharedUnprotectCustody },
+  { version: 54, name: 'command-path-expiry-indexes', up: migrateCommandPathExpiryIndexes },
 ];

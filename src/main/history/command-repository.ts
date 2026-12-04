@@ -105,8 +105,8 @@ export class CommandRepository {
         }
         this.insert(draft, budget);
         this.pruneStack(draft.createdAt);
-        // Every command in an activity batch shares its timestamp. Redaction
-        // must also check discarded records, so do that scan once per batch.
+        // Commands from the same activity share a timestamp, so check for
+        // expired paths once unless a new draft is already expired.
         if (redactedAt !== draft.createdAt || (draft.sensitiveExpiresAt != null && draft.sensitiveExpiresAt <= draft.createdAt)) {
           this.redactExpiredPaths(draft.createdAt);
           redactedAt = draft.createdAt;
@@ -292,14 +292,23 @@ export class CommandRepository {
   }
 
   private redactExpiredPaths(now: string): void {
+    // Match the partial indexes from migration 54. Separate range searches
+    // keep both deadlines indexed, including for discarded commands.
+    const pending = `sensitive_expires_at IS NOT NULL
+      AND json_extract(inverse_json, '$.kind') = 'move-compensation'
+      AND json_extract(inverse_json, '$.sourcePath') != ''`;
     runNamed(
       this.db,
       `UPDATE command_records
        SET inverse_json = json_set(inverse_json, '$.sourcePath', '', '$.parentIdentity', ''),
            byte_charge = 0, expires_at = @now
-       WHERE sensitive_expires_at IS NOT NULL AND (sensitive_expires_at <= @now OR created_at < @sensitiveCutoff)
-         AND json_extract(inverse_json, '$.kind') = 'move-compensation'
-         AND json_extract(inverse_json, '$.sourcePath') != ''`,
+       WHERE sequence IN (
+         SELECT sequence FROM command_records INDEXED BY idx_command_move_path_expiry
+          WHERE ${pending} AND sensitive_expires_at <= @now
+         UNION ALL
+         SELECT sequence FROM command_records INDEXED BY idx_command_move_path_age
+          WHERE ${pending} AND created_at < @sensitiveCutoff
+       )`,
       { now, sensitiveCutoff: new Date(Date.parse(now) - this.policy.maxSensitiveAgeMs).toISOString() },
     );
   }
