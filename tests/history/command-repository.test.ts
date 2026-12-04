@@ -5,10 +5,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
 
+import { createActivityFacade } from '../../src/main/activity/activity-publication.js';
 import { ActivityRepository } from '../../src/main/activity/activity-repository.js';
 import { openLibraryDatabase } from '../../src/main/db/database.js';
 import { queryGet, run } from '../../src/main/db/sql.js';
-import { CommandRepository } from '../../src/main/history/command-repository.js';
+import { moveCompensationCommand } from '../../src/main/history/command-drafts.js';
+import { CommandRepository, DEFAULT_COMMAND_RETENTION } from '../../src/main/history/command-repository.js';
 
 function world() {
   const db = openLibraryDatabase({
@@ -104,5 +106,55 @@ describe('CommandRepository (#615, ADR-0025)', () => {
     assert.equal(inverse?.kind, 'move-compensation');
     if (inverse?.kind === 'move-compensation') assert.equal(inverse.sourcePath, '');
     state.db.close();
+  });
+
+  test('large Move imports discard each old command once and keep the newest Undo leases', () => {
+    const { db, commands } = world();
+    try {
+      db.exec(`
+        CREATE TEMP TABLE discarded_writes (record_id TEXT PRIMARY KEY, writes INTEGER NOT NULL);
+        CREATE TEMP TRIGGER count_discarded_writes AFTER UPDATE OF stack ON command_records
+        WHEN NEW.stack = 'discarded' BEGIN
+          INSERT INTO discarded_writes VALUES (NEW.record_id, 1)
+          ON CONFLICT (record_id) DO UPDATE SET writes = writes + 1;
+        END;
+      `);
+      const count = 3 * DEFAULT_COMMAND_RETENTION.maxCommands;
+      const activity = createActivityFacade(db, () => undefined);
+      activity.record(
+        { eventType: 'import.completed', outcome: 'succeeded', payload: { mode: 'move', imported: count } },
+        Array.from({ length: count }, (_, index) =>
+          moveCompensationCommand({
+            photoId: `photo-${String(index)}`,
+            contentHash: 'a'.repeat(64),
+            sourcePath: `/Volumes/Card/photo-${String(index)}.jpg`,
+            parentIdentity: 'card',
+            byteCharge: 1,
+          }),
+        ),
+      );
+
+      const newest = commands.top('undo')?.inverse;
+      assert.equal(newest?.kind === 'move-compensation' && newest.photoId, `photo-${String(count - 1)}`);
+      const holds = queryGet<{ count: number }>(db, 'SELECT count(*) AS count FROM activity_retention_holds');
+      assert.equal(holds?.count, DEFAULT_COMMAND_RETENTION.maxCommands);
+      const discarded = queryGet<{ count: number; maxWrites: number }>(
+        db,
+        'SELECT count(*) AS count, max(writes) AS maxWrites FROM discarded_writes',
+      );
+      assert.deepEqual(discarded, { count: count - DEFAULT_COMMAND_RETENTION.maxCommands, maxWrites: 1 });
+
+      const event = activity.page(1).events[0];
+      assert.equal(event?.eventType, 'import.completed');
+      assert.equal(event.payload['imported'], count);
+      commands.prune(new Date(Date.parse(event.occurredAt) + DEFAULT_COMMAND_RETENTION.maxSensitiveAgeMs));
+      const paths = queryGet<{ count: number }>(
+        db,
+        "SELECT count(*) AS count FROM command_records WHERE json_extract(inverse_json, '$.sourcePath') != ''",
+      );
+      assert.equal(paths?.count, 0);
+    } finally {
+      db.close();
+    }
   });
 });
