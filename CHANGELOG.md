@@ -1,5 +1,11 @@
 # photos
 
+## 0.79.3
+
+### Patch Changes
+
+- 2908100: Show discovery, duplicate checking, and finalization in the Import dialog so large file selections have visible progress before and after copying and thumbnail generation.
+
 ## 0.79.2
 
 ### Patch Changes
