@@ -8,26 +8,28 @@ export interface ImportMoveSource {
 const MAX_PREVIEW_PATHS = 3;
 const MAX_PREVIEW_PATH_LENGTH = 96;
 
-function previewPath(path: string): string {
-  // A filename can contain line breaks and other controls. Keep each path
-  // on one logical line and preserve its root and filename when shortened.
-  const escaped = path.replaceAll(
-    /[\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}]/gu,
-    (character) => `\\u{${character.codePointAt(0)?.toString(16)}}`,
+function formatPath(path: string, shorten: boolean): string {
+  // Keep each path on one logical line and distinguish literal backslashes
+  // from the escapes used to display line breaks and other controls.
+  const escaped = path.replaceAll(/[\\\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}]/gu, (character) =>
+    character === '\\' ? '\\\\' : `\\u{${character.codePointAt(0)?.toString(16)}}`,
   );
+  if (!shorten) return escaped;
+
   const characters = Array.from(escaped);
   if (characters.length <= MAX_PREVIEW_PATH_LENGTH) return escaped;
   const prefixLength = Math.floor(MAX_PREVIEW_PATH_LENGTH / 3);
-  return `${characters.slice(0, prefixLength).join('')}…${characters.slice(-(MAX_PREVIEW_PATH_LENGTH - prefixLength - 1)).join('')}`;
+  const suffixLength = MAX_PREVIEW_PATH_LENGTH - prefixLength - 1;
+  return `${characters.slice(0, prefixLength).join('')}…${characters.slice(-suffixLength).join('')}`;
 }
 
 export function describeImportMoveSource(source: ImportMoveSource): string {
-  if (source.path !== undefined) return `Requested source folder:\n${previewPath(source.path)}`;
+  if (source.path !== undefined) return `Requested source folder:\n${formatPath(source.path, false)}`;
 
   // Native message boxes do not provide a scrollable path list.
   const paths = source.files ?? [];
-  const preview = paths.slice(0, MAX_PREVIEW_PATHS).map(previewPath);
-  const remaining = paths.length - preview.length;
+  const remaining = Math.max(0, paths.length - MAX_PREVIEW_PATHS);
+  const preview = paths.slice(0, MAX_PREVIEW_PATHS).map((path) => formatPath(path, remaining > 0));
   return [
     `${paths.length.toLocaleString()} requested source ${paths.length === 1 ? 'path' : 'paths'}:`,
     ...preview,
