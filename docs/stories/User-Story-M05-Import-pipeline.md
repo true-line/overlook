@@ -8,8 +8,10 @@ The Import dialog shows activity while discovering local files and shows how
 many candidates it has checked for duplicates once discovery supplies a total.
 Starting a local or Google Drive import rechecks the files before opening the
 journal. Copy and thumbnail counts then use the fresh import total. Finalizing
-stays visible until the completion or failure summary is ready. Cancellation
-during the recheck is reported even if the scanner found no files to import.
+starts before journal and staging cleanup and stays visible until the result
+is ready, even when the recheck finds no new files. Cancel targets the current
+batch, including while it is queued, and reports cancellation even if the
+scanner checked zero files.
 
 ## Issues
 

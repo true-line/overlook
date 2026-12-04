@@ -464,6 +464,7 @@ export const en = {
   "import.progress.finalizing": "Finalizing import…",
   "import.progress.finding": "Finding files…",
   "import.progress.moving": "Moving & encrypting",
+  "import.progress.noNewFiles": "No new files imported.",
   "import.progress.partialResult": "{counts} — every retained source remains untouched.",
   "import.progress.preparing": "Preparing files for import…",
   "import.progress.preparingLibrary": "Preparing the import in your library…",

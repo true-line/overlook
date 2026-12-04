@@ -138,7 +138,7 @@ export function ImportDialog({ open, dropped, onClose, onDone, onRejectedDrop, o
   const intl = useIntl();
   const { announce } = useAnnouncer();
   const { formatBytes, formatCount } = useFormats();
-  const { begin: beginProgress, clear: clearProgress, isCurrent: isCurrentProgress, progress } = useImportStageProgress();
+  const { begin: beginProgress, clear: clearProgress, currentRequest, isCurrent: isCurrentProgress, progress } = useImportStageProgress();
   const [phase, setPhase] = useState<Phase>('options');
   const [mode, setMode] = useState<'copy' | 'move'>('copy');
   const [moveConfirmed, setMoveConfirmed] = useState(false);
@@ -440,6 +440,22 @@ export function ImportDialog({ open, dropped, onClose, onDone, onRejectedDrop, o
     onClose();
   };
 
+  const cancelRun = (): void => {
+    if (source === 'apple-photos') {
+      setCancelling(true);
+      void window.overlook.photoKit.cancel().catch(() => setCancelling(false));
+      return;
+    }
+    const requestId = currentRequest('run');
+    if (requestId === undefined) return;
+    void window.overlook.import.cancel({ requestId }).then(
+      ({ accepted }) => {
+        if (accepted && isCurrentProgress('run', requestId)) setCancelling(true);
+      },
+      () => undefined,
+    );
+  };
+
   const start = (): void => {
     const requestId = beginProgress('run');
     setPhase('running');
@@ -483,7 +499,7 @@ export function ImportDialog({ open, dropped, onClose, onDone, onRejectedDrop, o
             `Import complete: ${formatCount(summary.imported)} ${summary.imported === 1 ? 'photo' : 'photos'} imported and encrypted`,
           );
         }
-        if (summary.failed === 0 && summary.cancelled === 0 && (importMode === 'copy' || summary.retained === 0)) {
+        if (summary.imported > 0 && summary.failed === 0 && summary.cancelled === 0 && (importMode === 'copy' || summary.retained === 0)) {
           setCleanCount(summary.imported);
         }
       })
@@ -522,18 +538,7 @@ export function ImportDialog({ open, dropped, onClose, onDone, onRejectedDrop, o
             </Button>
           </>
         ) : phase === 'running' ? (
-          <Button
-            variant="ghost"
-            disabled={cancelling || progress.run?.stage === 'finalizing'}
-            onClick={() => {
-              // Cancel semantics (#88): the engine finishes the file in
-              // flight and keeps everything completed; the run's own
-              // resolution moves us to the done summary.
-              setCancelling(true);
-              const cancel = source === 'apple-photos' ? window.overlook.photoKit.cancel() : window.overlook.import.cancel({});
-              void cancel.catch(() => setCancelling(false));
-            }}
-          >
+          <Button variant="ghost" disabled={cancelling || progress.run?.stage === 'finalizing'} onClick={cancelRun}>
             Cancel
           </Button>
         ) : phase === 'done' ? (

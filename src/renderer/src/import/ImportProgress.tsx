@@ -29,6 +29,7 @@ const messages = defineMessages({
   },
   partialResult: { id: 'import.progress.partialResult', defaultMessage: '{counts} — every retained source remains untouched.' },
   copyComplete: { id: 'import.progress.copyComplete', defaultMessage: 'All {imported} photos imported and encrypted.' },
+  noNewFiles: { id: 'import.progress.noNewFiles', defaultMessage: 'No new files imported.' },
   moveComplete: {
     id: 'import.move.complete',
     defaultMessage: '{moved} moved · {retained} retained after encrypted custody verification.',
@@ -60,7 +61,8 @@ export function useImportStageProgress() {
     setProgress((previous) => ({ ...previous, [operation]: undefined }));
   };
   const isCurrent = useCallback((operation: Operation, requestId: string): boolean => requestIds.current[operation] === requestId, []);
-  return { begin, clear, isCurrent, progress };
+  const currentRequest = (operation: Operation): string | undefined => requestIds.current[operation];
+  return { begin, clear, currentRequest, isCurrent, progress };
 }
 
 export function ImportFileProgress({
@@ -111,7 +113,7 @@ export function ImportActivity({
 }): ReactElement | null {
   const intl = useIntl();
   const { formatCount } = useFormats();
-  if (!cancelling && progress?.stage === 'importing') return null;
+  if (!cancelling && progress?.stage === 'importing' && progress.total > 0) return null;
   if (!cancelling && progress?.stage === 'checking' && progress.total > 0 && (!running || progress.done < progress.total)) {
     const label = intl.formatMessage(messages.checking);
     return (
@@ -130,7 +132,7 @@ export function ImportActivity({
   }
   const message = cancelling
     ? messages.cancelling
-    : progress?.stage === 'finalizing'
+    : progress?.stage === 'finalizing' || progress?.stage === 'importing'
       ? messages.finalizing
       : running && progress?.stage === 'checking'
         ? messages.preparingLibrary
@@ -191,7 +193,9 @@ export function ImportResult({ result, moving }: { readonly result: ImportRunRes
       <Icon name="shield-check" size={15} />
       {moving
         ? intl.formatMessage(messages.moveComplete, { moved: formatCount(moved), retained: formatCount(retained) })
-        : intl.formatMessage(messages.copyComplete, { imported: formatCount(imported) })}
+        : imported === 0
+          ? intl.formatMessage(messages.noNewFiles)
+          : intl.formatMessage(messages.copyComplete, { imported: formatCount(imported) })}
     </div>
   );
 }

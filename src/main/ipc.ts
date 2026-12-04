@@ -845,10 +845,7 @@ export function registerImportHandlers(
     })(request),
   );
   ipcMain.handle(channels.importCancel.name, (_event, request: unknown) =>
-    wrapHandler(channels.importCancel, () => {
-      getService().cancel();
-      return {};
-    })(request),
+    wrapHandler(channels.importCancel, ({ requestId }) => ({ accepted: getService().cancel(requestId) }))(request),
   );
 }
 

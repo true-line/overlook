@@ -45,10 +45,11 @@ test('drop preview and import report scoped checking, journal readiness and fina
   const updates: { requestId: string; progress: ImportStage }[] = [];
   const engine = {
     importFiles: (...args: Parameters<ImportEngine['importFiles']>): Promise<ImportSummary> => {
-      const [files, , , , , onJournaled, requestId] = args;
+      const [files, , , , , onJournaled, progress] = args;
       assert.equal(files.length, 1);
-      assert.equal(requestId, 'run');
+      assert.equal(progress?.requestId, 'run');
       onJournaled?.();
+      progress?.onFinalizing();
       return Promise.resolve({
         imported: 1,
         moved: 0,
@@ -84,6 +85,58 @@ test('drop preview and import report scoped checking, journal readiness and fina
     { requestId: 'run', progress: { stage: 'importing', total: 1 } },
     { requestId: 'run', progress: { stage: 'finalizing' } },
   ]);
+});
+
+test('cancelling a queued request leaves the active import running and prevents the queued import from processing files', async () => {
+  let releaseActive = (): void => undefined;
+  const activeGate = new Promise<void>((resolve) => {
+    releaseActive = resolve;
+  });
+  let signalActive = (_signal: AbortSignal | undefined): void => undefined;
+  const activeStarted = new Promise<AbortSignal | undefined>((resolve) => {
+    signalActive = resolve;
+  });
+  const engine = {
+    importFiles: (...args: Parameters<ImportEngine['importFiles']>): Promise<ImportSummary> => {
+      const [files, , , signal, , , progress] = args;
+      assert.equal(files.length, 0);
+      assert.equal(signal?.aborted, progress?.requestId === 'queued');
+      return Promise.resolve({
+        imported: 0,
+        moved: 0,
+        retained: 0,
+        duplicates: 0,
+        failed: 0,
+        cancelled: 0,
+        sidecars: 0,
+        photoIds: [],
+        moveCompensations: [],
+      });
+    },
+  } as ImportEngine;
+  const service = new ImportService(fakeRepo(), IDLE_EVENTS, engine, () => undefined, {
+    source: () => Promise.resolve({ summary: EMPTY_SCAN, files: [] }),
+    files: async (paths, _deps, _progress, signal) => {
+      if (paths[0] === '/active') {
+        signalActive(signal);
+        await activeGate;
+      } else {
+        assert.equal(signal?.aborted, true);
+      }
+      return { summary: EMPTY_SCAN, files: [] };
+    },
+  });
+  const active = service.runFiles(['/active'], 'copy', 'active');
+  const activeSignal = await activeStarted;
+  const queued = service.runFiles(['/queued'], 'copy', 'queued');
+  assert.equal(service.cancel('unrelated'), false);
+  assert.equal(service.cancel('queued'), true);
+  assert.equal(activeSignal?.aborted, false);
+  releaseActive();
+  const [activeResult, queuedResult] = await Promise.all([active, queued]);
+  assert.equal(activeResult.cancelledDuringScan, undefined);
+  assert.equal(queuedResult.cancelledDuringScan, true);
+  assert.equal(service.cancel('queued'), false);
 });
 
 describe('import service serialization (#87)', () => {

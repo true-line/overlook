@@ -35,10 +35,10 @@ function deferred<T>(): { readonly promise: Promise<T>; readonly resolve: (value
   return { promise, resolve, reject };
 }
 
-function mockImport() {
+function mockImport(acceptCancellation = true) {
   const scan = deferred<Awaited<ReturnType<ImportApi['scanFiles']>>>();
   const run = deferred<Awaited<ReturnType<ImportApi['run']>>>();
-  const requests: { scan?: string; run?: string; cancellations: number } = { cancellations: 0 };
+  const requests: { scan?: string; run?: string; cancellations: (string | undefined)[] } = { cancellations: [] };
   let stageListener: Parameters<ImportApi['onStageProgress']>[0] | undefined;
   let copyListener: Parameters<ImportApi['onCopyProgress']>[0] | undefined;
   let thumbListener: Parameters<ImportApi['onThumbProgress']>[0] | undefined;
@@ -53,9 +53,9 @@ function mockImport() {
       if (requestId !== undefined) requests.run = requestId;
       return run.promise;
     },
-    cancel: () => {
-      requests.cancellations += 1;
-      return Promise.resolve({});
+    cancel: ({ requestId }) => {
+      requests.cancellations.push(requestId);
+      return Promise.resolve({ accepted: acceptCancellation });
     },
     cancelGoogleDrivePick: () => Promise.resolve({}),
     onStageProgress: (listener) => {
@@ -170,11 +170,35 @@ test('cancelling before import starts reports cancellation even when no files we
   await update(() => mock.scan.resolve(scanSummary));
   await update(() => button(container, 'Import 10,000 photos').click());
   await update(() => button(container, 'Cancel').click());
-  assert.equal(mock.requests.cancellations, 1);
+  assert.deepEqual(mock.requests.cancellations, [mock.requests.run]);
   assert.match(container.textContent ?? '', /Cancelling import…/u);
   await update(() => mock.run.resolve({ ...completed, imported: 0, retained: 0, cancelledDuringScan: true }));
   assert.match(container.textContent ?? '', /Import cancelled while checking files/u);
   assert.doesNotMatch(container.textContent ?? '', /All 0 photos/u);
+});
+
+test('an unaccepted cancellation leaves Cancel available for the current request', async (t) => {
+  const mock = mockImport(false);
+  const container = await renderImport(t, mock);
+  await update(() => mock.scan.resolve(scanSummary));
+  await update(() => button(container, 'Import 10,000 photos').click());
+  await update(() => button(container, 'Cancel').click());
+  assert.deepEqual(mock.requests.cancellations, [mock.requests.run]);
+  assert.equal(button(container, 'Cancel').disabled, false);
+  assert.doesNotMatch(container.textContent ?? '', /Cancelling import/u);
+});
+
+test('finalization stays visible when the recheck finds no new files', async (t) => {
+  const mock = mockImport();
+  const container = await renderImport(t, mock);
+  await update(() => mock.scan.resolve(scanSummary));
+  await update(() => button(container, 'Import 10,000 photos').click());
+  const requestId = mock.requests.run;
+  assert.ok(requestId);
+  await update(() => mock.stage({ requestId, progress: { stage: 'importing', total: 0 } }));
+  assert.match(container.textContent ?? '', /Finalizing import…/u);
+  await update(() => mock.run.resolve({ ...completed, imported: 0 }));
+  assert.match(container.textContent ?? '', /No new files imported/u);
 });
 
 test('a failed scan replaces discovery with an error', async (t) => {

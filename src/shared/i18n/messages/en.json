@@ -1373,6 +1373,9 @@
   "import.progress.moving": {
     "defaultMessage": "Moving & encrypting"
   },
+  "import.progress.noNewFiles": {
+    "defaultMessage": "No new files imported."
+  },
   "import.progress.partialResult": {
     "defaultMessage": "{counts} — every retained source remains untouched."
   },

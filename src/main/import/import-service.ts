@@ -14,7 +14,7 @@ import {
   type SourceScanSummary,
 } from './source-scanner.js';
 import type { GoogleDriveImportSource, GoogleDrivePickFailure, GoogleDriveStagedSelection } from './google-drive-source.js';
-import type { ImportEngine, ImportMode, ImportProgressEvents, ImportSummary } from './import-engine.js';
+import type { ImportEngine, ImportMode, ImportProgressEvents, ImportRunProgress, ImportSummary } from './import-engine.js';
 import type { PhotosRepository } from '../db/photos-repository.js';
 
 // Import domain service (#84/#87): source discovery, scanning, and batch
@@ -52,6 +52,7 @@ export class ImportService {
    * (PR #183 review). */
   private turn: Promise<unknown> = Promise.resolve();
   private controller: AbortController | null = null;
+  private readonly requests = new Map<string, { controller: AbortController; finalizing: boolean }>();
   private readonly scanControllers = new Set<AbortController>();
   private readonly scans = new Set<Promise<unknown>>();
   private readonly googleSelections = new Map<string, GoogleDriveStagedSelection>();
@@ -135,6 +136,35 @@ export class ImportService {
     if (requestId !== undefined) this.events.stageProgress?.(requestId, progress);
   }
 
+  private runBatch<T>(requestId: string | undefined, task: (signal: AbortSignal) => Promise<T>): Promise<T> {
+    if (this.closed) throw new Error('import service is closed');
+    if (requestId !== undefined && this.requests.has(requestId)) throw new Error('Import request is already active');
+    const controller = new AbortController();
+    if (requestId !== undefined) this.requests.set(requestId, { controller, finalizing: false });
+    return this.serialize(async () => {
+      this.controller = controller;
+      try {
+        return await task(controller.signal);
+      } finally {
+        this.controller = null;
+      }
+    }).finally(() => {
+      if (requestId !== undefined) this.requests.delete(requestId);
+    });
+  }
+
+  private runProgress(requestId: string | undefined): ImportRunProgress | undefined {
+    if (requestId === undefined) return undefined;
+    return {
+      requestId,
+      onFinalizing: () => {
+        const request = this.requests.get(requestId);
+        if (request !== undefined) request.finalizing = true;
+        this.reportStage(requestId, { stage: 'finalizing' });
+      },
+    };
+  }
+
   private reportChecking(requestId: string | undefined, progress: SourceScanProgress): void {
     this.reportStage(requestId, { stage: 'checking', done: progress.scanned, total: progress.candidateCount });
   }
@@ -175,42 +205,35 @@ export class ImportService {
     requestId: string | undefined,
     scan: (onProgress: (progress: SourceScanProgress) => void, signal: AbortSignal) => Promise<{ files: readonly ScannedFile[] }>,
   ): Promise<ImportRunSummary> {
-    return this.serialize(async () => {
-      const controller = new AbortController();
-      this.controller = controller;
-      try {
-        const { files } = await scan((progress) => this.reportChecking(requestId, progress), controller.signal);
-        const cancelledDuringScan = controller.signal.aborted;
-        const fresh = files
-          .filter((file) => file.isNew)
-          .map(({ path: filePath, fileName, kind, sidecars }) => ({
-            path: filePath,
-            fileName,
-            kind,
-            ...(sidecars.length === 0 ? {} : { sidecars }),
-          }));
-        this.assertMoveOutsideLibrary(fresh, mode);
-        const existing = files.length - fresh.length;
-        const result = await this.engine.importFiles(
-          fresh,
-          mode,
-          source,
-          controller.signal,
-          undefined,
-          () => {
-            if (!cancelledDuringScan) this.reportStage(requestId, { stage: 'importing', total: fresh.length });
-          },
-          requestId,
-        );
-        this.reportStage(requestId, { stage: 'finalizing' });
-        const summary = { ...result, duplicates: result.duplicates + existing, retained: result.retained + existing };
-        if (summary.photoIds.length > 0) {
-          this.events.imported(summary.photoIds);
-        }
-        return cancelledDuringScan ? { ...summary, cancelledDuringScan: true } : summary;
-      } finally {
-        this.controller = null;
+    return this.runBatch(requestId, async (signal) => {
+      const { files } = await scan((progress) => this.reportChecking(requestId, progress), signal);
+      const cancelledDuringScan = signal.aborted;
+      const fresh = files
+        .filter((file) => file.isNew)
+        .map(({ path: filePath, fileName, kind, sidecars }) => ({
+          path: filePath,
+          fileName,
+          kind,
+          ...(sidecars.length === 0 ? {} : { sidecars }),
+        }));
+      this.assertMoveOutsideLibrary(fresh, mode);
+      const existing = files.length - fresh.length;
+      const result = await this.engine.importFiles(
+        fresh,
+        mode,
+        source,
+        signal,
+        undefined,
+        () => {
+          if (!cancelledDuringScan) this.reportStage(requestId, { stage: 'importing', total: fresh.length });
+        },
+        this.runProgress(requestId),
+      );
+      const summary = { ...result, duplicates: result.duplicates + existing, retained: result.retained + existing };
+      if (summary.photoIds.length > 0) {
+        this.events.imported(summary.photoIds);
       }
+      return cancelledDuringScan ? { ...summary, cancelledDuringScan: true } : summary;
     });
   }
 
@@ -349,50 +372,48 @@ export class ImportService {
   async runGoogleDrive(selectionId: string, requestId?: string): Promise<ImportRunSummary> {
     const selection = this.googleSelections.get(selectionId);
     if (selection === undefined) throw new Error('Google Drive import selection is unavailable');
-    this.googleSelections.delete(selectionId);
-    return this.serialize(async () => {
-      const controller = new AbortController();
-      this.controller = controller;
-      try {
-        const { files } = await scanCandidates(
-          selection.files,
-          { hasContentHash: (hash) => this.repo.hasContentHash(hash) },
-          (progress) => this.reportChecking(requestId, progress),
-          controller.signal,
-        );
-        const cancelledDuringScan = controller.signal.aborted;
-        const fresh = files
-          .filter((file) => file.isNew)
-          .map(({ path: filePath, fileName, kind, sidecars }) => ({
-            path: filePath,
-            fileName,
-            kind,
-            ...(sidecars.length === 0 ? {} : { sidecars }),
-          }));
-        const summary = await this.engine.importFiles(
-          fresh,
-          'copy',
-          'Google Drive',
-          controller.signal,
-          selection.rootPath ?? undefined,
-          () => {
-            if (!cancelledDuringScan) this.reportStage(requestId, { stage: 'importing', total: fresh.length });
-          },
-          requestId,
-        );
-        this.reportStage(requestId, { stage: 'finalizing' });
-        if (summary.photoIds.length > 0) this.events.imported(summary.photoIds);
-        return cancelledDuringScan ? { ...summary, cancelledDuringScan: true } : summary;
-      } finally {
-        this.controller = null;
-      }
+    const work = this.runBatch<ImportRunSummary>(requestId, async (signal) => {
+      const { files } = await scanCandidates(
+        selection.files,
+        { hasContentHash: (hash) => this.repo.hasContentHash(hash) },
+        (progress) => this.reportChecking(requestId, progress),
+        signal,
+      );
+      const cancelledDuringScan = signal.aborted;
+      const fresh = files
+        .filter((file) => file.isNew)
+        .map(({ path: filePath, fileName, kind, sidecars }) => ({
+          path: filePath,
+          fileName,
+          kind,
+          ...(sidecars.length === 0 ? {} : { sidecars }),
+        }));
+      const summary = await this.engine.importFiles(
+        fresh,
+        'copy',
+        'Google Drive',
+        signal,
+        selection.rootPath ?? undefined,
+        () => {
+          if (!cancelledDuringScan) this.reportStage(requestId, { stage: 'importing', total: fresh.length });
+        },
+        this.runProgress(requestId),
+      );
+      if (summary.photoIds.length > 0) this.events.imported(summary.photoIds);
+      return cancelledDuringScan ? { ...summary, cancelledDuringScan: true } : summary;
     });
+    this.googleSelections.delete(selectionId);
+    return work;
   }
 
   /** Cancel semantics (#88): the engine finishes the file in flight, keeps
    * everything completed, and finalizes the rest as cancelled. */
-  cancel(): void {
-    this.controller?.abort();
+  cancel(requestId?: string): boolean {
+    const request = requestId === undefined ? undefined : this.requests.get(requestId);
+    const controller = requestId === undefined ? this.controller : request?.controller;
+    if (controller == null || request?.finalizing === true) return false;
+    controller.abort();
+    return true;
   }
 
   busy(): boolean {

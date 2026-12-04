@@ -681,7 +681,7 @@ export const channels = {
     importRunSummarySchema,
   ),
   // Cancel semantics (#88): finish the file in flight, keep completed.
-  importCancel: defineChannel('import:cancel', z.object({}), z.object({})),
+  importCancel: defineChannel('import:cancel', z.object({ requestId: importRequestId }), z.object({ accepted: z.boolean() })),
   // Recovery key (#240, ADR-0008): fingerprint + password-encrypted
   // backup/import of the library master key.
   keysStatus: defineChannel('keys:status', z.object({}), z.object({ fingerprint: z.string() })),
