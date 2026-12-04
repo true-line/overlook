@@ -1,5 +1,11 @@
 # photos
 
+## 0.79.2
+
+### Patch Changes
+
+- 975116a: Fix a stall after large Move imports finish copying and generating thumbnails by reducing the work needed to record Undo history.
+
 ## 0.79.1
 
 ### Patch Changes
