@@ -101,7 +101,7 @@ void Trace(const char* phase, NSUInteger attempt, NSEvent* event = nil, NSDragOp
 
 - (NSDragOperation)draggingSession:(NSDraggingSession*)session
     sourceOperationMaskForDraggingContext:(NSDraggingContext)context {
-  return context == NSDraggingContextWithinApplication ? NSDragOperationCopy : NSDragOperationNone;
+  return NSDragOperationNone;
 }
 
 - (void)draggingSession:(NSDraggingSession*)session willBeginAtPoint:(NSPoint)screenPoint {

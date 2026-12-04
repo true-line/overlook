@@ -73,8 +73,11 @@ Do not flip production `enabled: false` to exercise the materializer tests.
 
 ### Run the signed initiation probe
 
-Use the macOS artifact built by the Package workflow for the reviewed probe
-commit. Unzip it to a separate directory. From the directory containing
+Run the Package workflow for the reviewed commit with `native_drag_probe`
+enabled. The signed `overlook-macos-drag-probe` artifact includes the probe.
+Ordinary packages
+exclude the native probe entry point and reject its launch flag.
+Unzip the macOS artifact to a separate directory. From the directory containing
 `Overlook.app`, verify the signature and launch the probe.
 
 ```sh

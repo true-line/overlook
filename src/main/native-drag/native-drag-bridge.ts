@@ -54,8 +54,13 @@ function loadNativeBinding(): NativeBinding {
 }
 
 /** Main-process-only entry for the signed synthetic probe. */
-export function installNativeDragInitiationProbe(windowHandle: Buffer): boolean {
-  return loadNativeBinding().installInitiationProbe?.(OVERLOOK_MAC_BUNDLE_ID, windowHandle) === true;
+export function installNativeDragInitiationProbe(windowHandle: Buffer, loadBinding: () => unknown = loadNativeBinding): boolean {
+  const loaded = loadBinding();
+  if (typeof loaded !== 'object' || loaded === null) return false;
+  const binding = loaded as Pick<NativeBinding, 'installInitiationProbe'>;
+  return (
+    typeof binding.installInitiationProbe === 'function' && binding.installInitiationProbe(OVERLOOK_MAC_BUNDLE_ID, windowHandle) === true
+  );
 }
 
 function validBinding(value: unknown): value is NativeBinding {

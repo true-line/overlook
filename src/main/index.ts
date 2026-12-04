@@ -94,8 +94,8 @@ const productionInterop = createProductionInteropAppRuntime({
   imports: () => getImportService() && importRuntime,
   imported: () => scheduleAutoBackup(),
 });
-const isolatedStartup = productionInterop.headlessRequested || nativeDragProbe;
-const externalOpen = registerStartupIntake(isolatedStartup, userDataOverride);
+const startupMode = nativeDragProbe !== undefined ? 'drag-probe' : productionInterop.headlessRequested ? 'headless' : 'desktop';
+const externalOpen = registerStartupIntake(startupMode, userDataOverride);
 
 // Lazy bootstrap: no keychain or database access before the renderer's first library call.
 let libraryService: LibraryService | undefined, releaseLibraryLock: (() => void) | undefined;
@@ -763,7 +763,7 @@ function getRestoreRuntime(): RestoreRuntime {
 }
 
 void externalOpen.whenReady().then(async () => {
-  if (nativeDragProbe) return runNativeDragInitiationProbe();
+  if (nativeDragProbe !== undefined) return runNativeDragInitiationProbe(nativeDragProbe);
   if (await productionInterop.runHeadless()) return;
   if (await exitForReleaseSmokeIfRequested(app)) return;
   await productionInterop.startDesktop();
@@ -869,7 +869,7 @@ void externalOpen.whenReady().then(async () => {
   externalOpen.finishBootstrap();
 });
 
-if (!isolatedStartup) {
+if (startupMode === 'desktop') {
   registerWindowAllClosedQuit();
   registerQuitTeardown({
     isLibraryOpen: () => libraryService !== undefined,

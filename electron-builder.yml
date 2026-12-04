@@ -41,6 +41,8 @@ files:
   - '!node_modules/@overlook/touch-id/icloud_drive.mm'
   - '!node_modules/@overlook/touch-id/raw_preview.mm'
   - '!node_modules/@overlook/touch-id/native_drag.mm'
+  - '!node_modules/@overlook/touch-id/drag_initiation_probe.h'
+  - '!node_modules/@overlook/touch-id/drag_initiation_probe.mm'
   - '!node_modules/@overlook/touch-id/photokit.mm'
   - '!node_modules/@overlook/touch-id/file_provider.mm'
   - '!node_modules/@overlook/touch-id/library_master.mm'

@@ -18,6 +18,11 @@ name: Package
 
 on:
   workflow_dispatch:
+    inputs:
+      native_drag_probe:
+        description: 'Build the isolated signed macOS drag initiation probe (#1028)'
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       # Build a specific ref (the Release workflow pins builds to the tag even
@@ -83,6 +88,8 @@ jobs:
             win-arch: arm64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
+    env:
+      OVERLOOK_NATIVE_DRAG_PROBE: ${{ matrix.os == 'macos-latest' && inputs.native_drag_probe == true && '1' || '0' }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -211,6 +218,10 @@ jobs:
           AZURE_CLIENT_SECRET: ${{ runner.os == 'Windows' && secrets.AZURE_CLIENT_SECRET || '' }}
           WIN_ARCH: ${{ matrix.win-arch }}
         run: |
+          if [ "$OVERLOOK_NATIVE_DRAG_PROBE" = 1 ] && [ -z "$CSC_LINK" ]; then
+            echo "::error::The macOS drag initiation probe requires Developer ID signing."
+            exit 1
+          fi
           if [ "$RUNNER_OS" = "macOS" ] && [ -n "$CSC_LINK" ]; then
             # electron-builder's notarytool integration wants APPLE_API_KEY as
             # a path to the .p8; the secret holds its base64-encoded contents.
@@ -246,6 +257,10 @@ jobs:
             fi
             codesign --verify --deep --strict --verbose=2 "$app"
             spctl --assess --type execute --verbose=2 "$app"
+            if [ "$OVERLOOK_NATIVE_DRAG_PROBE" = 1 ]; then
+              binding="$app/Contents/Resources/app.asar.unpacked/node_modules/@overlook/touch-id/drag.cjs"
+              node -e 'const assert = require("node:assert/strict"); const { resolve } = require("node:path"); assert.equal(typeof require(resolve(process.argv[1])).installInitiationProbe, "function");' "$binding"
+            fi
             archive=$(find release -maxdepth 1 -name '*-mac.zip' | head -1)
             node scripts/verify-macos-app-launch.mjs "$archive"
           elif [ "$RUNNER_OS" = "Windows" ]; then
@@ -375,8 +390,9 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           # Architecture-qualified name on Windows so the x64 and arm64 legs
-          # upload to distinct artifacts (#683); macOS keeps its os-named one.
-          name: overlook-${{ matrix.win-arch != '' && format('windows-{0}', matrix.win-arch) || matrix.os }}
+          # upload to distinct artifacts (#683). Label the opt-in probe so
+          # testers can distinguish it from an ordinary macOS package.
+          name: overlook-${{ env.OVERLOOK_NATIVE_DRAG_PROBE == '1' && 'macos-drag-probe' || matrix.win-arch != '' && format('windows-{0}', matrix.win-arch) || matrix.os }}
           path: |
             release/*.dmg
             release/*.zip

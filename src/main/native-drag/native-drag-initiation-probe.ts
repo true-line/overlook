@@ -1,12 +1,9 @@
 import { createHash } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { app, BrowserWindow } from 'electron';
 
 import { installNativeDragInitiationProbe } from './native-drag-bridge.js';
+import type { NativeDragProbeProfile } from './native-drag-probe-profile.js';
 
-const PROBE_ARGUMENT = '--overlook-native-drag-probe';
 const TRACE_PREFIX = 'overlook-drag-probe:';
 const CHROMIUM_PHASES = new Set(['click', 'dragstart', 'dragend']);
 
@@ -47,33 +44,23 @@ function probePage(): string {
   return `data:text/html;charset=utf-8,${encodeURIComponent(html)}`;
 }
 
-export function nativeDragProbeProfileIfRequested(): string | undefined {
-  if (!process.argv.includes(PROBE_ARGUMENT)) return undefined;
-  if (process.platform !== 'darwin' || !app.isPackaged) {
-    throw new Error('The native drag initiation probe requires a signed, packaged macOS build.');
-  }
-  const profile = mkdtempSync(join(tmpdir(), 'overlook-native-drag-probe-'));
-  app.once('quit', () => rmSync(profile, { recursive: true, force: true }));
-  return profile;
-}
-
-export async function runNativeDragInitiationProbe(): Promise<void> {
-  const probe = new BrowserWindow({
-    title: 'Overlook drag initiation probe',
-    width: 680,
-    height: 420,
-    useContentSize: true,
-    resizable: false,
-    show: false,
-    webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
-  });
-  probe.on('closed', () => app.quit());
-  probe.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  probe.webContents.on('will-navigate', (event) => event.preventDefault());
-  probe.webContents.on('console-message', ({ message }) => {
-    if (CHROMIUM_PHASES.has(message)) console.log(TRACE_PREFIX + JSON.stringify({ layer: 'chromium', phase: message }));
-  });
+export async function runNativeDragInitiationProbe(profile: NativeDragProbeProfile): Promise<void> {
   try {
+    const probe = new BrowserWindow({
+      title: 'Overlook drag initiation probe',
+      width: 680,
+      height: 420,
+      useContentSize: true,
+      resizable: false,
+      show: false,
+      webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
+    });
+    probe.on('closed', () => app.quit());
+    probe.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    probe.webContents.on('will-navigate', (event) => event.preventDefault());
+    probe.webContents.on('console-message', ({ message }) => {
+      if (CHROMIUM_PHASES.has(message)) console.log(TRACE_PREFIX + JSON.stringify({ layer: 'chromium', phase: message }));
+    });
     await probe.loadURL(probePage());
     if (!installNativeDragInitiationProbe(probe.getNativeWindowHandle())) {
       throw new Error('The signed AppKit drag surface could not be installed.');
@@ -91,6 +78,10 @@ export async function runNativeDragInitiationProbe(): Promise<void> {
     probe.show();
   } catch (error) {
     console.error(TRACE_PREFIX + JSON.stringify({ layer: 'electron', phase: 'error', error: String(error) }));
-    app.exit(1);
+    try {
+      profile.dispose();
+    } finally {
+      app.exit(1);
+    }
   }
 }

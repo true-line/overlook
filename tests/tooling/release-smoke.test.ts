@@ -205,8 +205,8 @@ describe('packaged release launch smoke (#357)', () => {
     const entrypoint = readFileSync(join(process.cwd(), 'src/main/index.ts'), 'utf8');
 
     assert.match(runtime, /headlessRequested:\s*[\s\S]*?RELEASE_IMPORT_SMOKE_ARGUMENT/u);
-    assert.match(entrypoint, /productionInterop\.headlessRequested\s*\?\s*createHeadlessExternalOpenRuntime\(\)/u);
-    assert.match(entrypoint, /if \(!productionInterop\.headlessRequested\) \{\s*registerSingleInstance\(\)/u);
+    assert.match(entrypoint, /productionInterop\.headlessRequested\s*\?\s*'headless'/u);
+    assert.match(entrypoint, /registerStartupIntake\(startupMode, userDataOverride\)/u);
   });
 
   test('accepts one fixed launch flag with validated inherited smoke paths', async () => {

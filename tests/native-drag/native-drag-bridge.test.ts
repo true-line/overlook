@@ -4,8 +4,30 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
 
-import { createNativeDragBridge } from '../../src/main/native-drag/native-drag-bridge.js';
+import { createNativeDragBridge, installNativeDragInitiationProbe } from '../../src/main/native-drag/native-drag-bridge.js';
 import { TestNativeDragBridge } from '../../src/main/native-drag/test-native-drag-bridge.js';
+
+test('probe installation requires the opt-in binding and an explicit success result', () => {
+  const handle = Buffer.alloc(8);
+  assert.equal(
+    installNativeDragInitiationProbe(handle, () => ({})),
+    false,
+  );
+  assert.equal(
+    installNativeDragInitiationProbe(handle, () => ({ installInitiationProbe: () => 'started' })),
+    false,
+  );
+  assert.equal(
+    installNativeDragInitiationProbe(handle, () => ({
+      installInitiationProbe: (bundleId: string, receivedHandle: Buffer) => {
+        assert.equal(bundleId, 'com.zts1.overlook');
+        assert.equal(receivedHandle, handle);
+        return true;
+      },
+    })),
+    true,
+  );
+});
 
 describe('native macOS file-promise bridge (#796/#1027)', () => {
   test('retains the dormant NSFilePromiseProvider custody contract for a safe redesign', () => {

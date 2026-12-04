@@ -12,7 +12,9 @@
 #include <utility>
 #include <vector>
 
+#ifdef OVERLOOK_NATIVE_DRAG_PROBE
 #include "drag_initiation_probe.h"
+#endif
 
 namespace {
 
@@ -190,6 +192,7 @@ Napi::Value Status(const Napi::CallbackInfo& info) {
   return Napi::Boolean::New(info.Env(), HasTrustedSignature(info[0].As<Napi::String>().Utf8Value()));
 }
 
+#ifdef OVERLOOK_NATIVE_DRAG_PROBE
 Napi::Value InstallInitiationProbe(const Napi::CallbackInfo& info) {
   Napi::Env env = info.Env();
   if (!NSThread.isMainThread || info.Length() != 2 || !info[0].IsString() || !info[1].IsBuffer()) {
@@ -206,6 +209,7 @@ Napi::Value InstallInitiationProbe(const Napi::CallbackInfo& info) {
     return Napi::Boolean::New(env, false);
   }
 }
+#endif
 
 Napi::Value StartDrag(const Napi::CallbackInfo& info) {
   Napi::Env env = info.Env();
@@ -322,7 +326,9 @@ void Cleanup(void*) {
 Napi::Object Init(Napi::Env env, Napi::Object exports) {
   napi_add_env_cleanup_hook(env, Cleanup, nullptr);
   exports.Set("status", Napi::Function::New(env, Status));
+#ifdef OVERLOOK_NATIVE_DRAG_PROBE
   exports.Set("installInitiationProbe", Napi::Function::New(env, InstallInitiationProbe));
+#endif
   exports.Set("startDrag", Napi::Function::New(env, StartDrag));
   exports.Set("complete", Napi::Function::New(env, Complete));
   exports.Set("cancelAll", Napi::Function::New(env, CancelAll));

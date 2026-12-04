@@ -3,8 +3,13 @@ declare const __OVERLOOK_GOOGLE_DRIVE_CLIENT_SECRET__: string;
 declare const __OVERLOOK_PCLOUD_ENABLED__: string;
 declare const __OVERLOOK_PCLOUD_CLIENT_ID__: string;
 declare const __OVERLOOK_IMAGE_TRAIL_EXTENSION_ID__: string;
+declare const __OVERLOOK_NATIVE_DRAG_PROBE__: boolean;
 
 const CHROMIUM_EXTENSION_ID = /^[a-p]{32}$/u;
+
+export function nativeDragProbeIncluded(): boolean {
+  return typeof __OVERLOOK_NATIVE_DRAG_PROBE__ === 'boolean' && __OVERLOOK_NATIVE_DRAG_PROBE__;
+}
 
 /** OAuth desktop client IDs are public identifiers, not secrets. The build
  * embeds the owner-supplied ID; an empty build keeps Drive visible but
