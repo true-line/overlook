@@ -17,6 +17,7 @@ export interface ImportApplicationRuntimeOptions {
 export function createImportApplicationRuntime(options: ImportApplicationRuntimeOptions): ImportRuntime {
   const repo = new PhotosRepository(options.parts.db);
   const emitScanProgress = createEmitter(events.scanProgress, options.broadcast);
+  const emitStageProgress = createEmitter(events.importStageProgress, options.broadcast);
   const emitCopyProgress = createEmitter(events.importCopyProgress, options.broadcast);
   const emitThumbProgress = createEmitter(events.importThumbProgress, options.broadcast);
   const emitPending = createEmitter(events.pendingCountChanged, options.broadcast);
@@ -33,8 +34,9 @@ export function createImportApplicationRuntime(options: ImportApplicationRuntime
     resolveKey: options.parts.keyStore.resolver(),
     events: {
       scanProgress: (scanPath, progress) => emitScanProgress({ path: scanPath, ...progress }),
-      copyProgress: (done, total) => emitCopyProgress({ done, total }),
-      thumbProgress: (done, total) => emitThumbProgress({ done, total }),
+      stageProgress: (requestId, progress) => emitStageProgress({ requestId, progress }),
+      copyProgress: (done, total, requestId) => emitCopyProgress({ done, total, requestId }),
+      thumbProgress: (done, total, requestId) => emitThumbProgress({ done, total, requestId }),
       imported: (photoIds) => {
         const pending = repo.stats().pending;
         emitPending({ count: pending });

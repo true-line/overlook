@@ -5,13 +5,21 @@ import { Button } from '../components/Button';
 import { Checkbox } from '../components/Checkbox';
 import { Dialog } from '../components/Dialog';
 import { Icon } from '../components/Icon';
-import { ProgressBar } from '../components/ProgressBar';
 import { Segmented } from '../components/Segmented';
 import { Switch } from '../components/Switch';
 import { useFormats } from '../i18n/use-formats.js';
 import { useAnnouncer } from '../components/LiveAnnouncer';
 import { CopyableValue } from '../components/CopyableValue';
 import { PhotoKitImportSource, type PhotoKitState } from './PhotoKitImportSource.js';
+import {
+  ImportActivity,
+  ImportFileProgress,
+  ImportResult,
+  ImportScanError,
+  useImportStageProgress,
+  type ImportFileCount,
+  type ImportRunResult,
+} from './ImportProgress.js';
 
 import './import.css';
 
@@ -33,10 +41,6 @@ const messages = defineMessages({
   moveConsent: {
     id: 'import.move.consent',
     defaultMessage: 'I understand verified source files will be deleted and unverified files will be retained.',
-  },
-  moveComplete: {
-    id: 'import.move.complete',
-    defaultMessage: '{moved} moved · {retained} retained after encrypted custody verification.',
   },
   copySourcePath: { id: 'import.copy.sourcePath', defaultMessage: 'import source path' },
 });
@@ -76,16 +80,19 @@ function unmatchedCompanionNote(summary: ScanSummary, formatCount: (value: numbe
 }
 
 type SdState =
+  | { readonly status: 'discovering' }
   | { readonly status: 'scanning' }
   | { readonly status: 'none' }
+  | { readonly status: 'error' }
   | { readonly status: 'ready'; readonly path: string; readonly label: string; readonly summary: ScanSummary };
 
 type FolderState =
   | { readonly status: 'empty' }
+  | { readonly status: 'error' }
   | { readonly status: 'scanning'; readonly path: string }
   | { readonly status: 'ready'; readonly path: string; readonly summary: ScanSummary };
 
-type DropState = { readonly status: 'scanning' } | { readonly status: 'ready'; readonly summary: ScanSummary };
+type DropState = { readonly status: 'scanning' | 'error' } | { readonly status: 'ready'; readonly summary: ScanSummary };
 
 type GoogleDriveState =
   | { readonly status: 'empty' }
@@ -127,20 +134,16 @@ export interface ImportDialogProps {
 
 type Phase = 'options' | 'running' | 'done';
 
-interface Bar {
-  readonly done: number;
-  readonly total: number;
-}
-
 export function ImportDialog({ open, dropped, onClose, onDone, onRejectedDrop, onComplete }: ImportDialogProps): ReactElement | null {
   const intl = useIntl();
   const { announce } = useAnnouncer();
   const { formatBytes, formatCount } = useFormats();
+  const { begin: beginProgress, clear: clearProgress, currentRequest, isCurrent: isCurrentProgress, progress } = useImportStageProgress();
   const [phase, setPhase] = useState<Phase>('options');
   const [mode, setMode] = useState<'copy' | 'move'>('copy');
   const [moveConfirmed, setMoveConfirmed] = useState(false);
   const [source, setSource] = useState<ImportSourceKind>(dropped === null ? 'sd' : 'drop');
-  const [sd, setSd] = useState<SdState>({ status: 'scanning' });
+  const [sd, setSd] = useState<SdState>({ status: 'discovering' });
   const [folder, setFolder] = useState<FolderState>({ status: 'empty' });
   const [drop, setDrop] = useState<DropState>({ status: 'scanning' });
   const [googleDrive, setGoogleDrive] = useState<GoogleDriveState>({ status: 'empty' });
@@ -154,7 +157,7 @@ export function ImportDialog({ open, dropped, onClose, onDone, onRejectedDrop, o
   const [seenDropped, setSeenDropped] = useState(dropped);
   if (dropped !== seenDropped) {
     setSeenDropped(dropped);
-    if (dropped !== null) {
+    if (dropped !== null && phase === 'options') {
       setSource('drop');
       setDrop({ status: 'scanning' });
       setMoveConfirmed(false);
@@ -181,27 +184,27 @@ export function ImportDialog({ open, dropped, onClose, onDone, onRejectedDrop, o
     void window.overlook.import
       .listSources()
       .then(async ({ sources }) => {
+        if (stale) return;
         const volume = sources.find((candidate) => candidate.kind === 'volume');
         if (volume === undefined) {
-          if (!stale) {
-            setSd({ status: 'none' });
-          }
+          setSd({ status: 'none' });
           return;
         }
-        const summary = await window.overlook.import.scanSource({ path: volume.path });
+        setSd({ status: 'scanning' });
+        const summary = await window.overlook.import.scanSource({ path: volume.path, requestId: beginProgress('sd') });
         if (!stale) {
           setSd({ status: 'ready', path: volume.path, label: volume.label, summary });
         }
       })
       .catch(() => {
         if (!stale) {
-          setSd({ status: 'none' });
+          setSd({ status: 'error' });
         }
       });
     return () => {
       stale = true;
     };
-  }, []);
+  }, [beginProgress]);
 
   // Dropped files (#237): scanned through the same allowlist + NEW dedupe.
   useEffect(() => {
@@ -210,7 +213,7 @@ export function ImportDialog({ open, dropped, onClose, onDone, onRejectedDrop, o
     }
     let stale = false;
     void window.overlook.import
-      .scanFiles({ paths: [...dropped] })
+      .scanFiles({ paths: [...dropped], requestId: beginProgress('drop') })
       .then((summary) => {
         if (!stale) {
           if (summary.total === 0) {
@@ -222,32 +225,36 @@ export function ImportDialog({ open, dropped, onClose, onDone, onRejectedDrop, o
       })
       .catch(() => {
         if (!stale) {
-          setDrop({
-            status: 'ready',
-            summary: { total: 0, newCount: 0, newBytes: 0, newRaw: 0, newJpg: 0, newSidecars: 0, unmatchedCompanions: 0 },
-          });
+          setDrop({ status: 'error' });
         }
       });
     return () => {
       stale = true;
     };
-  }, [dropped, onRejectedDrop]);
+  }, [beginProgress, dropped, onRejectedDrop]);
 
   const chooseFolder = (): void => {
     setMoveConfirmed(false);
     void window.overlook.import
       .pickFolder()
-      .then(async ({ path }) => {
+      .then(({ path }) => {
         if (path === null) {
           return;
         }
         setMoveConfirmed(false);
         setFolder({ status: 'scanning', path });
-        const summary = await window.overlook.import.scanSource({ path });
-        setFolder({ status: 'ready', path, summary });
+        const requestId = beginProgress('folder');
+        void window.overlook.import.scanSource({ path, requestId }).then(
+          (summary) => {
+            if (isCurrentProgress('folder', requestId)) setFolder({ status: 'ready', path, summary });
+          },
+          () => {
+            if (isCurrentProgress('folder', requestId)) setFolder({ status: 'error' });
+          },
+        );
       })
       .catch(() => {
-        setFolder({ status: 'empty' });
+        setFolder({ status: 'error' });
       });
   };
 
@@ -326,33 +333,29 @@ export function ImportDialog({ open, dropped, onClose, onDone, onRejectedDrop, o
     };
   }, [googleDrive]);
 
-  const [copyBar, setCopyBar] = useState<Bar>({ done: 0, total: 0 });
-  const [thumbBar, setThumbBar] = useState<Bar>({ done: 0, total: 0 });
-  const [imported, setImported] = useState(0);
-  const [sidecars, setSidecars] = useState(0);
-  const [moved, setMoved] = useState(0);
-  const [retained, setRetained] = useState(0);
-  const [duplicates, setDuplicates] = useState(0);
-  const [failed, setFailed] = useState(0);
-  const [runError, setRunError] = useState(false);
-  const [cancelled, setCancelled] = useState(0);
+  const [copyBar, setCopyBar] = useState<ImportFileCount>({ done: 0, total: 0 });
+  const [thumbBar, setThumbBar] = useState<ImportFileCount>({ done: 0, total: 0 });
+  const [result, setResult] = useState<ImportRunResult | 'error' | null>(null);
+  const [cancelling, setCancelling] = useState(false);
   const [cleanCount, setCleanCount] = useState<number | null>(null);
 
   useEffect(() => {
     if (phase !== 'running') {
       return;
     }
+    const isActive = (requestId: string | undefined): boolean =>
+      requestId === undefined ? source === 'apple-photos' : isCurrentProgress('run', requestId);
     const offCopy = window.overlook.import.onCopyProgress((payload) => {
-      setCopyBar(payload);
+      if (isActive(payload.requestId)) setCopyBar(payload);
     });
     const offThumb = window.overlook.import.onThumbProgress((payload) => {
-      setThumbBar(payload);
+      if (isActive(payload.requestId)) setThumbBar(payload);
     });
     return () => {
       offCopy();
       offThumb();
     };
-  }, [phase]);
+  }, [isCurrentProgress, phase, source]);
 
   const copyQuarter = copyBar.total === 0 ? -1 : Math.floor((copyBar.done / copyBar.total) * 4);
   const thumbQuarter = thumbBar.total === 0 ? -1 : Math.floor((thumbBar.done / thumbBar.total) * 4);
@@ -380,15 +383,8 @@ export function ImportDialog({ open, dropped, onClose, onDone, onRejectedDrop, o
   useEffect(() => {
     if (previousSdStatus.current === sd.status) return;
     previousSdStatus.current = sd.status;
-    announce(
-      sd.status === 'ready'
-        ? `SD card detected: ${sd.label}`
-        : sd.status === 'none'
-          ? 'SD card status: no card detected'
-          : 'Looking for cards',
-      'polite',
-      'sd-card-status',
-    );
+    if (sd.status === 'ready') announce(`SD card detected: ${sd.label}`, 'polite', 'sd-card-status');
+    if (sd.status === 'none') announce('SD card status: no card detected', 'polite', 'sd-card-status');
   }, [announce, sd]);
 
   if (!open) {
@@ -429,6 +425,7 @@ export function ImportDialog({ open, dropped, onClose, onDone, onRejectedDrop, o
               : null;
   const total = activeSummary?.newCount ?? 0;
   const available = activeSummary !== null && total > 0;
+  const processingTotal = progress.run?.stage === 'importing' ? progress.run.total : 0;
 
   const close = (showRecent: boolean): void => {
     googlePickRequestRef.current += 1;
@@ -443,10 +440,28 @@ export function ImportDialog({ open, dropped, onClose, onDone, onRejectedDrop, o
     onClose();
   };
 
+  const cancelRun = (): void => {
+    if (source === 'apple-photos') {
+      setCancelling(true);
+      void window.overlook.photoKit.cancel().catch(() => setCancelling(false));
+      return;
+    }
+    const requestId = currentRequest('run');
+    if (requestId === undefined) return;
+    void window.overlook.import.cancel({ requestId }).then(
+      ({ accepted }) => {
+        if (accepted && isCurrentProgress('run', requestId)) setCancelling(true);
+      },
+      () => undefined,
+    );
+  };
+
   const start = (): void => {
+    const requestId = beginProgress('run');
     setPhase('running');
-    setCopyBar({ done: 0, total });
-    setThumbBar({ done: 0, total });
+    setCopyBar({ done: 0, total: 0 });
+    setThumbBar({ done: 0, total: 0 });
+    setCancelling(false);
     const run =
       source === 'apple-photos'
         ? photoKit.status === 'ready'
@@ -454,13 +469,14 @@ export function ImportDialog({ open, dropped, onClose, onDone, onRejectedDrop, o
           : Promise.reject(new Error('Apple Photos review is unavailable'))
         : source === 'google-drive'
           ? googleDrive.status === 'ready'
-            ? window.overlook.import.runGoogleDrive({ selectionId: googleDrive.selectionId })
+            ? window.overlook.import.runGoogleDrive({ selectionId: googleDrive.selectionId, requestId })
             : Promise.reject(new Error('Google Drive selection is unavailable'))
           : source === 'drop'
-            ? window.overlook.import.run({ files: [...(dropped ?? [])], mode: importMode })
+            ? window.overlook.import.run({ files: [...(dropped ?? [])], mode: importMode, requestId })
             : window.overlook.import.run({
                 path: source === 'sd' ? (sd.status === 'ready' ? sd.path : '') : folder.status === 'ready' ? folder.path : '',
                 mode: importMode,
+                requestId,
               });
     void run
       .then((summary) => {
@@ -469,14 +485,9 @@ export function ImportDialog({ open, dropped, onClose, onDone, onRejectedDrop, o
           announce('Move import cancelled. Source files were left untouched.');
           return;
         }
-        setImported(summary.imported);
-        setSidecars(summary.sidecars);
-        setMoved(summary.moved);
-        setRetained(summary.retained);
-        setDuplicates(summary.duplicates);
-        setFailed(summary.failed);
-        setCancelled(summary.cancelled);
+        setResult(summary);
         setPhase('done');
+        if ('cancelledDuringScan' in summary && summary.cancelledDuringScan === true) return;
         if (summary.failed > 0) {
           announce(`Import finished with ${formatCount(summary.failed)} ${summary.failed === 1 ? 'failure' : 'failures'}`, 'assertive');
         } else if (summary.cancelled > 0) {
@@ -488,16 +499,13 @@ export function ImportDialog({ open, dropped, onClose, onDone, onRejectedDrop, o
             `Import complete: ${formatCount(summary.imported)} ${summary.imported === 1 ? 'photo' : 'photos'} imported and encrypted`,
           );
         }
-        if (summary.failed === 0 && summary.cancelled === 0 && (importMode === 'copy' || summary.retained === 0)) {
+        if (summary.imported > 0 && summary.failed === 0 && summary.cancelled === 0 && (importMode === 'copy' || summary.retained === 0)) {
           setCleanCount(summary.imported);
         }
       })
       .catch(() => {
-        // The run itself died (source vanished mid-scan): nothing on the
-        // card was deleted (Move cleanup only follows verification).
-        setRunError(true);
+        setResult('error');
         setPhase('done');
-        announce('Import failed. Source files were left untouched.', 'assertive');
       });
   };
 
@@ -530,16 +538,7 @@ export function ImportDialog({ open, dropped, onClose, onDone, onRejectedDrop, o
             </Button>
           </>
         ) : phase === 'running' ? (
-          <Button
-            variant="ghost"
-            onClick={() => {
-              // Cancel semantics (#88): the engine finishes the file in
-              // flight and keeps everything completed; the run's own
-              // resolution moves us to the done summary.
-              if (source === 'apple-photos') void window.overlook.photoKit.cancel();
-              else void window.overlook.import.cancel({});
-            }}
-          >
+          <Button variant="ghost" disabled={cancelling || progress.run?.stage === 'finalizing'} onClick={cancelRun}>
             Cancel
           </Button>
         ) : phase === 'done' ? (
@@ -648,11 +647,13 @@ export function ImportDialog({ open, dropped, onClose, onDone, onRejectedDrop, o
                   )}
                 </div>
               </div>
+            ) : drop.status === 'error' ? (
+              <ImportScanError />
             ) : (
               <div className="ovl-import__card">
                 <Icon name="image" size={16} />
                 <div className="ovl-import__cardText">
-                  <div className="ovl-import__cardMeta prose-note">Scanning dropped files…</div>
+                  <ImportActivity progress={progress.drop} />
                 </div>
               </div>
             )
@@ -668,11 +669,17 @@ export function ImportDialog({ open, dropped, onClose, onDone, onRejectedDrop, o
                   )}
                 </div>
               </div>
-            ) : sd.status === 'scanning' ? (
+            ) : sd.status === 'error' ? (
+              <ImportScanError />
+            ) : sd.status === 'scanning' || sd.status === 'discovering' ? (
               <div className="ovl-import__card">
                 <Icon name="hard-drive" size={16} />
                 <div className="ovl-import__cardText">
-                  <div className="ovl-import__cardMeta prose-note">Looking for cards…</div>
+                  {sd.status === 'scanning' ? (
+                    <ImportActivity progress={progress.sd} />
+                  ) : (
+                    <div className="ovl-import__cardMeta prose-note">Looking for cards…</div>
+                  )}
                 </div>
               </div>
             ) : (
@@ -705,9 +712,11 @@ export function ImportDialog({ open, dropped, onClose, onDone, onRejectedDrop, o
                   className="ovl-import__cardPathValue"
                   textClassName="ovl-import__cardPath"
                 />
-                <div className="ovl-import__cardMeta mono-data">
-                  {folder.status === 'ready' ? summaryDetail(folder.summary, formatCount, formatBytes) : 'Scanning…'}
-                </div>
+                {folder.status === 'ready' ? (
+                  <div className="ovl-import__cardMeta mono-data">{summaryDetail(folder.summary, formatCount, formatBytes)}</div>
+                ) : (
+                  <ImportActivity progress={progress.folder} />
+                )}
                 {folder.status === 'ready' && unmatchedCompanionNote(folder.summary, formatCount) !== null ? (
                   <div className="ovl-import__cardMeta prose-note">{unmatchedCompanionNote(folder.summary, formatCount)}</div>
                 ) : null}
@@ -717,6 +726,7 @@ export function ImportDialog({ open, dropped, onClose, onDone, onRejectedDrop, o
                 className="ovl-import__clear"
                 aria-label="Clear folder"
                 onClick={() => {
+                  clearProgress('folder');
                   setFolder({ status: 'empty' });
                   setMoveConfirmed(false);
                 }}
@@ -725,11 +735,14 @@ export function ImportDialog({ open, dropped, onClose, onDone, onRejectedDrop, o
               </button>
             </div>
           ) : (
-            <button type="button" className="ovl-import__empty ovl-import__empty--action" onClick={chooseFolder}>
-              <Icon name="folder-open" size={20} color="var(--text-faint)" />
-              <div className="ovl-import__emptyTitle">Choose a folder to import</div>
-              <div className="ovl-import__emptyHint">Scans for photos, including subfolders</div>
-            </button>
+            <>
+              {folder.status === 'error' ? <ImportScanError /> : null}
+              <button type="button" className="ovl-import__empty ovl-import__empty--action" onClick={chooseFolder}>
+                <Icon name="folder-open" size={20} color="var(--text-faint)" />
+                <div className="ovl-import__emptyTitle">Choose a folder to import</div>
+                <div className="ovl-import__emptyHint">Scans for photos, including subfolders</div>
+              </button>
+            </>
           )}
           <Checkbox checked label="Generate thumbnails on import" />
           <div className={`ovl-import__row${moveAllowed ? '' : ' ovl-import__row--locked'}`}>
@@ -772,47 +785,11 @@ export function ImportDialog({ open, dropped, onClose, onDone, onRejectedDrop, o
         </div>
       ) : (
         <div className="ovl-import__running">
-          <ProgressBar
-            label={importMode === 'move' ? 'Moving & encrypting' : 'Copying & encrypting'}
-            tone="green"
-            value={copyBar.done}
-            max={Math.max(copyBar.total, 1)}
-            detail={`${formatCount(copyBar.done)} / ${formatCount(copyBar.total)}`}
-          />
-          <ProgressBar
-            label="Generating thumbnails"
-            tone="cyan"
-            value={thumbBar.done}
-            max={Math.max(thumbBar.total, 1)}
-            detail={`${formatCount(thumbBar.done)} / ${formatCount(thumbBar.total)}`}
-          />
-          {phase === 'done' ? (
-            runError || failed > 0 || cancelled > 0 || (importMode === 'move' && retained > 0) ? (
-              <div className="ovl-import__failed" role="alert">
-                <Icon name="triangle-alert" size={15} />
-                {runError
-                  ? 'Import failed — nothing was deleted from the source. Check the source and try again.'
-                  : `${[
-                      `${formatCount(imported)} imported`,
-                      ...(sidecars > 0 ? [`${formatCount(sidecars)} sidecar${sidecars === 1 ? '' : 's'}`] : []),
-                      ...(importMode === 'move' ? [`${formatCount(moved)} moved`, `${formatCount(retained)} retained`] : []),
-                      ...(duplicates > 0 ? [`${formatCount(duplicates)} duplicate${duplicates === 1 ? '' : 's'}`] : []),
-                      ...(failed > 0 ? [`${formatCount(failed)} failed`] : []),
-                      ...(cancelled > 0 ? [`${formatCount(cancelled)} cancelled`] : []),
-                    ].join(' · ')} — every retained source remains untouched.`}
-              </div>
-            ) : importMode === 'move' ? (
-              <div className="ovl-import__done">
-                <Icon name="shield-check" size={15} />
-                {intl.formatMessage(messages.moveComplete, { moved: formatCount(moved), retained: formatCount(retained) })}
-              </div>
-            ) : (
-              <div className="ovl-import__done">
-                <Icon name="shield-check" size={15} />
-                All {formatCount(imported)} photos imported and encrypted.
-              </div>
-            )
+          {phase === 'running' && (source !== 'apple-photos' || copyBar.total === 0 || cancelling) ? (
+            <ImportActivity progress={progress.run} running preparing={source === 'apple-photos'} cancelling={cancelling} />
           ) : null}
+          <ImportFileProgress copy={copyBar} thumbnails={thumbBar} total={processingTotal} moving={importMode === 'move'} />
+          {phase === 'done' && result !== null ? <ImportResult result={result} moving={importMode === 'move'} /> : null}
         </div>
       )}
     </Dialog>

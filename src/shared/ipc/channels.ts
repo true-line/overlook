@@ -154,6 +154,14 @@ const scanSummarySchema = z.object({
   unmatchedCompanions: z.number().int().nonnegative(),
 });
 
+const importRequestId = z.uuid().optional();
+const importStageSchema = z.discriminatedUnion('stage', [
+  z.object({ stage: z.literal('checking'), done: z.number().int().nonnegative(), total: z.number().int().nonnegative() }),
+  z.object({ stage: z.literal('importing'), total: z.number().int().nonnegative() }),
+  z.object({ stage: z.literal('finalizing') }),
+]);
+export type ImportStage = z.output<typeof importStageSchema>;
+
 const googleDrivePickFailureSchema = z.enum([
   'cancelled',
   'unavailable',
@@ -174,6 +182,7 @@ const importRunSummarySchema = z.object({
   sidecars: z.number().int().nonnegative(),
   /** Main-process Move confirmation was declined before the import started. */
   confirmationCancelled: z.literal(true).optional(),
+  cancelledDuringScan: z.literal(true).optional(),
 });
 
 const syncStatusSchema = z.enum(['local', 'syncing', 'synced', 'offloaded', 'error']);
@@ -619,12 +628,16 @@ export const channels = {
   ...embeddingChannels,
   // Import sources (#84): discovery + the source-card scan. Copying is #87.
   importListSources: defineChannel('import:list-sources', z.object({}), z.object({ sources: z.array(importSourceSchema).readonly() })),
-  importScanSource: defineChannel('import:scan-source', z.object({ path: z.string() }), scanSummarySchema),
+  importScanSource: defineChannel('import:scan-source', z.object({ path: z.string(), requestId: importRequestId }), scanSummarySchema),
   // Folder source (#237): the OS directory picker behind the dialog's
   // "Choose a folder" dropzone; null = cancelled.
   importPickFolder: defineChannel('import:pick-folder', z.object({}), z.object({ path: z.string().nullable() })),
   // Dropped files (#237): scan an explicit file list (window drag-and-drop).
-  importScanFiles: defineChannel('import:scan-files', z.object({ paths: z.array(z.string()).min(1) }), scanSummarySchema),
+  importScanFiles: defineChannel(
+    'import:scan-files',
+    z.object({ paths: z.array(z.string()).min(1), requestId: importRequestId }),
+    scanSummarySchema,
+  ),
   // Google Picker (#465): only opaque selection IDs and aggregate counts
   // cross the renderer boundary; OAuth tokens, Drive IDs, and staged paths
   // remain main-process-only.
@@ -642,7 +655,11 @@ export const channels = {
     ]),
   ),
   importGoogleDriveCancelPick: defineChannel('import:google-drive-cancel-pick', z.object({}), z.object({})),
-  importGoogleDriveRun: defineChannel('import:google-drive-run', z.object({ selectionId: z.string().uuid() }), importRunSummarySchema),
+  importGoogleDriveRun: defineChannel(
+    'import:google-drive-run',
+    z.object({ selectionId: z.string().uuid(), requestId: importRequestId }),
+    importRunSummarySchema,
+  ),
   importGoogleDriveDiscard: defineChannel('import:google-drive-discard', z.object({ selectionId: z.string().uuid() }), z.object({})),
   // Renderer readiness handshake for queued OS/Finder open-file batches.
   // Content admission keeps queued paths sealed behind app lock.
@@ -656,6 +673,7 @@ export const channels = {
         path: z.string().optional(),
         files: z.array(z.string()).min(1).optional(),
         mode: z.enum(['copy', 'move']),
+        requestId: importRequestId,
       })
       .refine((run) => (run.path === undefined) !== (run.files === undefined), {
         message: 'exactly one of path or files',
@@ -663,7 +681,7 @@ export const channels = {
     importRunSummarySchema,
   ),
   // Cancel semantics (#88): finish the file in flight, keep completed.
-  importCancel: defineChannel('import:cancel', z.object({}), z.object({})),
+  importCancel: defineChannel('import:cancel', z.object({ requestId: importRequestId }), z.object({ accepted: z.boolean() })),
   // Recovery key (#240, ADR-0008): fingerprint + password-encrypted
   // backup/import of the library master key.
   keysStatus: defineChannel('keys:status', z.object({}), z.object({ fingerprint: z.string() })),
@@ -1057,15 +1075,16 @@ export const events = {
     'import:scan-progress',
     scanSummarySchema.extend({ path: z.string(), scanned: z.number().int().nonnegative(), done: z.boolean() }),
   ),
+  importStageProgress: defineEvent('import:stage-progress', z.object({ requestId: z.uuid(), progress: importStageSchema })),
   // The import dialog's two aggregate bars (#87): copy+encrypt+record, then
   // thumbnails — both n/total over the batch.
   importCopyProgress: defineEvent(
     'import:copy-progress',
-    z.object({ done: z.number().int().nonnegative(), total: z.number().int().nonnegative() }),
+    z.object({ done: z.number().int().nonnegative(), total: z.number().int().nonnegative(), requestId: importRequestId }),
   ),
   importThumbProgress: defineEvent(
     'import:thumb-progress',
-    z.object({ done: z.number().int().nonnegative(), total: z.number().int().nonnegative() }),
+    z.object({ done: z.number().int().nonnegative(), total: z.number().int().nonnegative(), requestId: importRequestId }),
   ),
   importExternalPaths: defineEvent('import:external-paths', z.object({ paths: z.array(z.string()).min(1).max(100_000).readonly() })),
   // Export progress (#97): n/total over the batch.

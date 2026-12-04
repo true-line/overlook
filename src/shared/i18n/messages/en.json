@@ -1343,6 +1343,51 @@
   "import.photoKit.waiting": {
     "defaultMessage": "Waiting for Apple Photos authorization…"
   },
+  "import.progress.cancelledBeforeCopy": {
+    "defaultMessage": "Import cancelled while checking files."
+  },
+  "import.progress.cancelling": {
+    "defaultMessage": "Cancelling import…"
+  },
+  "import.progress.checking": {
+    "defaultMessage": "Checking files for duplicates"
+  },
+  "import.progress.copyComplete": {
+    "defaultMessage": "All {imported} photos imported and encrypted."
+  },
+  "import.progress.copying": {
+    "defaultMessage": "Copying & encrypting"
+  },
+  "import.progress.failedRun": {
+    "defaultMessage": "Import did not finish. Check the library and source before trying again."
+  },
+  "import.progress.failedScan": {
+    "defaultMessage": "Could not scan the selected files."
+  },
+  "import.progress.finalizing": {
+    "defaultMessage": "Finalizing import…"
+  },
+  "import.progress.finding": {
+    "defaultMessage": "Finding files…"
+  },
+  "import.progress.moving": {
+    "defaultMessage": "Moving & encrypting"
+  },
+  "import.progress.noNewFiles": {
+    "defaultMessage": "No new files imported."
+  },
+  "import.progress.partialResult": {
+    "defaultMessage": "{counts} — every retained source remains untouched."
+  },
+  "import.progress.preparing": {
+    "defaultMessage": "Preparing files for import…"
+  },
+  "import.progress.preparingLibrary": {
+    "defaultMessage": "Preparing the import in your library…"
+  },
+  "import.progress.thumbnails": {
+    "defaultMessage": "Generating thumbnails"
+  },
   "inspector.copy.cipher": {
     "defaultMessage": "cipher identity"
   },

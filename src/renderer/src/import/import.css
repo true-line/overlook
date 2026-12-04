@@ -61,6 +61,18 @@
   padding: var(--space-1) 0;
 }
 
+.ovl-import__activity {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--text-muted);
+}
+
+.ovl-import__activity svg {
+  flex: none;
+  animation: ovl-spin calc(var(--duration-normal) * 5) linear infinite;
+}
+
 .ovl-import__done {
   display: flex;
   align-items: center;

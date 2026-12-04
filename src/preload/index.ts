@@ -466,6 +466,7 @@ const overlook: OverlookApi = {
     run: createInvoker(channels.importRun, invokeTransport),
     cancel: createInvoker(channels.importCancel, invokeTransport),
     onScanProgress: createSubscriber(events.scanProgress, subscribeTransport),
+    onStageProgress: createSubscriber(events.importStageProgress, subscribeTransport),
     onCopyProgress: createSubscriber(events.importCopyProgress, subscribeTransport),
     onThumbProgress: createSubscriber(events.importThumbProgress, subscribeTransport),
   }),

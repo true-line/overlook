@@ -92,8 +92,9 @@ function installStub(options?: {
     discardGoogleDrive: () => Promise.resolve({}),
     pathForFile: () => '',
     run: () => new Promise(() => undefined),
-    cancel: () => Promise.resolve({}),
+    cancel: () => Promise.resolve({ accepted: true }),
     onScanProgress: () => () => undefined,
+    onStageProgress: () => () => undefined,
     onCopyProgress: () => () => undefined,
     onThumbProgress: () => () => undefined,
   } as unknown as OverlookApi['import'];

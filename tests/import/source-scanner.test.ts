@@ -9,7 +9,14 @@ import { join } from 'node:path';
 import { openLibraryDatabase } from '../../src/main/db/database.js';
 import { PhotosRepository } from '../../src/main/db/photos-repository.js';
 import { run } from '../../src/main/db/sql.js';
-import { listVolumes, scanFiles, scanSource, folderSource, type VolumeListerDeps } from '../../src/main/import/source-scanner.js';
+import {
+  listVolumes,
+  scanCandidates,
+  scanFiles,
+  scanSource,
+  folderSource,
+  type VolumeListerDeps,
+} from '../../src/main/import/source-scanner.js';
 import { sampleJpeg } from '../../src/main/library/seed.js';
 import { classifyMediaFile } from '../../src/shared/library/media-files.js';
 
@@ -57,6 +64,32 @@ function fixtureCard(): { dir: string; jpegBytes: Buffer[] } {
 }
 
 describe('source scan (#84)', () => {
+  test('reports attempted candidates even when unreadable and stops the count at cancellation', async () => {
+    const { dir } = fixtureCard();
+    const controller = new AbortController();
+    const candidates = Array.from({ length: 60 }, (_, index) => ({
+      path: join(dir, `removed-${String(index)}.jpg`),
+      fileName: 'removed.jpg',
+      kind: 'jpeg' as const,
+    }));
+    const progress: [number, number, boolean][] = [];
+    const { summary } = await scanCandidates(
+      candidates,
+      { hasContentHash: () => false },
+      (snapshot) => {
+        progress.push([snapshot.scanned, snapshot.candidateCount, snapshot.done]);
+        if (snapshot.scanned === 25) controller.abort();
+      },
+      controller.signal,
+    );
+    assert.deepEqual(progress, [
+      [0, 60, false],
+      [25, 60, false],
+      [25, 60, true],
+    ]);
+    assert.equal(summary.total, 0, 'unreadable candidates never become importable files');
+  });
+
   test('EXIT CRITERIA: exact new/total/RAW/JPG/bytes against a fixture card', async () => {
     const { dir, jpegBytes } = fixtureCard();
     // The library already owns jpeg #0 — presence by content hash.

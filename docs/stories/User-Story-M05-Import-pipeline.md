@@ -4,6 +4,15 @@
 
 Lane B. Real import from an SD card or folder: volume detection with new-vs-total counting, EXIF extraction, thumbnail generation (RAW via embedded preview for v1), copy-or-move semantics (**Move deletes from source only after verified import** — the design shows an inline amber warning), encrypt-on-import (always on), all with the per-stage progress the ImportDialog renders (copy+encrypt bar, thumbnails bar, mono `n / total` counts).
 
+The Import dialog shows activity while discovering local files and shows how
+many candidates it has checked for duplicates once discovery supplies a total.
+Starting a local or Google Drive import rechecks the files before opening the
+journal. Copy and thumbnail counts then use the fresh import total. Finalizing
+starts before journal and staging cleanup and stays visible until the result
+is ready, even when the recheck finds no new files. Cancel targets the current
+batch, including while it is queued, and reports cancellation even if the
+scanner checked zero files.
+
 ## Issues
 
 | #                                                 | Title                                                                       | Blocked by              |

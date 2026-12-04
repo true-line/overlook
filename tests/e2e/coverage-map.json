@@ -1010,6 +1010,10 @@
       "wiki": "User-Story-M05-Import-pipeline",
       "coverage": [
         {
+          "type": "unit-dom",
+          "path": "tests/dom/import-progress.test.tsx"
+        },
+        {
           "type": "storybook",
           "path": "src/renderer/src/import/ImportDialog.stories.tsx"
         },

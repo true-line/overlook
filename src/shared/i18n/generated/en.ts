@@ -454,6 +454,21 @@ export const en = {
   "import.photoKit.tryAgain": "Try again",
   "import.photoKit.unavailable": "Apple Photos import requires a signed macOS build",
   "import.photoKit.waiting": "Waiting for Apple Photos authorization…",
+  "import.progress.cancelledBeforeCopy": "Import cancelled while checking files.",
+  "import.progress.cancelling": "Cancelling import…",
+  "import.progress.checking": "Checking files for duplicates",
+  "import.progress.copyComplete": "All {imported} photos imported and encrypted.",
+  "import.progress.copying": "Copying & encrypting",
+  "import.progress.failedRun": "Import did not finish. Check the library and source before trying again.",
+  "import.progress.failedScan": "Could not scan the selected files.",
+  "import.progress.finalizing": "Finalizing import…",
+  "import.progress.finding": "Finding files…",
+  "import.progress.moving": "Moving & encrypting",
+  "import.progress.noNewFiles": "No new files imported.",
+  "import.progress.partialResult": "{counts} — every retained source remains untouched.",
+  "import.progress.preparing": "Preparing files for import…",
+  "import.progress.preparingLibrary": "Preparing the import in your library…",
+  "import.progress.thumbnails": "Generating thumbnails",
   "inspector.copy.cipher": "cipher identity",
   "inspector.copy.fileName": "filename",
   "inspector.custody.localCorrupt": "Local original corrupt — backup remains excluded by choice",
@@ -1418,6 +1433,8 @@ interface InterpolatedMessageArguments {
   "import.photoKit.asset": { "dimensions": MessageValue; "fileName": MessageValue; "mediaType": MessageValue };
   "import.photoKit.selected": { "selected": MessageValue; "total": MessageValue };
   "import.photoKit.selectedLimited": { "selected": MessageValue; "total": MessageValue };
+  "import.progress.copyComplete": { "imported": MessageValue };
+  "import.progress.partialResult": { "counts": MessageValue };
   "inspector.custody.locked": { "id": MessageValue };
   "inspector.edits.cropped": { "height": MessageValue; "width": MessageValue };
   "inspector.edits.rotated": { "degrees": MessageValue };

@@ -68,6 +68,7 @@ export interface SourceScanSummary {
 
 export interface SourceScanProgress extends SourceScanSummary {
   readonly scanned: number;
+  readonly candidateCount: number;
   readonly done: boolean;
 }
 
@@ -304,13 +305,18 @@ export async function scanCandidates(
     newSidecars,
     unmatchedCompanions,
     scanned,
+    candidateCount: candidates.length,
     done,
   });
 
+  let scanned = 0;
+  onProgress?.(snapshot(scanned, false));
   for (const [index, candidate] of candidates.entries()) {
+    if (index > 0 && index % PROGRESS_EVERY === 0) onProgress?.(snapshot(scanned, false));
     if (signal?.aborted === true) {
       break; // cancel promptly — no more hashing I/O (PR #186 review)
     }
+    scanned = index + 1;
     // One unreadable/vanished file must not sink the batch — skip it and
     // keep scanning the rest (PR #249 review; matches the directory walk's
     // skip-unreadable stance).
@@ -343,13 +349,11 @@ export async function scanCandidates(
       }
     }
     files.push({ ...candidate, bytes: size, contentHash, isNew, sidecars: candidate.sidecars ?? [] });
-    if ((index + 1) % PROGRESS_EVERY === 0) {
-      onProgress?.(snapshot(index + 1, false));
-    }
   }
 
-  onProgress?.(snapshot(candidates.length, true));
-  const { scanned: _scanned, done: _done, ...summary } = snapshot(candidates.length, true);
+  const final = snapshot(scanned, true);
+  onProgress?.(final);
+  const { scanned: _scanned, candidateCount: _candidateCount, done: _done, ...summary } = final;
   return { summary, files };
 }
 

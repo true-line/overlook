@@ -165,6 +165,45 @@ function addSource(world: ReturnType<typeof harness>, name: string, bytes: Buffe
   return { path: `/card/${name}`, fileName: name, kind: 'jpeg' as const };
 }
 
+test('finalization is reported before clearing the journal and while staging cleanup is pending', async () => {
+  const world = harness();
+  const stages: string[] = [];
+  let releaseCleanup = (): void => undefined;
+  const cleanupGate = new Promise<void>((resolve) => {
+    releaseCleanup = resolve;
+  });
+  let startedCleanup = (): void => undefined;
+  const cleanupStarted = new Promise<void>((resolve) => {
+    startedCleanup = resolve;
+  });
+  const engine = new ImportEngine({
+    ...world.deps,
+    journal: {
+      ...world.deps.journal,
+      clear: async () => {
+        stages.push('clear journal');
+        await world.deps.journal.clear();
+      },
+    },
+    cleanupSource: async () => {
+      stages.push('cleanup staging');
+      startedCleanup();
+      await cleanupGate;
+    },
+  });
+  const work = engine.importFiles([], 'copy', 'Google Drive', undefined, '/stage', undefined, {
+    requestId: 'run',
+    onFinalizing: () => stages.push('finalizing'),
+  });
+  await cleanupStarted;
+  try {
+    assert.deepEqual(stages, ['finalizing', 'clear journal', 'cleanup staging']);
+  } finally {
+    releaseCleanup();
+    await work;
+  }
+});
+
 describe('import engine (#87)', () => {
   const jpeg = readFileSync(join(FIXTURES, 'exif-full.jpg'));
   const other = readFileSync(join(FIXTURES, 'exif-stripped.jpg'));

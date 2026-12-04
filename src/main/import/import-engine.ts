@@ -93,9 +93,14 @@ export interface ImportSummary {
 
 export interface ImportProgressEvents {
   /** Aggregate stream 1 (dialog contract): copy+encrypt+record, n/total. */
-  copyProgress(done: number, total: number): void;
+  copyProgress(done: number, total: number, requestId?: string): void;
   /** Aggregate stream 2: thumbnails, n/total. */
-  thumbProgress(done: number, total: number): void;
+  thumbProgress(done: number, total: number, requestId?: string): void;
+}
+
+export interface ImportRunProgress {
+  readonly requestId: string;
+  readonly onFinalizing: () => void;
 }
 
 /** One file's complete journaled state, addressed by manifest position. */
@@ -187,6 +192,7 @@ export class ImportEngine {
     signal?: AbortSignal,
     cleanupPath?: string,
     onJournaled?: () => void,
+    progress?: ImportRunProgress,
   ): Promise<ImportSummary> {
     const manifest: ImportManifest = {
       batchId: this.deps.newId(),
@@ -206,10 +212,10 @@ export class ImportEngine {
     };
     await this.deps.journal.begin(manifest);
     onJournaled?.();
-    return this.run(manifest, signal);
+    return this.run(manifest, signal, progress);
   }
 
-  private async run(manifest: ImportManifest, signal?: AbortSignal): Promise<ImportSummary> {
+  private async run(manifest: ImportManifest, signal?: AbortSignal, progress?: ImportRunProgress): Promise<ImportSummary> {
     const total = manifest.files.length;
     // Progress counters advance with each stage transition — emitting is
     // O(1), never a scan of the whole batch per event.
@@ -221,8 +227,8 @@ export class ImportEngine {
       file.stage = stage;
     };
     const emitProgress = (): void => {
-      this.deps.events.copyProgress(copied, total);
-      this.deps.events.thumbProgress(thumbed, total);
+      this.deps.events.copyProgress(copied, total, progress?.requestId);
+      this.deps.events.thumbProgress(thumbed, total, progress?.requestId);
     };
     for (const [index, file] of manifest.files.entries()) {
       if (signal?.aborted === true) {
@@ -269,6 +275,7 @@ export class ImportEngine {
         await persist();
       }
     }
+    progress?.onFinalizing();
     if (manifest.files.every((file) => file.stage === 'done')) {
       emitProgress();
       await this.deps.journal.clear(); // batch complete — clear journal
