@@ -4,6 +4,8 @@ import assert from 'node:assert/strict';
 import { decodePhotoDrag, encodePhotoDrag, type PhotoDragPayload } from '../../src/shared/library/photo-drag.js';
 import {
   beginPhotoDrag,
+  beginNativePhotoDrag,
+  endNativePhotoDrag,
   endPhotoDrag,
   hasPhotoDrag,
   readPhotoDrag,
@@ -55,5 +57,20 @@ describe('internal photo drag contract (#279)', () => {
     assert.equal(hasPhotoDrag(transfer), false);
     assert.equal(readPhotoDrag(transfer), null);
     endPhotoDrag();
+  });
+
+  test('shows an album hover for an active native drag and requires its token to drop', () => {
+    const payload: PhotoDragPayload = { version: 1, photoIds: ['P1'], sourceAlbumId: 'A1' };
+    const transfer = fakeDataTransfer();
+    transfer.setData('application/x-overlook-photo-selection+json', '');
+    beginNativePhotoDrag('current-ticket', payload);
+    assert.deepEqual(readPhotoDrag(transfer), payload);
+    assert.equal(readPhotoDrag(transfer, true), null);
+    transfer.setData('application/x-overlook-photo-selection+json', 'different-ticket');
+    assert.equal(readPhotoDrag(transfer, true), null);
+    transfer.setData('application/x-overlook-photo-selection+json', 'current-ticket');
+    assert.deepEqual(readPhotoDrag(transfer, true), payload);
+    endNativePhotoDrag('current-ticket');
+    assert.equal(readPhotoDrag(transfer, true), null);
   });
 });

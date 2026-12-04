@@ -20,7 +20,7 @@ on:
   workflow_dispatch:
     inputs:
       native_drag_probe:
-        description: 'Build the isolated signed macOS drag initiation probe (#1028)'
+        description: 'Build the signed macOS drag-out candidate and initiation probe (#1028)'
         type: boolean
         default: false
   workflow_call:
@@ -259,7 +259,7 @@ jobs:
             spctl --assess --type execute --verbose=2 "$app"
             if [ "$OVERLOOK_NATIVE_DRAG_PROBE" = 1 ]; then
               binding="$app/Contents/Resources/app.asar.unpacked/node_modules/@overlook/touch-id/drag.cjs"
-              node -e 'const assert = require("node:assert/strict"); const { resolve } = require("node:path"); assert.equal(typeof require(resolve(process.argv[1])).installInitiationProbe, "function");' "$binding"
+              node -e 'const assert = require("node:assert/strict"); const { resolve } = require("node:path"); const drag = require(resolve(process.argv[1])); assert.equal(typeof drag.installInitiationProbe, "function"); assert.equal(typeof drag.prepareDrag, "function");' "$binding"
             fi
             archive=$(find release -maxdepth 1 -name '*-mac.zip' | head -1)
             node scripts/verify-macos-app-launch.mjs "$archive"

@@ -6,6 +6,7 @@ import { Readable } from 'node:stream';
 
 import { encodePhotoDrag, type PhotoDragPayload } from '../../shared/library/photo-drag.js';
 import type { PhotoRecord } from '../../shared/library/types.js';
+import type { NativeDragGesture, NativeDragSessionEvent } from '../../shared/ipc/native-drag-channels.js';
 import { assetOwnerOf } from '../../shared/library/asset-owner.js';
 import { BOUNDARY_FIELDS, type DisclosureField, type DisclosurePlan } from '../../shared/disclosure/policy.js';
 import type { DisclosurePlanner } from '../disclosure/disclosure-service.js';
@@ -134,6 +135,7 @@ function fileType(photo: PhotoRecord): string {
 
 export class NativeDragOutService {
   private controller: AbortController | null = null;
+  private preparedController: AbortController | null = null;
   private closed = false;
   private active = 0;
   private readonly queue: QueuedMaterialization[] = [];
@@ -141,16 +143,18 @@ export class NativeDragOutService {
 
   constructor(private readonly deps: NativeDragOutDeps) {}
 
-  status(): { readonly available: boolean; readonly reason: NativeDragUnavailableReason | null } {
+  status(): ReturnType<NativeDragBridge['status']> {
     return this.deps.bridge.status();
   }
 
   start(
     windowHandle: Buffer,
     input: Omit<PhotoDragPayload, 'version'>,
+    pointer?: { readonly gesture: NativeDragGesture; readonly emit: (event: NativeDragSessionEvent) => void },
   ): { readonly started: boolean; readonly reason: NativeDragStartReason | null; readonly withheld?: readonly DisclosureField[] } {
     const status = this.status();
     if (!status.available) return { started: false, reason: status.reason };
+    if (status.pointerDriven === true && pointer === undefined) return { started: false, reason: 'content-unavailable' };
     if (this.closed || !this.deps.admit()) return { started: false, reason: 'content-unavailable' };
     const ids = [...new Set(input.photoIds)];
     if (ids.length === 0 || ids.length > 100) return { started: false, reason: 'content-unavailable' };
@@ -181,28 +185,61 @@ export class NativeDragOutService {
       const item = { token, fileName: names[index]!, fileType: fileType(photo) };
       records.set(token, { item, photo });
     }
-    this.cancel();
     const controller = new AbortController();
-    this.controller = controller;
+    const token = pointer === undefined ? undefined : randomUUID();
+    if (pointer === undefined) {
+      this.cancel();
+      this.controller = controller;
+    }
     const started = this.deps.bridge.start({
       windowHandle,
       items: [...records.values()].map(({ item }) => item),
       internalPayload: encodePhotoDrag({ version: 1, photoIds: ids, sourceAlbumId: input.sourceAlbumId }),
+      pointer:
+        pointer === undefined || token === undefined
+          ? undefined
+          : {
+              token,
+              gesture: pointer.gesture,
+              mayBegin: () => {
+                if (this.preparedController !== controller) return false;
+                try {
+                  for (const photo of available) this.current(photo, controller.signal);
+                  return true;
+                } catch {
+                  return false;
+                }
+              },
+              began: () => {
+                this.controller?.abort();
+                this.preparedController = null;
+                this.controller = controller;
+                this.pump();
+                pointer.emit({ phase: 'began', token, photoIds: ids, sourceAlbumId: input.sourceAlbumId });
+              },
+            },
       materialize: ({ token, destinationPath }) =>
         this.schedule(() => this.materialize(records, token, destinationPath, controller.signal), controller.signal),
       // A file-promise receiver may ask for bytes after AppKit reports that
       // the pointer session ended. Keep the authority controller until the
       // next drag or library close so Locking can still revoke that work.
-      ended: () => undefined,
+      ended: () => {
+        if (token !== undefined) pointer?.emit({ phase: 'ended', token });
+      },
     });
     if (!started) {
       controller.abort();
-      this.controller = null;
+      if (this.controller === controller) this.controller = null;
+    } else if (pointer !== undefined) {
+      this.preparedController?.abort();
+      this.preparedController = controller;
     }
     return { started, reason: started ? null : 'native-unavailable' };
   }
 
   cancel(): void {
+    this.preparedController?.abort();
+    this.preparedController = null;
     this.controller?.abort();
     this.controller = null;
     this.deps.bridge.cancelAll();

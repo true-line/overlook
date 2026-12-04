@@ -3,10 +3,9 @@
 Issues: [#796](https://github.com/true-line/overlook/issues/796), [#1027](https://github.com/true-line/overlook/issues/1027),
 [#1028](https://github.com/true-line/overlook/issues/1028), [#1137](https://github.com/true-line/overlook/issues/1137)
 
-Native drag-out is disabled in production after the signed AppKit session
+Native drag-out is disabled in ordinary packages after the signed AppKit session
 introduced by #796 was found to crash at drag initiation. The materializer and
-native source remain for a separately reviewed redesign; they are not a shipped
-capability while the production bridge reports `disabled`.
+native source are available in a signed candidate package for #1028.
 
 The disclosure posture is **refuse originals carrying withheld embedded
 fields**, using main's shared policy compiler with the **public export plan**:
@@ -64,12 +63,10 @@ native-session acceptance.
 4. Repeat with one selected photo, a multi-selection, an offloaded photo, and while locking Overlook. Confirm no plaintext scratch or receiver file appears.
 5. Drag files from Finder into Overlook and drop a recovery key on its declared target. Confirm these independent inbound paths remain responsive.
 
-## Dependency and future signed receiver evidence
+## Signed initiation evidence
 
-#1028 is blocked on a signed minimal prototype proving one authoritative drag
-session, repeated in-window initiation/cancellation and the actual event
-lifecycle. That evidence must land before the session redesign is implemented.
-Do not flip production `enabled: false` to exercise the materializer tests.
+The [signed probe results](https://github.com/true-line/overlook/issues/1028#issuecomment-7422770817)
+record repeated native sessions and Escape cancellation on an Apple Silicon Mac.
 
 ### Run the signed initiation probe
 
@@ -107,10 +104,34 @@ begin before the native start call returns. Chromium should log `dragstart` and
 `dragend` only while using the control. A refusal, exception, missing end,
 duplicate start, or stuck pointer is evidence to investigate before proceeding.
 
-After #1028 supplies the accepted signed path, repeat the disclosure cases
-above in a signed packaged build with Finder, browser and native-app receivers.
-Verify the actual refusal notice, permitted field/value preview, receiver
-behavior, internal album fallback, lock revocation and absence of retained
-plaintext. Record build/signature, receiver and start/cancel results separately
-from automated materialization evidence. Until that evidence exists, #1137's
-signed native-session acceptance remains explicitly blocked by #1028.
+### Test real drops in the signed candidate
+
+Run the Package workflow with `native_drag_probe` enabled. Quit any running
+Overlook instance and launch the extracted app in its ordinary photo-library mode.
+
+```sh
+./Overlook.app/Contents/MacOS/Overlook 2>&1 | tee ~/Desktop/overlook-photo-drag.log
+```
+
+1. Create a test library with **File → New Library…** and import a disposable
+   JPEG or PNG. In that library's disclosure settings, set all original-export
+   fields to Public for the permitted-drop checks.
+2. Drag the photo from the grid to the desktop. Open the resulting file in
+   Preview and confirm that it is the original image. Repeat with multiple
+   photos, then test a browser upload target and a native app such as Mail.
+3. Drop the test photo on an Overlook album. Repeat with a photo from an
+   existing album and confirm that the add/move choice still works. Repeat
+   in list and feed views.
+4. Start and release inside the grid several times. Cancel several more
+   drags with Escape while holding the button. Check that the next click
+   and drag still work, including after a rapid release and new press.
+5. Set a disclosure field to Private. Verify that dropping outside Overlook
+   creates no file and that an internal album drop still works. Repeat the
+   protected, offloaded and lock-revocation cases above.
+
+The candidate logs `overlook-photo-drag:` entries. A successful external
+drop should include `session-began`, `session-ended`, and a completed file
+promise for each accepted item. Cancellations and internal drops should have
+no file-promise requests. Record the Package run, macOS version, receiver
+results, and any unexpected pointer or album behavior in #1028. Signed
+receiver evidence is also required for #1137.

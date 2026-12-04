@@ -2,10 +2,9 @@ import { repairPhotoWithToast } from '../inspector/photo-repair-action.js';
 import { quickActionMessages } from './quick-action-messages.js';
 import { LOCKED_PHOTO_COMMAND_REASON } from '../../../shared/commands/photo-availability.js';
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
-import type { DragEvent, ReactElement } from 'react';
+import type { ReactElement } from 'react';
 import { useIntl } from 'react-intl';
 import { libraryGridMessages as messages } from './library-grid-messages.js';
-import { fieldLabel } from '../disclosure/disclosure-messages.js';
 
 import type { AlbumSummary, PhotoRecord } from '../../../shared/library/types.js';
 import { useFormats } from '../i18n/use-formats.js';
@@ -29,7 +28,7 @@ import { useSelectionExportAvailability } from '../commands/use-photo-key-select
 import { SelectionPill } from './SelectionPill';
 import { OriginalDeleteDialog } from './OriginalDeleteDialog';
 import { VirtualGrid, type VirtualGridItemKeyboard } from './VirtualGrid';
-import { beginPhotoDrag, endPhotoDrag } from './photo-drag-session';
+import { useGridPhotoDrag } from './use-grid-photo-drag.js';
 import { DEFAULT_TRASH_RETENTION, trashRetentionDays, trashRetentionLabel, type TrashRetention } from '../../../shared/library/trash.js';
 import { useAnnouncer } from '../components/LiveAnnouncer';
 import {
@@ -162,22 +161,7 @@ export function LibraryGridView({
   const [quickActionIds, setQuickActionIds] = useState<readonly QuickActionCommandId[]>(DEFAULT_QUICK_ACTIONS);
   const [quickActionVisibility, dispatchQuickActionVisibility] = useReducer(reduceQuickActionVisibility, initialQuickActionVisibility);
   const [quickAlbumIds, setQuickAlbumIds] = useState<readonly string[] | null>(null);
-  const [nativeDragAvailable, setNativeDragAvailable] = useState(false);
-
-  useEffect(() => {
-    let active = true;
-    void window.overlook.nativeDrag
-      .status()
-      .then(({ available }) => {
-        if (active) setNativeDragAvailable(available);
-      })
-      .catch(() => {
-        if (active) setNativeDragAvailable(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
+  const photoDrag = useGridPhotoDrag(state.selection, state.album);
 
   useEffect(() => {
     let active = true;
@@ -396,36 +380,7 @@ export function LibraryGridView({
       state.source === 'deleted' && photo.deletedAt !== null
         ? trashRetentionLabel(photo.deletedAt, trashRetention, retentionNow)
         : undefined;
-    const onDragStart =
-      state.source === 'deleted'
-        ? undefined
-        : (event: DragEvent<HTMLButtonElement>): void => {
-            const payload = {
-              version: 1,
-              photoIds: state.selection.has(photo.id) ? [...state.selection] : [photo.id],
-              sourceAlbumId: state.album,
-            } as const;
-            beginPhotoDrag(event.dataTransfer, payload);
-            if (nativeDragAvailable && payload.photoIds.length <= 100) {
-              void window.overlook.nativeDrag
-                .start({ photoIds: payload.photoIds, sourceAlbumId: payload.sourceAlbumId })
-                .then(({ started, withheld }) => {
-                  if (started) endPhotoDrag();
-                  else if (withheld !== undefined && withheld.length > 0)
-                    dispatch({
-                      type: 'toast/shown',
-                      toast: {
-                        title: intl.formatMessage(messages.nativeDragWithheld, {
-                          fields: intl.formatList(withheld.map((field) => fieldLabel(intl, field))),
-                        }),
-                        tone: 'neutral',
-                      },
-                    });
-                })
-                .catch(() => undefined);
-            }
-          };
-    const onDragEnd = onDragStart === undefined ? undefined : endPhotoDrag;
+    const drag = photoDrag(photo.id, state.source !== 'deleted');
     const items = quickActionItems(photo);
     const quickActions =
       platform === 'darwin' &&
@@ -464,8 +419,7 @@ export function LibraryGridView({
         onContextAction: (point: Parameters<typeof openContextMenu>[1]) => openContextMenu(photo, point),
         quickActions,
         onQuickActionTargetChange,
-        onDragStart,
-        onDragEnd,
+        ...drag,
         ...keyboard,
       };
       return state.view === 'feed' ? (
@@ -500,8 +454,7 @@ export function LibraryGridView({
         quickActions={quickActions}
         quickActionPhotoId={photo.id}
         onQuickActionTargetChange={onQuickActionTargetChange}
-        onDragStart={onDragStart}
-        onDragEnd={onDragEnd}
+        {...drag}
         {...keyboard}
       />
     );
