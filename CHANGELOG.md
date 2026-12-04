@@ -1,5 +1,12 @@
 # photos
 
+## 0.79.2
+
+### Patch Changes
+
+- 8293fd7: Keep Cancel and Move originals reachable during large file imports by showing the selection count and a short path preview in the Move confirmation.
+- 975116a: Fix a stall after large Move imports finish copying and generating thumbnails by reducing the work needed to record Undo history.
+
 ## 0.79.1
 
 ### Patch Changes
