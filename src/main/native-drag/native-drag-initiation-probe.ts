@@ -16,8 +16,6 @@ button.addEventListener('dragstart', (event) => {
   console.log('dragstart');
 });
 button.addEventListener('dragend', () => console.log('dragend'));
-document.addEventListener('dragover', (event) => event.preventDefault());
-document.addEventListener('drop', (event) => event.preventDefault());
 `;
 
 function probePage(): string {

@@ -21,9 +21,8 @@ void Trace(const char* phase, NSUInteger attempt, NSEvent* event = nil, NSDragOp
 
 @interface OverlookDragInitiationProbe : NSView <NSDraggingSource> {
  @private
-  NSPoint downLocation_;
+  NSEvent* mouseDownEvent_;
   NSUInteger attempt_;
-  BOOL armed_;
   BOOL dragging_;
   BOOL moved_;
 }
@@ -55,47 +54,49 @@ void Trace(const char* phase, NSUInteger attempt, NSEvent* event = nil, NSDragOp
     return;
   }
   ++attempt_;
-  downLocation_ = event.locationInWindow;
-  armed_ = YES;
+  mouseDownEvent_ = event;
   Trace("mouse-down", attempt_, event);
 }
 
 - (void)mouseUp:(NSEvent*)event {
-  if (armed_) Trace("mouse-up-without-session", attempt_, event);
-  armed_ = NO;
+  if (mouseDownEvent_ != nil) Trace("mouse-up-without-session", attempt_, event);
+  mouseDownEvent_ = nil;
 }
 
 - (void)mouseDragged:(NSEvent*)event {
-  if (!armed_ || dragging_ || event.type != NSEventTypeLeftMouseDragged || event.window != self.window) return;
+  NSEvent* mouseDown = mouseDownEvent_;
+  if (mouseDown == nil || dragging_ || event.type != NSEventTypeLeftMouseDragged || event.window != self.window) return;
   const NSPoint location = event.locationInWindow;
-  if (std::hypot(location.x - downLocation_.x, location.y - downLocation_.y) < 5.0) return;
-  armed_ = NO;
+  const NSPoint downLocation = mouseDown.locationInWindow;
+  if (std::hypot(location.x - downLocation.x, location.y - downLocation.y) < 5.0) return;
+  mouseDownEvent_ = nil;
   dragging_ = YES;
   moved_ = NO;
-  Trace("initiate", attempt_, event);
+  Trace("threshold-crossed", attempt_, event);
+  Trace("initiate", attempt_, mouseDown);
   @try {
     NSPasteboardItem* pasteboard = [[NSPasteboardItem alloc] init];
     if (![pasteboard setString:@"probe" forType:@"com.zts1.overlook.drag-initiation-probe"]) {
       dragging_ = NO;
-      Trace("refused", attempt_, event);
+      Trace("refused", attempt_, mouseDown);
       return;
     }
     NSDraggingItem* item = [[NSDraggingItem alloc] initWithPasteboardWriter:pasteboard];
-    NSPoint point = [self convertPoint:location fromView:nil];
+    NSPoint point = [self convertPoint:downLocation fromView:nil];
     [item setDraggingFrame:NSMakeRect(point.x - 20.0, point.y - 20.0, 40.0, 40.0)
                   contents:[NSImage imageNamed:NSImageNameMultipleDocuments]];
-    // This NSView owns the gesture before Chromium can start a drag. Use the
-    // exact event delivered to this handler and never sample NSApp.currentEvent.
-    NSDraggingSession* session = [self beginDraggingSessionWithItems:@[item] event:event source:self];
+    // AppKit anchors the drag image to the original mouse-down event, which
+    // this view captured before Chromium could start a drag.
+    NSDraggingSession* session = [self beginDraggingSessionWithItems:@[item] event:mouseDown source:self];
     if (session == nil) {
       dragging_ = NO;
-      Trace("refused", attempt_, event);
+      Trace("refused", attempt_, mouseDown);
       return;
     }
-    Trace("session-returned", attempt_, event);
+    Trace("session-returned", attempt_, mouseDown);
   } @catch (NSException* exception) {
     dragging_ = NO;
-    Trace("exception", attempt_, event);
+    Trace("exception", attempt_, mouseDown);
   }
 }
 

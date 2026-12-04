@@ -98,8 +98,10 @@ ordinary HTML drag in the upper part of the same window.
 3. Close the window. Attach the trace to #1028 with the Package run link,
    macOS version, and any failure or pointer state you observed.
 
-For each initiated AppKit attempt, the trace should show a left-mouse-dragged
-event (`eventType: 6`), one `session-began`, and one `session-ended` with
+For each initiated AppKit attempt, the trace should show the left-mouse-dragged
+threshold event (`eventType: 6`) and the original left-mouse-down event passed
+to AppKit (`eventType: 1`, with the same event number as `mouse-down`). Expect
+one `session-began` and one `session-ended` with
 `operation: 0` for release without a receiver or cancellation. The session may
 begin before the native start call returns. Chromium should log `dragstart` and
 `dragend` only while using the control. A refusal, exception, missing end,
