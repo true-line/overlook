@@ -136,3 +136,10 @@ a new Import-dialog source — not a shared live folder or shared format.
 - A packaged build without `GOOGLE_DRIVE_CLIENT_ID` keeps Google Drive visible
   but unavailable with an explicit configuration reason; it never starts a
   partial OAuth flow.
+
+## Amendment: same-library pCloud synchronization
+
+[ADR-0036](./ADR-0036-Conflict-Safe-Cloud-Library-Sync.md) (#1561) supersedes
+the single-writer/mutable-head publication assumption for synchronized pCloud
+libraries. It requires conditional immutable publication and durable conflict
+resolution while preserving encryption, custody and recovery guarantees.

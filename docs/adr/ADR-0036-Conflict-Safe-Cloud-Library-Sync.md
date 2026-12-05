@@ -1,0 +1,123 @@
+# ADR-0036: Conflict-Safe Cloud Library Sync
+
+## Status
+
+Accepted (2026-12-05, #1561; the owner's explicit instruction is to keep
+Sync & Open writing to the same pCloud library with conflict handling).
+Amends the single-writer assumption in
+[ADR-0007](./ADR-0007-Backup-Format-And-Offload.md) and pCloud publication in
+[ADR-0009](./ADR-0009-Cloud-Recovery-Bootstrap-And-Manifest-V2.md).
+
+## Context
+
+A restored catalog is a snapshot, not proof that the remote library has not
+advanced. The source-provider ban introduced with #1549 prevents lost updates
+by disabling the requested product behavior. A read/check followed by a normal
+upload is also insufficient: two devices can pass that check before either
+writes. Cancellation does not prove that a remote write stopped.
+
+pCloud's upload API overwrites existing files. Its documented `copyfile`
+`noover=1` operation instead refuses an existing destination. We will use that
+atomic create-if-absent boundary, not an expiring client-side lock or an
+unconditional upload masquerading as compare-and-swap.
+
+## Decision
+
+### Same library, same provider
+
+Sync & Open retains the source library identity and pCloud account/root and
+participates in ordinary manual/automatic synchronization. Existing source
+markers are migrated into a version-bound sync checkpoint, not treated as a
+permanent write prohibition. A restored device keeps a fresh sealing key;
+received key material never gains local nonce-allocation authority.
+
+### Immutable, conditional publication
+
+Prepare and verify immutable encrypted objects and a complete recovery bundle
+before claiming a generation. A bundle binds its manifest, wrapped keys,
+original/sidecar/protected object references, library and parent version.
+Stable logical manifest paths resolve through the bundle's authenticated
+immutable-object map; two writers cannot overwrite each other's ciphertext.
+
+An immutable generation receipt identifies the verified bundle and its parent.
+Publishing the receipt uses pCloud's atomic no-overwrite copy to the next
+numbered slot. Exactly one contender can claim that slot. A loser reads and
+reconciles the winner; it never retries as an unconditional replacement.
+Receipts remain as fencing evidence even when older payloads become eligible
+for the existing retention policy. A late operation can only create its own
+prepared immutable slot or lose to the recorded winner; it cannot replace a
+newer bootstrap, manifest or original.
+
+Recovery reads the committed bundle and its own matching bootstrap. The old
+mutable bootstrap is legacy input, not the authoritative head of a synchronized
+library. Initial adoption binds the legacy generation and fingerprint; a
+subsequent legacy-writer change is detected and reconciled, not silently ignored.
+All participating writers need the upgraded protocol; unsupported/malformed
+claims and unverified object references fail explicitly.
+
+Publication intents, prepared paths, account binding and completion receipts
+survive restart. Unknown outcomes are reconciled against the immutable slot
+before acknowledgement, cleanup or retry. Cancellation releases callers and
+stops subsequent work without claiming an underlying provider operation stopped.
+Prepared objects cannot be garbage-collected while an uncertain claim may refer
+to them. No temporary publication lock can strand a library after process exit.
+
+### Reconcile against the common base
+
+Persist the authenticated common-base manifest and head fingerprint in encrypted
+local state. Before publishing, compare local and remote changes against that
+base. Merge independent additions and non-overlapping field changes. Equal
+changes coalesce. Different changes to the same field, delete-versus-edit,
+identity/custody changes and incompatible schema changes require explicit review.
+Do not use timestamps, arrival order or device priority to discard an edit.
+
+Main owns durable conflict items and decisions. The renderer sees only an
+admitted projection and sends typed decisions. Choices are bound to the reviewed
+local version, remote head, library and authorization epoch. A new remote head or
+local edit invalidates stale decisions and produces a new analysis. Pause,
+cancel, auth failure, account change and restart retain both sides' work.
+A conflict is a conflict, not an authentication failure or provider-switch demand.
+
+Applying remote changes preserves original content, edit revisions, variants,
+collection membership, local-only coverage/custody and protected authorization.
+Map key identities by key reference/version, never by coincident numeric IDs;
+never overwrite held material or copy another device's sealing authority.
+Duplicate-content imports must preserve valid ciphertext/AAD ownership. Apply
+metadata and custody changes through transactional/journaled main seams, with
+bounded work and cancellation, and publish only an internally consistent state.
+Deletes and original-byte replacement retain their existing explicit ceremony.
+
+### Retention, integrity and compatibility
+
+Only verified, acknowledged committed versions participate in retention. Keep
+objects referenced by retained versions, unresolved conflicts or uncertain
+publication. Do not report an exclusion/purge as completed until its actual
+remote-custody obligation is settled. Integrity checks and recovery use the same
+authenticated version/object bindings as synchronization.
+
+The first implementation targets pCloud and its contract-test adapter. Other
+providers do not acquire a pretend conditional-write capability. The Image Trail
+v1 contract and its product-role sync resolver remain unchanged; cloud-library
+sync uses a separate journal. Plaintext stays in memory or the encrypted catalog;
+no provider API receives plaintext photo data, metadata or keys.
+
+## Validation and consequences
+
+Qualify same-library write-back and two-device sequential/concurrent changes;
+non-overlapping merge, explicit edit/delete conflicts, stale decisions, nonce/key
+collisions, restart, cancellation and late success/failure, offline/auth/account
+changes, and recovery/retention. Tests must exercise the provider's no-overwrite
+operation and actual runtime wiring, not just a pure conflict detector.
+
+Run cheap gates locally in sequence and heavy qualification in hosted CI. Retain
+actual publication/conflict evidence in the PR and acceptance documentation.
+Live pCloud checks use a unique synthetic library namespace; no personal account
+content is mutated by automated tests.
+
+This adds a versioned publication protocol and durable review state. It avoids a
+permanent source-provider ban and does not claim that a check-then-upload sequence
+is race-safe. If an adapter cannot honor atomic create-if-absent, it cannot publish
+this protocol until that capability is implemented and qualified.
+
+References: [pCloud copyfile](https://docs.pcloud.com/methods/file/copyfile.html),
+[pCloud uploadfile](https://docs.pcloud.com/methods/file/uploadfile.html).
