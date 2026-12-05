@@ -26,8 +26,8 @@ async function dragControlBar(page: Page, grip: Locator, x: number, y: number): 
   await page.mouse.up();
 }
 
-test('Lightbox centers the whole control bar at the bottom and snaps a dragged bar to either edge', async ({ launchOverlook }) => {
-  const { page } = await launchOverlook({ prefix: 'overlook-e2e-lightbox-bar-', env: { OVERLOOK_SEED: '3' } });
+test('Lightbox centers the whole control bar and snaps it to either edge', async ({ launchOverlook }) => {
+  const { app, page } = await launchOverlook({ prefix: 'overlook-e2e-lightbox-bar-', env: { OVERLOOK_SEED: '3' } });
   await page.locator('.ovl-tile__img').first().waitFor();
   await page.locator('.ovl-grid__cell').nth(1).click();
   const viewport = page.getByTestId('lightbox-viewport');
@@ -53,11 +53,55 @@ test('Lightbox centers the whole control bar at the bottom and snaps a dragged b
   await expectControlBarDocked(bar, viewport, 'bottom');
   await grip.press('Home');
   await expectControlBarDocked(bar, viewport, 'top');
+  const top = await bar.boundingBox();
+  const lane = await page.locator('.ovl-lightbox__control-lane').boundingBox();
+  if (top === null || lane === null) throw new Error('Top dock is missing');
   await grip.press('ArrowRight');
   await expect(bar).toHaveAttribute('data-dock', 'floating');
+  const moved = await bar.boundingBox();
+  if (moved === null) throw new Error('Floating control bar is missing');
+  expect(moved.x).toBeCloseTo(top.x + Math.min(32, lane.x + lane.width - top.x - top.width), 0);
+  expect(moved.y).toBeCloseTo(top.y, 0);
   await expect(page.getByTestId('lightbox')).toContainText('IMG_4035.JPG');
+  await grip.press('ArrowUp');
+  await expectControlBarDocked(bar, viewport, 'top');
   await grip.press('End');
   await expectControlBarDocked(bar, viewport, 'bottom');
+  await grip.click();
+  await expect(grip).toHaveAttribute('aria-pressed', 'true');
+  await page.mouse.click(x, frame.y + frame.height / 2);
+  await expect(bar).toHaveAttribute('data-dock', 'floating');
+  await expect(grip).toHaveAttribute('aria-pressed', 'false');
+
+  await app.evaluate(({ BrowserWindow }) => {
+    const window = BrowserWindow.getAllWindows()[0];
+    window?.setContentSize(960, 600);
+    window?.webContents.setZoomFactor(2);
+  });
+  await page.keyboard.press('i');
+  await expect(page.getByRole('complementary', { name: 'Inspector' })).toBeVisible();
+  await expect.poll(async () => (await viewport.boundingBox())?.width ?? Infinity).toBeLessThanOrEqual(220);
+  for (const [key, edge] of [
+    ['Home', 'top'],
+    ['End', 'bottom'],
+  ] as const) {
+    await grip.press(key);
+    const handle = await grip.boundingBox();
+    if (handle === null) throw new Error('Compact grip is missing');
+    await dragControlBar(page, grip, handle.x + handle.width / 2 + 20, handle.y + handle.height / 2);
+    await expect(bar).toHaveAttribute('data-dock', edge);
+  }
+  await grip.click();
+  await expect(grip).toHaveAttribute('aria-pressed', 'true');
+  await grip.press('Escape');
+  await expect(grip).toHaveAttribute('aria-pressed', 'false');
+  await bar.getByTestId('lightbox-edit-crop').click();
+  await expect(viewport).toHaveAttribute('data-edit-mode', 'crop');
+  await page.keyboard.press('Escape');
+  await expect(viewport).toHaveAttribute('data-edit-mode', 'view');
+  const zoom = await viewport.getAttribute('data-zoom');
+  await bar.getByLabel('Zoom in (+)', { exact: true }).click();
+  await expect(viewport).not.toHaveAttribute('data-zoom', zoom ?? '');
 });
 
 // #93 exit criteria: the mock's keyboard contract in lightbox mode — ←/→

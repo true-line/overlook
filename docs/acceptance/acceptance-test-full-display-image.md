@@ -39,12 +39,15 @@ Electron coverage, including the keyboard-pan contract from #449.
    groups move together and the bar stays where released.
 3. Drag near the top, then the bottom. Confirm the bar snaps to the horizontal
    center and lands 100 px from the respective viewer edge.
-4. Focus the grip. Use the arrow keys to move the bar and Home and End to dock
+4. Click the grip, then click a spot over the photo to place the bar there.
+   Repeat near either edge. Press Escape with placement active to cancel it.
+5. Focus the grip. Use the arrow keys to move the bar and Home and End to dock
    it at the top and bottom. Confirm the photo stays selected while moving it.
-5. Switch photos, open the Inspector, and try the minimum window size and
+6. Switch photos, open the Inspector, and try the minimum window size and
    200% zoom. Confirm the bar retains its position, recenters in the available
-   viewer when docked, and wraps without clipping the controls.
-6. Test the edit, orientation, and zoom controls. Confirm they keep their
+   viewer when docked, and stays between the title and metadata strips. Scroll
+   the groups if the compact window needs more room for the controls.
+7. Test the edit, orientation, and zoom controls. Confirm they keep their
    independent focus states and fade and wake with the rest of the chrome.
 
 ## Transform persistence

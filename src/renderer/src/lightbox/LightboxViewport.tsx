@@ -350,7 +350,7 @@ export function LightboxViewport({
       if (
         event.target instanceof HTMLElement &&
         event.target.classList.contains('ovl-lightbox__control-grip') &&
-        isControlBarMoveKey(event)
+        (isControlBarMoveKey(event) || (event.key === 'Escape' && event.target.dataset['placing'] === 'true'))
       )
         return;
       const inField =
@@ -583,7 +583,18 @@ export function LightboxViewport({
           {intl.formatMessage(messages.unsupported)}
         </div>
       ) : null}
-      <LightboxControlBar position={controlBarPosition} onPositionChange={onControlBarPositionChange} chromeClass={chromeClass}>
+      <LightboxControlBar
+        position={controlBarPosition}
+        onPositionChange={onControlBarPositionChange}
+        chromeClass={chromeClass}
+        hint={
+          showHint && chromeVisible ? (
+            <div className="ovl-lightbox__gesture-hint prose-note" role="status">
+              Double-click to fill · Option + scroll to zoom · scroll or arrows to pan
+            </div>
+          ) : null
+        }
+      >
         {edit === undefined ? null : (
           <div
             className={`ovl-lightbox__edit ovl-lightbox__chrome${chromeClass}`}
@@ -713,11 +724,6 @@ export function LightboxViewport({
           </Button>
           <IconButton icon="plus" size="sm" label="Zoom in (+)" onClick={() => zoomBy(KEYBOARD_ZOOM_STEP)} />
         </div>
-        {showHint && chromeVisible ? (
-          <div className="ovl-lightbox__gesture-hint prose-note" role="status">
-            Double-click to fill · Option + scroll to zoom · scroll or arrows to pan
-          </div>
-        ) : null}
       </LightboxControlBar>
     </div>
   );
