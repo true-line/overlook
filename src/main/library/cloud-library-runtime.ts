@@ -1,3 +1,4 @@
+import { renameSync } from 'node:fs';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import path from 'node:path';
 
@@ -9,6 +10,7 @@ import {
 } from '../../shared/library/cloud-library.js';
 import { ensureLibraryDocumentPath } from '../../shared/library/library-document.js';
 import { libraryIdSchema } from '../../shared/library/registry.js';
+import { recordCloudBackupSource } from '../backup/cloud-backup-source.js';
 import type { StorageProvider } from '../backup/provider.js';
 import { createRestoreRunner } from '../backup/restore-runtime.js';
 import { RestoreError, toRestoreError } from '../backup/restore-types.js';
@@ -22,12 +24,13 @@ import type { SwitchOutcome } from './switch-runtime.js';
 interface CloudLibraryRuntimeOptions {
   readonly root: string;
   readonly workerUrl: URL;
-  readonly registry: () => Pick<LibraryRegistry, 'get' | 'register'>;
+  readonly registry: () => Pick<LibraryRegistry, 'get' | 'list' | 'register'>;
   readonly connectedProvider: () => Promise<StorageProvider | null>;
   readonly authorizationEpoch: () => number;
   readonly admit: () => void;
   readonly busy: () => boolean;
   readonly workChanged: (delta: 1 | -1) => void;
+  readonly waitForProviderIdle: () => Promise<void>;
   readonly safeStorage: () => SafeStorageLike;
   readonly open: (id: string) => SwitchOutcome | Promise<SwitchOutcome>;
   readonly progress: (progress: CloudLibraryProgress) => void;
@@ -37,6 +40,12 @@ interface SyncJob {
   readonly id: string;
   readonly epoch: number;
   readonly controller: AbortController;
+}
+
+async function discardCloudWorkspace(dir: string): Promise<void> {
+  await rm(dir, { recursive: true, force: true, maxRetries: 3 }).catch(() => {
+    console.error('[overlook] failed to clean up unregistered cloud library');
+  });
 }
 
 export class CloudLibraryRuntime {
@@ -78,7 +87,8 @@ export class CloudLibraryRuntime {
     this.job = job;
     this.options.workChanged(1);
     try {
-      await this.install(request, job);
+      const failure = await this.install(request, job);
+      if (failure !== null) return { failure };
     } catch (error) {
       return { failure: job.controller.signal.aborted ? 'cancelled' : toRestoreError(error).reason };
     } finally {
@@ -86,6 +96,9 @@ export class CloudLibraryRuntime {
       this.options.workChanged(-1);
     }
     try {
+      this.admitEpoch(job.epoch);
+      this.options.progress({ id: job.id, stage: 'complete', done: 1, total: 1 });
+      await this.options.waitForProviderIdle();
       this.admitEpoch(job.epoch);
       return { failure: (await this.options.open(request.id)).ok ? null : 'open-failed' };
     } catch {
@@ -107,7 +120,7 @@ export class CloudLibraryRuntime {
     }
   }
 
-  private async install(request: CloudLibrarySyncRequest, job: SyncJob): Promise<void> {
+  private async install(request: CloudLibrarySyncRequest, job: SyncJob): Promise<'excluded' | null> {
     this.requireSyncAllowed(job);
     const provider = await this.options.connectedProvider();
     if (provider?.id !== request.providerId) throw new RestoreError('auth', 'The selected provider is disconnected.');
@@ -116,12 +129,23 @@ export class CloudLibraryRuntime {
     if (!ids.includes(job.id)) throw new RestoreError('auth', 'The selected library is unavailable in the connected account.');
     this.requireSyncAllowed(job);
 
+    // Only the single-flight sync job uses this directory. Registered copies
+    // live elsewhere, so a retry can reclaim scratch data left by process exit.
+    const workspace = path.join(this.options.root, '.cloud-sync-staging');
+    const overlapsRegisteredLibrary = this.options
+      .registry()
+      .list()
+      .some((entry) => {
+        const relative = path.relative(workspace, entry.path);
+        return relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+      });
+    if (overlapsRegisteredLibrary) throw new RestoreError('io', 'A registered library is using the cloud sync staging folder.');
     const masterKey = await this.loadKey(request);
-    let workspace: string | undefined;
+    let installedParent: string | undefined;
     let registered = false;
     try {
-      await mkdir(this.options.root, { recursive: true });
-      workspace = await mkdtemp(path.join(this.options.root, 'cloud-'));
+      await rm(workspace, { recursive: true, force: true, maxRetries: 3 });
+      await mkdir(workspace, { recursive: true });
       const name = `Library ${job.id}`;
       const targetDir = ensureLibraryDocumentPath(path.join(workspace, name));
       this.requireSyncAllowed(job);
@@ -133,22 +157,36 @@ export class CloudLibraryRuntime {
           this.requireSyncAllowed(job);
           return Promise.resolve();
         },
-        events: { progress: ({ stage, done, total }) => this.options.progress({ id: job.id, stage, done, total }) },
+        events: {
+          progress: ({ stage, done, total }) => {
+            if (stage !== 'complete') this.options.progress({ id: job.id, stage, done, total });
+          },
+        },
       });
       const result = await runner.run({ masterKey, allowReplace: false, syncLibraryId: job.id, signal });
       this.requireSyncAllowed(job);
+      if ((result.coverage?.excludedCount ?? 0) > 0) return 'excluded';
       if (result.missing.length > 0 || readStoredLibraryId(targetDir) !== job.id) {
         throw new RestoreError('corrupt', 'The synced library is incomplete or its identity is invalid.');
       }
-      this.options.registry().register({ id: job.id, name, path: targetDir, createdAt: new Date().toISOString(), lastOpenedAt: null });
+      recordCloudBackupSource(targetDir, request.providerId);
+      installedParent = await mkdtemp(path.join(this.options.root, 'cloud-'));
+      this.requireSyncAllowed(job);
+      const installedPath = ensureLibraryDocumentPath(path.join(installedParent, name));
+      renameSync(targetDir, installedPath);
+      this.options.registry().register({
+        id: job.id,
+        name,
+        path: installedPath,
+        createdAt: new Date().toISOString(),
+        lastOpenedAt: null,
+      });
       registered = true;
+      return null;
     } finally {
       masterKey.fill(0);
-      if (!registered && workspace !== undefined) {
-        await rm(workspace, { recursive: true, force: true, maxRetries: 3 }).catch(() => {
-          console.error('[overlook] failed to clean up unregistered cloud library');
-        });
-      }
+      if (!registered && installedParent !== undefined) await discardCloudWorkspace(installedParent);
+      await discardCloudWorkspace(workspace);
     }
   }
 

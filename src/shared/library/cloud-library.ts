@@ -20,7 +20,7 @@ export const cloudLibrarySyncRequestSchema = cloudLibrarySchema.omit({ providerL
   password: z.string().min(1).max(1024),
 });
 
-export const cloudLibrarySyncFailureSchema = z.union([restoreFailureSchema, z.enum(['busy', 'open-failed'])]);
+export const cloudLibrarySyncFailureSchema = z.union([restoreFailureSchema, z.enum(['busy', 'excluded', 'open-failed'])]);
 export const cloudLibrarySyncResponseSchema = z.object({ failure: cloudLibrarySyncFailureSchema.nullable() });
 export const cloudLibraryProgressSchema = restoreProgressSchema.omit({ photoId: true }).extend({ id: libraryIdSchema });
 

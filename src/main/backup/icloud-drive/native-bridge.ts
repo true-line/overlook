@@ -69,6 +69,17 @@ interface NativeBinding {
   delete(bundleId: string, containerId: string, path: string, accountToken: string): Promise<void>;
 }
 
+export function iCloudUnavailableCopy(reason: ICloudDriveUnavailableReason): string {
+  const copy: Record<ICloudDriveUnavailableReason, string> = {
+    'unsupported-platform': 'iCloud Drive is available only on macOS.',
+    'unsigned-build': 'iCloud Drive requires a provisioned signed macOS build.',
+    'native-unavailable': 'iCloud Drive support is unavailable in this build.',
+    unentitled: 'This build is not entitled for iCloud Drive.',
+    'account-unavailable': 'Sign in to iCloud Drive in macOS Settings.',
+  };
+  return copy[reason];
+}
+
 export interface NativeICloudDriveBridgeOptions {
   readonly platform: NodeJS.Platform;
   readonly packaged: boolean;

@@ -78,6 +78,22 @@ export function raceWithAbort<T>(operation: Promise<T>, signal?: AbortSignal): P
   });
 }
 
+export function withDeadline<T>(operation: Promise<T>, timeoutMs: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timeout = setTimeout(() => reject(new Error('provider status timed out')), timeoutMs);
+    timeout.unref();
+    void operation.then(resolve, reject).finally(() => clearTimeout(timeout));
+  });
+}
+
+export function withAbortableDeadline<T>(operation: (signal: AbortSignal) => Promise<T>, timeoutMs: number): Promise<T> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(new Error('provider identity timed out')), timeoutMs);
+  timeout.unref();
+  const pending = Promise.resolve().then(() => operation(controller.signal));
+  return raceWithAbort(pending, controller.signal).finally(() => clearTimeout(timeout));
+}
+
 function abortReason(signal: AbortSignal): Error {
   return signal.reason instanceof Error ? signal.reason : new Error('provider operation aborted');
 }
@@ -123,7 +139,7 @@ export interface StorageProvider {
    * replacing any existing entry. Resolves the provider's recorded size. */
   put(path: string, bytes: Readable): Promise<{ bytes: number }>;
 
-  getStream(path: string): Promise<Readable>;
+  getStream(path: string, signal?: AbortSignal): Promise<Readable>;
 
   /** Existence and size without transferring the object body. Restore
    * verify uses this for originals so a metered account is not billed for

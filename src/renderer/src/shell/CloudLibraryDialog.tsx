@@ -19,7 +19,8 @@ const messages = defineMessages({
   title: { id: 'libswitch.cloud.title', defaultMessage: 'Open cloud library' },
   instruction: {
     id: 'libswitch.cloud.instruction',
-    defaultMessage: 'Choose the recovery key for this library and enter its password to sync a local copy.',
+    defaultMessage:
+      'Choose the recovery key and enter its password to sync a local copy. The source backup stays read-only from this copy.',
   },
   password: { id: 'libswitch.cloud.password', defaultMessage: 'Recovery-key password' },
   confirm: { id: 'libswitch.cloud.confirm', defaultMessage: 'Sync & Open' },
@@ -35,6 +36,10 @@ const messages = defineMessages({
   diskSpace: { id: 'libswitch.cloud.diskSpace', defaultMessage: 'Free up disk space on this device and try again.' },
   busy: { id: 'libswitch.cloud.busy', defaultMessage: 'Wait for the active backup or restore to finish, then try again.' },
   cancelled: { id: 'libswitch.cloud.cancelled', defaultMessage: 'Sync canceled. You can try again.' },
+  excluded: {
+    id: 'libswitch.cloud.excluded',
+    defaultMessage: 'This backup excludes originals. Include them in the backup on the source device and try again.',
+  },
   openFailed: { id: 'libswitch.cloud.openFailed', defaultMessage: 'Sync finished. Open the local copy from the library list.' },
   failed: { id: 'libswitch.cloud.failed', defaultMessage: 'Overlook could not sync a complete copy of this library. Try again.' },
   discovering: { id: 'libswitch.cloud.discovering', defaultMessage: 'Checking cloud backup…' },
@@ -53,6 +58,7 @@ const failureCopy: Record<CloudLibrarySyncFailure, MessageDescriptor> = {
   'wrong-key': messages.wrongKey,
   busy: messages.busy,
   cancelled: messages.cancelled,
+  excluded: messages.excluded,
   'open-failed': messages.openFailed,
   corrupt: messages.failed,
   unsupported: messages.failed,

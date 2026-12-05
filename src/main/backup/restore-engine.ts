@@ -265,7 +265,7 @@ export class RestoreEngine {
     for (const sidecar of candidate.manifest.sidecars) {
       assertNotAborted(signal);
       try {
-        const stream = await this.deps.provider.getStream(sidecar.blobPath);
+        const stream = await this.deps.provider.getStream(sidecar.blobPath, signal);
         const buf = await buffer(signal === undefined ? stream : addAbortSignal(signal, stream));
         addObjectFingerprint(fingerprints, sidecar.blobPath, buf);
         const decrypt = custody.createCompanionDecryptStream(discovery.resolveKey, sidecar);
@@ -302,7 +302,7 @@ export class RestoreEngine {
     for (const entry of entries) {
       assertNotAborted(signal);
       try {
-        const stream = await this.deps.provider.getStream(entry.object.path);
+        const stream = await this.deps.provider.getStream(entry.object.path, signal);
         const buf = await buffer(signal === undefined ? stream : addAbortSignal(signal, stream));
         addObjectFingerprint(fingerprints, entry.object.path, buf);
         const h = createHash('sha256').update(buf).digest('hex');
@@ -425,7 +425,7 @@ export class RestoreEngine {
         }
       }
     }
-    const recoveredKeys = await this.prepareRecoveredCustody(paths, discovery, candidate, request.masterKey);
+    const recoveredKeys = await this.prepareRecoveredCustody(paths, discovery, candidate, request);
     try {
       await this.restoreThumbnails(paths, store, recoveredKeys, discovery, candidate, checkpoint, missing, request.signal);
       this.emit('rebuilding', 0, restoreCandidate.manifest.photos.length, null);
@@ -521,7 +521,7 @@ export class RestoreEngine {
     for (const entry of pending) {
       assertNotAborted(signal);
       try {
-        const remoteStream = await this.deps.provider.getStream(entry.sidecar.blobPath);
+        const remoteStream = await this.deps.provider.getStream(entry.sidecar.blobPath, signal);
         await store.restoreSidecar(
           sidecarOwnerOf(entry.sidecar),
           entry.sidecar.hash,
@@ -589,7 +589,7 @@ export class RestoreEngine {
     for (const entry of pending) {
       assertNotAborted(signal);
       try {
-        const remote = await this.deps.provider.getStream(entry.object.path);
+        const remote = await this.deps.provider.getStream(entry.object.path, signal);
         await store.restoreEncrypted({
           albumId: entry.photo.albumId,
           blobRef: entry.photo.blobRef,
@@ -667,7 +667,7 @@ export class RestoreEngine {
           store.hasOriginal(photo.contentHash) &&
           (await store.verifyOriginal(photo.contentHash, discovery.resolveKey, assetOwnerOf(photo)));
         if (!shared) {
-          const remoteStream = await this.deps.provider.getStream(photo.blobPath);
+          const remoteStream = await this.deps.provider.getStream(photo.blobPath, signal);
           await store.restoreOriginal(
             photo.contentHash,
             signal === undefined ? remoteStream : addAbortSignal(signal, remoteStream),
@@ -742,7 +742,7 @@ export class RestoreEngine {
     paths: RestorePaths,
     discovery: RestoreDiscovery,
     candidate: RestoreCandidate,
-    masterKey: Buffer,
+    request: RestoreRequest,
   ): Promise<KeyStore> {
     writeLibraryId(paths.stagingDir, candidate.manifest.libraryId);
     const keysPath = join(paths.stagingDir, 'keys.json');
@@ -751,14 +751,15 @@ export class RestoreEngine {
       await writeFile(temporaryKeysPath, JSON.stringify({ version: 1, keys: discovery.bootstrap.keys }, null, 2));
       await rename(temporaryKeysPath, keysPath);
     }
-    const installed = installRecoveredMaster(paths.stagingDir, this.deps.safeStorage, masterKey);
+    const installed = installRecoveredMaster(paths.stagingDir, this.deps.safeStorage, request.masterKey);
     if (installed !== 'installed' && installed !== 'already-installed') {
       throw new RestoreError('wrong-key', `recovered master installation failed: ${installed}`);
     }
     const recovered = KeyStore.open({ safeStorage: this.deps.safeStorage, dataDir: paths.stagingDir, recordMasterBackup: false });
     try {
-      const requiresFreshWriteKey = discovery.bootstrap.schema === 1 || candidate.generation !== discovery.bootstrap.manifestGeneration;
-      if (requiresFreshWriteKey) {
+      // A synced copy and its source can keep writing independently.
+      const currentGeneration = discovery.bootstrap.schema === 2 && candidate.generation === discovery.bootstrap.manifestGeneration;
+      if (request.syncLibraryId !== undefined || !currentGeneration) {
         const recoveredActive = discovery.bootstrap.keys.find((key) => key.status === 'active');
         if (recoveredActive === undefined) throw new RestoreError('corrupt', 'recovery bootstrap has no active key');
         const activeId = recovered.currentKey().id;

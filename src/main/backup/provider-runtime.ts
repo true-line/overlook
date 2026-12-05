@@ -4,6 +4,7 @@ import type { SafeStorageLike } from '../crypto/keystore.js';
 import { readOrMintLibraryId } from '../library/library-id.js';
 import { bundledGoogleDriveClientId, bundledGoogleDriveClientSecret } from '../build-config.js';
 import { createActiveProvider } from './active-provider.js';
+import { CLOUD_SOURCE_READ_ONLY, protectCloudBackupSource, readCloudBackupSource } from './cloud-backup-source.js';
 import { GoogleDriveAuthClient } from './google-drive/auth-client.js';
 import { createGoogleDriveConnect } from './google-drive/connect.js';
 import { GoogleDriveProvider } from './google-drive/google-drive-provider.js';
@@ -13,7 +14,14 @@ import { FaultInjectingProvider, MockProvider, ProviderRegistry } from './mock-p
 import { createPCloudConnect, type PCloudConnectResult } from './pcloud/connect.js';
 import { PCloudProvider } from './pcloud/pcloud-provider.js';
 import { PCloudTokenStore } from './pcloud/token-store.js';
-import { ProviderError, raceWithAbort, type ProviderAccountIdentity, type StorageProvider } from './provider.js';
+import {
+  ProviderError,
+  raceWithAbort,
+  withAbortableDeadline,
+  withDeadline,
+  type ProviderAccountIdentity,
+  type StorageProvider,
+} from './provider.js';
 import type {
   CustodyCredential,
   CustodyPreflight,
@@ -24,7 +32,7 @@ import type {
 } from '../../shared/backup/provider-descriptor.js';
 import { ICloudDriveProvider } from './icloud-drive/icloud-drive-provider.js';
 import { ICloudDriveAuthorityStore } from './icloud-drive/authority-store.js';
-import type { ICloudDriveNativeBridge, ICloudDriveUnavailableReason } from './icloud-drive/native-bridge.js';
+import { iCloudUnavailableCopy, type ICloudDriveNativeBridge } from './icloud-drive/native-bridge.js';
 import type { CustodyReconnectResult } from './custody-reconnect.js';
 
 // Provider-selection + pCloud-custody runtime (#256), extracted from the
@@ -91,6 +99,7 @@ type AccountIdentityAttempt =
   | { readonly ok: false; readonly reauthenticate: boolean; readonly result: PCloudConnectResult };
 
 export class ProviderRuntime {
+  private cloudSourceProviderId: string | null = null;
   private readonly options: ProviderRuntimeOptions;
   private tokenStoreInstance: PCloudTokenStore | undefined;
   private connectFlow: (() => Promise<PCloudConnectResult>) | undefined;
@@ -380,6 +389,7 @@ export class ProviderRuntime {
    * survive a switch, but the registry must be rebuilt for the new library
    * before status or data operations can observe it (#387). */
   resetLibraryBinding(): void {
+    this.cloudSourceProviderId = null;
     for (const operation of this.storageInFlight.values()) operation.controller.abort(new Error('library binding changed'));
     this.storageInFlight.clear();
     this.registryInstance = undefined;
@@ -711,7 +721,7 @@ export class ProviderRuntime {
    * folder. */
   activeId(): string | null {
     const raw = this.options.providerId();
-    if (raw === null) return null;
+    if (raw === null || raw === this.cloudSourceProviderId) return null;
     if (raw === 'mock' && !this.mockEnabled()) {
       return null;
     }
@@ -738,8 +748,12 @@ export class ProviderRuntime {
   buildProvider(build: { mockRootDir: string; fault: string | undefined; libraryId?: string | undefined }): StorageProvider {
     const registry = new ProviderRegistry();
     const libraryId = build.libraryId ?? this.libraryId();
+    this.cloudSourceProviderId = readCloudBackupSource(this.options.dataDir());
+    const register = (provider: StorageProvider): void => {
+      registry.register(provider.id === this.cloudSourceProviderId ? protectCloudBackupSource(provider, this.libraryId()) : provider);
+    };
     if (this.pcloudAvailable()) {
-      registry.register(
+      register(
         new PCloudProvider({
           auth: () => this.tokenStore().load(),
           libraryId,
@@ -754,7 +768,7 @@ export class ProviderRuntime {
       ...(this.options.fetchImpl === undefined ? {} : { fetchImpl: this.options.fetchImpl }),
     });
     this.googleProviderInstance = googleProvider;
-    registry.register(googleProvider);
+    register(googleProvider);
     const iCloudProvider = new ICloudDriveProvider({
       bridge: this.options.iCloudDriveBridge,
       libraryId,
@@ -762,7 +776,7 @@ export class ProviderRuntime {
       requireExplicitAuthority: true,
     });
     this.iCloudDriveProviderInstance = iCloudProvider;
-    registry.register(iCloudProvider);
+    register(iCloudProvider);
     if (this.mockEnabled()) {
       const faulty = new FaultInjectingProvider(new MockProvider({ rootDir: build.mockRootDir, libraryId }));
       const fault = build.fault;
@@ -775,7 +789,7 @@ export class ProviderRuntime {
       ) {
         faulty.arm(fault);
       }
-      registry.register(faulty);
+      register(faulty);
     }
     this.registryInstance = registry;
     return createActiveProvider({ registry, activeId: () => this.activeId(), defaultId: () => this.defaultTarget() });
@@ -811,6 +825,7 @@ export class ProviderRuntime {
   }
 
   private async descriptor(provider: StorageProvider): Promise<ProviderDescriptor> {
+    const readOnly = provider.id === this.cloudSourceProviderId;
     const googleUnavailable = provider.id === 'google-drive' && this.googleClientId() === null;
     const iCloudStatus = provider.id === 'icloud-drive' ? await this.iCloudStatus() : null;
     const iCloudUnavailable = provider.id === 'icloud-drive' && iCloudStatus?.available !== true;
@@ -818,12 +833,14 @@ export class ProviderRuntime {
       id: provider.id,
       label: provider.label,
       capabilities: provider.capabilities,
-      available: !googleUnavailable && !iCloudUnavailable,
-      unavailableReason: googleUnavailable
-        ? 'Google Drive OAuth is not configured in this build.'
-        : iCloudUnavailable
-          ? iCloudUnavailableCopy(iCloudStatus?.reason ?? 'native-unavailable')
-          : null,
+      available: !readOnly && !googleUnavailable && !iCloudUnavailable,
+      unavailableReason: readOnly
+        ? CLOUD_SOURCE_READ_ONLY
+        : googleUnavailable
+          ? 'Google Drive OAuth is not configured in this build.'
+          : iCloudUnavailable
+            ? iCloudUnavailableCopy(iCloudStatus?.reason ?? 'native-unavailable')
+            : null,
     };
   }
 
@@ -893,31 +910,4 @@ function unavailableCapacity(providerId: string): ProviderCapacityStatus {
     ...emptyCapacity(),
     capacityRoute: providerId === 'icloud-drive' ? 'system-settings' : 'none',
   };
-}
-
-function withDeadline<T>(operation: Promise<T>, timeoutMs: number): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const timeout = setTimeout(() => reject(new Error('provider status timed out')), timeoutMs);
-    timeout.unref();
-    void operation.then(resolve, reject).finally(() => clearTimeout(timeout));
-  });
-}
-
-function withAbortableDeadline<T>(operation: (signal: AbortSignal) => Promise<T>, timeoutMs: number): Promise<T> {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(new Error('provider identity timed out')), timeoutMs);
-  timeout.unref();
-  const pending = Promise.resolve().then(() => operation(controller.signal));
-  return raceWithAbort(pending, controller.signal).finally(() => clearTimeout(timeout));
-}
-
-function iCloudUnavailableCopy(reason: ICloudDriveUnavailableReason): string {
-  const copy: Record<ICloudDriveUnavailableReason, string> = {
-    'unsupported-platform': 'iCloud Drive is available only on macOS.',
-    'unsigned-build': 'iCloud Drive requires a provisioned signed macOS build.',
-    'native-unavailable': 'iCloud Drive support is unavailable in this build.',
-    unentitled: 'This build is not entitled for iCloud Drive.',
-    'account-unavailable': 'Sign in to iCloud Drive in macOS Settings.',
-  };
-  return copy[reason];
 }

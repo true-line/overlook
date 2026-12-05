@@ -168,8 +168,8 @@ export class ICloudDriveProvider implements StorageProvider {
     }
   }
 
-  async getStream(path: string): Promise<Readable> {
-    const materialized = await this.materialize(path);
+  async getStream(path: string, signal?: AbortSignal): Promise<Readable> {
+    const materialized = await this.materialize(path, signal);
     const stream = createReadStream(materialized.file);
     const cleanup = (): void => {
       void rm(materialized.directory, { recursive: true, force: true });
@@ -277,15 +277,23 @@ export class ICloudDriveProvider implements StorageProvider {
     return entries;
   }
 
-  private async materialize(path: string): Promise<{ readonly directory: string; readonly file: string }> {
+  private async materialize(path: string, signal?: AbortSignal): Promise<{ readonly directory: string; readonly file: string }> {
     const remote = this.remotePath(path);
     const directory = await mkdtemp(join(this.temporaryRoot, 'overlook-icloud-get-'));
     const file = join(directory, 'payload.ovlk');
+    const cleanup = () => rm(directory, { recursive: true, force: true });
+    let pending: Promise<void> | undefined;
     try {
-      await this.options.bridge.materializeFile(remote, file, await this.accountToken());
+      const accountToken = await this.accountToken(signal);
+      signal?.throwIfAborted();
+      pending = this.options.bridge.materializeFile(remote, file, accountToken);
+      await raceWithAbort(pending, signal);
       return { directory, file };
     } catch (error) {
-      await rm(directory, { recursive: true, force: true });
+      // The native copy can still be writing after cancellation returns.
+      if (signal?.aborted === true && pending !== undefined) void pending.then(cleanup, cleanup).catch(() => undefined);
+      else await cleanup();
+      signal?.throwIfAborted();
       throw providerError(error);
     }
   }

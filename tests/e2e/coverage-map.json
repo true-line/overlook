@@ -2351,7 +2351,11 @@
       "coverage": [
         {
           "type": "unit-dom",
-          "paths": ["tests/backup/cloud-library-runtime.test.ts", "tests/dom/cloud-library-picker.test.tsx"]
+          "paths": [
+            "tests/backup/cloud-library-runtime.test.ts",
+            "tests/backup/restore-coverage-disclosure.test.ts",
+            "tests/dom/cloud-library-picker.test.tsx"
+          ]
         },
         {
           "type": "manual",

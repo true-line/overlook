@@ -2276,6 +2276,9 @@
   "libswitch.cloud.downloading": {
     "defaultMessage": "Downloading and verifying files…"
   },
+  "libswitch.cloud.excluded": {
+    "defaultMessage": "This backup excludes originals. Include them in the backup on the source device and try again."
+  },
   "libswitch.cloud.failed": {
     "defaultMessage": "Overlook could not sync a complete copy of this library. Try again."
   },
@@ -2283,7 +2286,7 @@
     "defaultMessage": "{provider} · Sync to this device before opening"
   },
   "libswitch.cloud.instruction": {
-    "defaultMessage": "Choose the recovery key for this library and enter its password to sync a local copy."
+    "defaultMessage": "Choose the recovery key and enter its password to sync a local copy. The source backup stays read-only from this copy."
   },
   "libswitch.cloud.name": {
     "defaultMessage": "Library {id}"

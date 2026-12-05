@@ -847,6 +847,7 @@ void externalOpen.whenReady().then(async () => {
     authorizePassword: (password) => lock.authorize(password),
     safeStorage: pickSafeStorage,
     providerBusy: custodyWorkActive,
+    waitForProviderIdle: () => providerWork.idle(),
     ...{ pcloudEnabled: productionInterop.pcloud.enabled, liveLocalEnabled: productionInterop.liveLocalEnabled },
     onManifestChanged: markManifestDebt,
     onImported: () => {

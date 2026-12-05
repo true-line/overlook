@@ -233,11 +233,11 @@ export class GoogleDriveProvider implements StorageProvider {
     return { bytes: recordedBytes };
   }
 
-  async getStream(path: string): Promise<Readable> {
+  async getStream(path: string, signal?: AbortSignal): Promise<Readable> {
     assertSafeRemotePath(path);
-    const file = await this.resolveFile(path);
+    const file = await this.resolveFile(path, false, signal);
     if (file === null) throw new ProviderError(`no Google Drive entry at ${path}`, 'not-found');
-    const response = await this.authorizedFetch(`${API}/files/${encodeURIComponent(file.id)}?alt=media`);
+    const response = await this.authorizedFetch(`${API}/files/${encodeURIComponent(file.id)}?alt=media`, { signal: signal ?? null });
     if (!response.ok) throw await this.responseError(response, 'download');
     if (response.body === null) throw new ProviderError('Google Drive download returned no body', 'transient');
     return Readable.fromWeb(response.body);
@@ -668,6 +668,7 @@ export class GoogleDriveProvider implements StorageProvider {
     try {
       response = await this.fetchImpl(url, { ...init, headers });
     } catch {
+      init.signal?.throwIfAborted();
       throw new ProviderError('Google Drive request failed: network failure', 'transient');
     }
     if (response.status === 401 && !retried) {

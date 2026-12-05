@@ -137,6 +137,7 @@ export interface AppServicesOptions {
   readonly authorizePassword: (password: string) => Promise<AppAuthorizationResult>;
   readonly backup: BackupFacadeOptions;
   readonly providerBusy: () => boolean;
+  readonly waitForProviderIdle: () => Promise<void>;
   readonly pcloudEnabled: boolean;
   readonly liveLocalEnabled: boolean;
   readonly onManifestChanged: () => void;
@@ -348,6 +349,7 @@ export function registerAppServices(options: AppServicesOptions): () => void {
     authorizationEpoch: options.authorizationEpoch,
     busy: options.providerBusy,
     workChanged: options.backup.workChanged,
+    waitForProviderIdle: options.waitForProviderIdle,
     safeStorage: options.safeStorage,
     open: (id) => options.libraries.open(id),
     progress: createEmitter(events.cloudLibraryProgress, options.broadcast),
