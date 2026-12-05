@@ -15,7 +15,6 @@ const unavailableReason = z.enum([
   'unsupported-platform',
   'unsigned-build',
   'native-unavailable',
-  'disabled',
   'content-unavailable',
   'disclosure-withheld',
 ]);

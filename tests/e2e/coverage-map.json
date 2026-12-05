@@ -3070,7 +3070,7 @@
     {
       "id": "796-native-drag-out",
       "wiki": "Acceptance-Test-Native-Drag-Out",
-      "$note": "Ordinary packages keep the bridge disabled (#1027). Main uses the public export plan for an unidentified receiver. A supported photo with withheld original fields is exported as a Baked JPEG with a privacy notice (#1137). The opt-in candidate uses AppKit for real drag-out (#1028). Harness evidence covers materialization and does not establish signed receiver acceptance.",
+      "$note": "Signed macOS packages use AppKit for real drag-out (#1028). Main uses the public export plan for an unidentified receiver. A supported photo with withheld original fields is exported as a Baked JPEG with a privacy notice (#1137). Harness evidence covers materialization.",
       "coverage": [
         {
           "type": "playwright-e2e",
@@ -3088,7 +3088,7 @@
         },
         {
           "type": "manual",
-          "reason": "Follow Acceptance-Test-Native-Drag-Out.md. Signed packaged checks keep native capability disabled and prove stable internal album drag and independent Finder and recovery-key drops. The separate signed candidate exercises actual selected-photo drops, cancellation, album handling and receiver compatibility. Signed receiver checks cover the Baked privacy fallback, disclosure refusal for unsupported media, and lock/custody behavior. TestNativeDragBridge covers materialization."
+          "reason": "Follow Acceptance-Test-Native-Drag-Out.md for signed macOS photo drops, cancellation, album handling, inbound drops and receiver compatibility. Signed receiver checks cover the Baked privacy fallback, disclosure refusal for unsupported media, and lock/custody behavior. TestNativeDragBridge covers materialization."
         }
       ]
     },

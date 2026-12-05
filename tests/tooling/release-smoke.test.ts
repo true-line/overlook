@@ -10,6 +10,7 @@ import {
   RELEASE_IMPORT_SMOKE_ERROR_MARKER,
   RELEASE_IMPORT_SMOKE_READY_MARKER,
   RELEASE_SMOKE_ARGUMENT,
+  RELEASE_SMOKE_NATIVE_DRAG_ARGUMENT,
   RELEASE_SMOKE_READY_MARKER,
   exitForReleaseSmokeIfRequested,
   parseReleaseImportSmokeRequest,
@@ -49,6 +50,22 @@ describe('packaged release launch smoke (#357)', () => {
   test('the production writer flushes the marker synchronously before exit', () => {
     const source = readFileSync(join(process.cwd(), 'src/main/release-smoke.ts'), 'utf8');
     assert.match(source, /writeSync\(process\.stdout\.fd/u);
+  });
+
+  test('fails the launch smoke when the native drag bridge is unavailable', async () => {
+    const { app, exits } = smokeApp();
+    let output = '';
+    assert.equal(
+      await exitForReleaseSmokeIfRequested(
+        { ...app, isPackaged: false },
+        ['Overlook', RELEASE_SMOKE_ARGUMENT, RELEASE_SMOKE_NATIVE_DRAG_ARGUMENT],
+        (value) => (output += value),
+      ),
+      true,
+    );
+    assert.match(output, /^overlook-release-smoke:native-drag-unavailable:/u);
+    assert.doesNotMatch(output, /overlook-release-smoke:ready/u);
+    assert.deepEqual(exits, [1]);
   });
 
   test('runs an import only with an absolute isolated profile matching Electron userData', async () => {

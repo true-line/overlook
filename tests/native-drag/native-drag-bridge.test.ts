@@ -54,42 +54,48 @@ describe('native macOS file-promise bridge (#796/#1027)', () => {
     assert.match(readFileSync(join(process.cwd(), 'native/touch-id/drag.cjs'), 'utf8'), /drag\.node\.napi/u);
   });
 
+  test('forwards unmatched pointer motion before applying the native drag threshold', () => {
+    const source = readFileSync(join(process.cwd(), 'native/touch-id/native_drag.mm'), 'utf8');
+    assert.match(
+      source,
+      /OverlookDragSource\* source = preparedSource;\s*if \(source == nil\) \{[^}]*return event;\s*\}\s*NSPoint down = [\s\S]*?std::hypot\(current\.x - down\.x, current\.y - down\.y\) < 5\.0/u,
+    );
+  });
+
   test('does not load on unsupported or unpackaged processes and fails malformed bindings closed', () => {
     let loads = 0;
     const loadBinding = () => {
       loads += 1;
       return {};
     };
-    assert.deepEqual(createNativeDragBridge({ platform: 'win32', packaged: true, enabled: true, loadBinding }).status(), {
+    assert.deepEqual(createNativeDragBridge({ platform: 'win32', packaged: true, loadBinding }).status(), {
       available: false,
       reason: 'unsupported-platform',
     });
-    assert.deepEqual(createNativeDragBridge({ platform: 'darwin', packaged: false, enabled: true, loadBinding }).status(), {
+    assert.deepEqual(createNativeDragBridge({ platform: 'darwin', packaged: false, loadBinding }).status(), {
       available: false,
       reason: 'unsigned-build',
     });
     assert.equal(loads, 0);
-    assert.deepEqual(createNativeDragBridge({ platform: 'darwin', packaged: true, enabled: true, loadBinding }).status(), {
+    assert.deepEqual(createNativeDragBridge({ platform: 'darwin', packaged: true, loadBinding }).status(), {
       available: false,
       reason: 'native-unavailable',
     });
   });
 
-  test('keeps ordinary packages disabled without loading native code (#1027)', () => {
-    let loads = 0;
+  test('refuses a packaged Mac build when the native signature check fails', () => {
     const bridge = createNativeDragBridge({
       platform: 'darwin',
       packaged: true,
-      enabled: false,
-      loadBinding: () => {
-        loads += 1;
-        throw new Error('must not load');
-      },
+      loadBinding: () => ({
+        status: () => false,
+        prepareDrag: () => assert.fail('must not prepare drag'),
+        complete: () => undefined,
+        cancelAll: () => undefined,
+      }),
     });
 
-    assert.deepEqual(bridge.status(), { available: false, reason: 'disabled' });
-    assert.equal(loads, 0);
-    assert.match(readFileSync(join(process.cwd(), 'src/main/egress-runtime.ts'), 'utf8'), /enabled: nativeDragProbeIncluded\(\)/u);
+    assert.deepEqual(bridge.status(), { available: false, reason: 'unsigned-build' });
   });
 
   test('completes receiver promises only after the bounded materializer settles', async () => {
@@ -120,7 +126,8 @@ describe('native macOS file-promise bridge (#796/#1027)', () => {
       complete: (requestId: string, error: string | null) => completions.push([requestId, error]),
       cancelAll: () => undefined,
     };
-    const bridge = createNativeDragBridge({ platform: 'darwin', packaged: true, enabled: true, loadBinding: () => binding });
+    const bridge = createNativeDragBridge({ platform: 'darwin', packaged: true, loadBinding: () => binding });
+    assert.deepEqual(bridge.status(), { available: true, reason: null, pointerDriven: true });
     let materialized = '';
     const input = {
       windowHandle: Buffer.alloc(8),

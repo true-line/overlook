@@ -6,7 +6,7 @@ import { PHOTO_DRAG_TYPE } from '../../shared/library/photo-drag.js';
 
 const nativeRequire = createRequire(import.meta.url);
 
-export type NativeDragUnavailableReason = 'unsupported-platform' | 'unsigned-build' | 'native-unavailable' | 'disabled';
+export type NativeDragUnavailableReason = 'unsupported-platform' | 'unsigned-build' | 'native-unavailable';
 
 export interface NativePromiseItem {
   readonly token: string;
@@ -102,9 +102,8 @@ function chromiumCustomData(token: string): Buffer {
 }
 
 export function createNativeDragBridge(options: {
-  readonly platform: NodeJS.Platform;
+  readonly platform?: NodeJS.Platform;
   readonly packaged: boolean;
-  readonly enabled: boolean;
   readonly bundleId?: string | undefined;
   readonly loadBinding?: (() => unknown) | undefined;
 }): NativeDragBridge {
@@ -113,17 +112,12 @@ export function createNativeDragBridge(options: {
   let closed = false;
   const resolve = (): NativeBinding | null => {
     if (closed) return null;
-    if (options.platform !== 'darwin') {
+    if ((options.platform ?? process.platform) !== 'darwin') {
       unavailable = 'unsupported-platform';
       return null;
     }
     if (!options.packaged) {
       unavailable = 'unsigned-build';
-      return null;
-    }
-    // The signed candidate build is used to qualify receiver interoperability.
-    if (!options.enabled) {
-      unavailable = 'disabled';
       return null;
     }
     if (binding !== undefined) return binding;

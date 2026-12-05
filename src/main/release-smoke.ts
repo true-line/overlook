@@ -8,8 +8,10 @@ import { ICLOUD_LIVE_CONTRACT_ARGUMENT, runICloudLiveContractIfRequested } from 
 import { createReleaseImportSmokeRunner } from './release-import-smoke.js';
 import type { ImportService } from './import/import-runtime.js';
 import type { LibraryParts } from './library/library-parts.js';
+import { createNativeDragBridge } from './native-drag/native-drag-bridge.js';
 
 export const RELEASE_SMOKE_ARGUMENT = '--overlook-release-smoke';
+export const RELEASE_SMOKE_NATIVE_DRAG_ARGUMENT = '--overlook-release-smoke-native-drag';
 export const RELEASE_SMOKE_READY_MARKER = 'overlook-release-smoke:ready';
 export const RELEASE_IMPORT_SMOKE_ARGUMENT = '--overlook-release-import-smoke';
 export const RELEASE_IMPORT_SMOKE_READY_MARKER = 'overlook-release-import-smoke:ready';
@@ -168,6 +170,16 @@ export async function exitForReleaseSmokeIfRequested(
     return true;
   }
   if (!argv.includes(RELEASE_SMOKE_ARGUMENT)) return false;
+  if (argv.includes(RELEASE_SMOKE_NATIVE_DRAG_ARGUMENT)) {
+    const bridge = createNativeDragBridge({ packaged: app.isPackaged });
+    const status = bridge.status();
+    bridge.close();
+    if (!status.available || status.pointerDriven !== true) {
+      write(`overlook-release-smoke:native-drag-unavailable:${status.reason ?? 'not-pointer-driven'}\n`);
+      app.exit(1);
+      return true;
+    }
+  }
   write(`${RELEASE_SMOKE_READY_MARKER}\n`);
   app.exit(0);
   return true;
