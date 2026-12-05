@@ -50,6 +50,7 @@ function installStub(options: StubOptions = {}): { readonly calls: string[] } {
   let currentLibraries = [...(options.libraries ?? LIBRARIES)];
   const libraries = {
     list: () => Promise.resolve({ libraries: currentLibraries }),
+    listRemote: () => Promise.resolve({ libraries: [], unavailable: false }),
     current: () => Promise.resolve({ library: options.current ?? currentLibraries.find((entry) => entry.open) ?? LIBRARIES[0] }),
     open: ({ id }: { id: string }) => {
       calls.push(`open:${id}`);

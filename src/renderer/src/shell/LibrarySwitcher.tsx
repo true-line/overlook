@@ -5,6 +5,7 @@ import { defineMessages, useIntl, type MessageDescriptor } from 'react-intl';
 import './library-switcher.css';
 import { useFormats } from '../i18n/use-formats.js';
 import type { LibraryDescriptor } from '../../../shared/library/registry.js';
+import type { CloudLibrary, CloudLibraryList } from '../../../shared/library/cloud-library.js';
 import { Button } from '../components/Button';
 import { Dialog } from '../components/Dialog';
 import { Icon } from '../components/Icon';
@@ -17,6 +18,7 @@ import { EditLibraryDisplayNameDialog } from './EditLibraryDisplayNameDialog';
 import { LibraryRow } from './LibraryRow';
 import { LibraryRowMenu } from './LibraryRowMenu';
 import { libraryRowActions } from './library-row-actions';
+import { CloudLibraryDialog, CloudLibraryListError, CloudLibraryRow } from './CloudLibraryDialog';
 
 // Library Switcher (#386, ADR-0017): view, switch, create, and manage the
 // registered libraries. Switching hands off to the main process (#385) which
@@ -29,6 +31,7 @@ type Phase = 'list' | 'switching' | 'create' | 'confirm-remove' | 'display-name'
 // its dialogs, or the footer control that started the flow. Never the panel.
 type ReturnFocus =
   | { readonly part: 'actions'; readonly libraryId: string; readonly index: number }
+  | { readonly part: 'cloud'; readonly libraryId: string }
   | { readonly part: 'first-selectable' }
   | { readonly part: 'move-several' }
   | { readonly part: 'new-library' };
@@ -109,6 +112,7 @@ const moveMessages = defineMessages({
   duplicateHint: { id: 'libswitch.displayName.duplicateHint', defaultMessage: 'Location: {location} · ID ending {id}' },
   folder: { id: 'libswitch.displayName.folder', defaultMessage: 'Library folder' },
   changed: { id: 'libswitch.displayName.changed', defaultMessage: 'Display name changed to {name}' },
+  checkingCloud: { id: 'libswitch.cloud.checking', defaultMessage: 'Checking connected cloud account…' },
 });
 
 function privacySafeLocationHint(libraryPath: string): string | null {
@@ -126,6 +130,8 @@ function focusReturnTarget(root: HTMLElement, target: ReturnFocus): void {
     element = rows.find((row) => row.dataset['libraryId'] === target.libraryId)?.querySelector('.ovl-libswitch__actions') ?? null;
     // The library left the list: the row that took its place, else the one before.
     element ??= (rows[target.index] ?? rows[target.index - 1])?.querySelector('.ovl-libswitch__rowbtn') ?? null;
+  } else if (target.part === 'cloud') {
+    element = rows.find((row) => row.dataset['cloudLibraryId'] === target.libraryId)?.querySelector('.ovl-libswitch__rowbtn') ?? null;
   } else if (target.part === 'first-selectable') {
     // With every row blocked there is nothing to check; Cancel is the way out.
     element = root.querySelector('.ovl-libswitch__rowbtn:not([aria-disabled="true"])') ?? root.querySelector('[data-testid="move-cancel"]');
@@ -155,6 +161,8 @@ export function LibrarySwitcher({
   const { formatRelativeTime } = useFormats();
   const { announce } = useAnnouncer();
   const [libs, setLibs] = useState<readonly LibraryDescriptor[] | null>(null);
+  const [cloudLibraries, setCloudLibraries] = useState<CloudLibraryList | null>(null);
+  const [cloudTarget, setCloudTarget] = useState<CloudLibrary | null>(null);
   const [currentId, setCurrentId] = useState<string | null>(null);
   // "4h ago" stamps are relative to load time, not render time (purity).
   const [loadedAt, setLoadedAt] = useState(0);
@@ -176,7 +184,21 @@ export function LibrarySwitcher({
   const rootRef = useRef<HTMLDivElement>(null);
   const returnFocusRef = useRef<ReturnFocus | null>(startInCreate ? { part: 'new-library' } : null);
   const countTimerRef = useRef<number | null>(null);
+  const cloudRequestRef = useRef(0);
   const noneSelectedId = useId();
+
+  const refreshCloud = useCallback((): void => {
+    if (switchOnly) return;
+    const request = ++cloudRequestRef.current;
+    void Promise.resolve()
+      .then(() => window.overlook.libraries.listRemote())
+      .then((result) => {
+        if (request === cloudRequestRef.current) setCloudLibraries(result);
+      })
+      .catch(() => {
+        if (request === cloudRequestRef.current) setCloudLibraries({ libraries: [], unavailable: true });
+      });
+  }, [switchOnly]);
 
   const refresh = useCallback((): void => {
     void Promise.all([window.overlook.libraries.list(), window.overlook.libraries.current()])
@@ -186,7 +208,8 @@ export function LibrarySwitcher({
         setLoadedAt(Date.now());
       })
       .catch(() => setRefusal({ kind: 'error' }));
-  }, []);
+    refreshCloud();
+  }, [refreshCloud]);
   useEffect(refresh, [refresh]);
 
   const current = libs?.find((lib) => lib.open) ?? libs?.find((lib) => lib.id === currentId) ?? null;
@@ -293,7 +316,7 @@ export function LibrarySwitcher({
   // ↑/↓ move focus between rows from anywhere in the modal (roving focus
   // keeps Enter = native activate). Document-level because the Dialog panel
   // holds focus on open — a handler on our subtree would never hear it.
-  const inList = phase === 'list' && menu === null;
+  const inList = phase === 'list' && menu === null && cloudTarget === null;
   useEffect(() => {
     if (!inList) return;
     const onKeyDown = (event: KeyboardEvent): void => {
@@ -315,13 +338,13 @@ export function LibrarySwitcher({
   useEffect(() => {
     const target = returnFocusRef.current;
     const root = rootRef.current;
-    if (phase !== 'list' || libs === null || target === null || root === null) return;
+    if (phase !== 'list' || cloudTarget !== null || libs === null || target === null || root === null) return;
     const timer = window.setTimeout(() => {
       returnFocusRef.current = null;
       focusReturnTarget(root, target);
     });
     return () => window.clearTimeout(timer);
-  }, [phase, libs, selecting]);
+  }, [phase, libs, selecting, cloudTarget]);
 
   const clearCountTimer = (): void => {
     if (countTimerRef.current !== null) window.clearTimeout(countTimerRef.current);
@@ -430,6 +453,20 @@ export function LibrarySwitcher({
     }
     onClose();
   };
+
+  if (cloudTarget !== null) {
+    return (
+      <CloudLibraryDialog
+        library={cloudTarget}
+        onBack={() => {
+          returnFocusRef.current = { part: 'cloud', libraryId: cloudTarget.id };
+          setCloudTarget(null);
+          refresh();
+        }}
+        onOpen={onClose}
+      />
+    );
+  }
 
   if (phase === 'rename' && renameTarget !== null) {
     return (
@@ -655,6 +692,28 @@ export function LibrarySwitcher({
               />
             );
           })}
+          {!switchOnly && !selecting ? (
+            <>
+              {cloudLibraries === null ? (
+                <li className="prose-note" role="status">
+                  {intl.formatMessage(moveMessages.checkingCloud)}
+                </li>
+              ) : null}
+              {cloudLibraries?.unavailable ? (
+                <CloudLibraryListError
+                  onRetry={() => {
+                    setCloudLibraries(null);
+                    refreshCloud();
+                  }}
+                />
+              ) : null}
+              {cloudLibraries?.libraries
+                .filter((remote) => !(libs ?? []).some((local) => local.id === remote.id))
+                .map((remote) => (
+                  <CloudLibraryRow key={remote.id} library={remote} onSelect={() => setCloudTarget(remote)} />
+                ))}
+            </>
+          ) : null}
         </ul>
         {menu === null ? null : (
           <LibraryRowMenu

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { readFile, readdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -15,6 +15,8 @@ import { RestoreEngine } from '../../src/main/backup/restore-engine.js';
 import { SyncLedger } from '../../src/main/backup/sync-ledger.js';
 import { createEncryptStream } from '../../src/main/crypto/envelope.js';
 import { KeyStore, type SafeStorageLike } from '../../src/main/crypto/keystore.js';
+import { sealRecoveryKey } from '../../src/main/crypto/recovery.js';
+import { CloudLibraryRuntime } from '../../src/main/library/cloud-library-runtime.js';
 import { openLibraryDatabase } from '../../src/main/db/database.js';
 import { PhotosRepository } from '../../src/main/db/photos-repository.js';
 import { run } from '../../src/main/db/sql.js';
@@ -138,6 +140,27 @@ test('restore discloses deliberate exclusions and retains a report without missi
   assert.deepEqual(result.coverage, { excludedCount: 1, excludedBytes: 2048 });
   assert.deepEqual(coordinator.status().lastResult?.coverage, result.coverage);
   assert.deepEqual(result.missing, [], 'deliberate exclusions are not missing-object failures');
+  const syncRoot = join(root, 'cloud-copies');
+  const keyPath = join(root, 'recovery.key');
+  const password = 'excluded-backup-password';
+  await writeFile(keyPath, sealRecoveryKey(masterKey, password));
+  const cloud = new CloudLibraryRuntime({
+    root: syncRoot,
+    workerUrl: new URL('../../src/main/import/thumbnail-worker.js', import.meta.url),
+    registry: () => ({ get: () => undefined, list: () => [], register: () => assert.fail('excluded backup registered') }),
+    connectedProvider: () => Promise.resolve(provider),
+    authorizationEpoch: () => 1,
+    admit: () => undefined,
+    busy: () => false,
+    workChanged: () => undefined,
+    waitForProviderIdle: () => Promise.resolve(),
+    safeStorage: () => safeStorage,
+    open: () => assert.fail('excluded backup opened'),
+    progress: ({ stage }) => assert.notEqual(stage, 'complete'),
+  });
+  assert.deepEqual(await cloud.sync({ id: LIBRARY_ID, providerId: provider.id, keyPath, password }), { failure: 'excluded' });
+  assert.equal((await cloud.list()).libraries[0]?.id, LIBRARY_ID);
+  assert.deepEqual(await readdir(syncRoot), []);
   const report = JSON.parse(await readFile(join(targetDir, 'restore-report.json'), 'utf8')) as {
     generation: number;
     coverage: { excludedCount: number; excludedBytes: number };

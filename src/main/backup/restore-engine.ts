@@ -3,7 +3,7 @@ import * as custody from './restore-key-custody.js';
 import { sidecarOwnerOf } from '../../shared/library/sidecar-files.js';
 import { isDeepStrictEqual } from 'node:util';
 import { existsSync } from 'node:fs';
-import { mkdir, rename, rm, statfs, writeFile } from 'node:fs/promises';
+import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { addAbortSignal, Readable } from 'node:stream';
 import { buffer } from 'node:stream/consumers';
@@ -14,6 +14,7 @@ import { ProtectedBlobStore, ProtectedBlobStoreError } from '../blobs/protected-
 import { KeyStore, type SafeStorageLike } from '../crypto/keystore.js';
 import { rememberOpenedMaster } from '../crypto/library-master-port.js';
 import { installRecoveredMaster } from '../crypto/recovery.js';
+import { writeLibraryId } from '../library/library-id.js';
 import { openLibraryDatabase } from '../db/database.js';
 import { PhotosRepository } from '../db/photos-repository.js';
 import { boardsSnapshot, restoreBoards } from '../db/board-repository.js';
@@ -32,11 +33,13 @@ import { discoverRestore, type RestoreCandidate, type RestoreDiscovery } from '.
 import {
   activateStagedLibrary,
   assertRestoreAuthorized,
+  defaultAvailableBytes,
   loadCheckpoint,
   recoverInterruptedActivation,
   resetStaging,
   restorePaths,
   saveCheckpoint,
+  writeRestoreReport,
   type ActivationOperations,
   type RestorePaths,
 } from './restore-staging.js';
@@ -79,6 +82,8 @@ export interface RestoreEngineDeps {
 export interface RestoreRequest {
   readonly masterKey: Buffer;
   readonly allowReplace: boolean;
+  /** Sync & Open requires a complete generation belonging to the selected home. */
+  readonly syncLibraryId?: string | undefined;
   readonly signal?: AbortSignal | undefined;
   /** Fresh app-password authority captured at discovery (#754). When present,
    * activation re-establishes the password-derived app-lock record instead of
@@ -165,11 +170,6 @@ function checkpointMatches(checkpoint: RestoreCheckpoint, discovery: RestoreDisc
     checkpoint.manifestPath === candidate.path &&
     checkpoint.sealedManifestSha256 === candidate.sealedSha256
   );
-}
-
-async function defaultAvailableBytes(path: string): Promise<number> {
-  const info = await statfs(path);
-  return Number(info.bavail) * Number(info.bsize);
 }
 
 export class RestoreEngine {
@@ -265,7 +265,7 @@ export class RestoreEngine {
     for (const sidecar of candidate.manifest.sidecars) {
       assertNotAborted(signal);
       try {
-        const stream = await this.deps.provider.getStream(sidecar.blobPath);
+        const stream = await this.deps.provider.getStream(sidecar.blobPath, signal);
         const buf = await buffer(signal === undefined ? stream : addAbortSignal(signal, stream));
         addObjectFingerprint(fingerprints, sidecar.blobPath, buf);
         const decrypt = custody.createCompanionDecryptStream(discovery.resolveKey, sidecar);
@@ -302,7 +302,7 @@ export class RestoreEngine {
     for (const entry of entries) {
       assertNotAborted(signal);
       try {
-        const stream = await this.deps.provider.getStream(entry.object.path);
+        const stream = await this.deps.provider.getStream(entry.object.path, signal);
         const buf = await buffer(signal === undefined ? stream : addAbortSignal(signal, stream));
         addObjectFingerprint(fingerprints, entry.object.path, buf);
         const h = createHash('sha256').update(buf).digest('hex');
@@ -333,6 +333,9 @@ export class RestoreEngine {
       }
       this.emit('discovering', 0, 0, null);
       const discovery = await discoverRestore(this.deps.provider, request.masterKey, request.signal);
+      if (request.syncLibraryId !== undefined && discovery.bootstrap.libraryId !== request.syncLibraryId) {
+        throw new RestoreError('corrupt', 'The cloud backup does not match the selected library.');
+      }
       if (request.verification !== undefined) {
         // #965: bind to manifest identity; extra download gaps are NOT FOUND.
         const candidate = discovery.candidates.find(
@@ -356,6 +359,7 @@ export class RestoreEngine {
           lastCandidateError = mapped;
         }
       }
+      if (request.syncLibraryId !== undefined) throw lastCandidateError ?? new RestoreError('corrupt', 'cloud sync is incomplete');
       // Partial pass (#915): no retained generation is complete — blob paths
       // are content-addressed, so one lost object usually poisons every
       // generation. Restore the newest candidate that works, skipping objects
@@ -421,7 +425,7 @@ export class RestoreEngine {
         }
       }
     }
-    const recoveredKeys = await this.prepareRecoveredCustody(paths, discovery, candidate, request.masterKey);
+    const recoveredKeys = await this.prepareRecoveredCustody(paths, discovery, candidate, request);
     try {
       await this.restoreThumbnails(paths, store, recoveredKeys, discovery, candidate, checkpoint, missing, request.signal);
       this.emit('rebuilding', 0, restoreCandidate.manifest.photos.length, null);
@@ -432,24 +436,19 @@ export class RestoreEngine {
     assertNotAborted(request.signal);
     const coverage = coverageTotals(restoreCandidate.manifest.photos);
     if ((missing !== null && missing.length > 0) || coverage.excludedCount > 0) {
-      // Deliberate exclusions are separate from failed objects. The report rides the staging→active rename as a durable
-      // file next to library.db so it survives a later user-chosen reopen
-      // (#915/#994).
-      const reportPath = join(paths.stagingDir, 'restore-report.json');
-      await writeFile(
-        `${reportPath}.tmp`,
-        JSON.stringify(
-          { version: 1, generation: candidate.generation, generatedAt: candidate.manifest.generatedAt, coverage, missing: missing ?? [] },
-          null,
-          2,
-        ),
-      );
-      await rename(`${reportPath}.tmp`, reportPath);
+      await writeRestoreReport(paths, {
+        generation: candidate.generation,
+        generatedAt: candidate.manifest.generatedAt,
+        coverage,
+        missing: missing ?? [],
+      });
     }
     this.emit('activating', 0, 1, null);
     await this.deps.beforeActivate?.();
+    if (request.syncLibraryId !== undefined) assertNotAborted(request.signal);
     await activateStagedLibrary(paths, this.deps.activationOperations);
-    rememberOpenedMaster(paths.targetDir, request.masterKey);
+    // Sync & Open records the master when the new library actually opens.
+    if (request.syncLibraryId === undefined) rememberOpenedMaster(paths.targetDir, request.masterKey);
     try {
       // Immediately after the rename: the activated library must not relaunch
       // against the replaced library's anchor. A crash before this line keeps
@@ -522,7 +521,7 @@ export class RestoreEngine {
     for (const entry of pending) {
       assertNotAborted(signal);
       try {
-        const remoteStream = await this.deps.provider.getStream(entry.sidecar.blobPath);
+        const remoteStream = await this.deps.provider.getStream(entry.sidecar.blobPath, signal);
         await store.restoreSidecar(
           sidecarOwnerOf(entry.sidecar),
           entry.sidecar.hash,
@@ -590,7 +589,7 @@ export class RestoreEngine {
     for (const entry of pending) {
       assertNotAborted(signal);
       try {
-        const remote = await this.deps.provider.getStream(entry.object.path);
+        const remote = await this.deps.provider.getStream(entry.object.path, signal);
         await store.restoreEncrypted({
           albumId: entry.photo.albumId,
           blobRef: entry.photo.blobRef,
@@ -668,7 +667,7 @@ export class RestoreEngine {
           store.hasOriginal(photo.contentHash) &&
           (await store.verifyOriginal(photo.contentHash, discovery.resolveKey, assetOwnerOf(photo)));
         if (!shared) {
-          const remoteStream = await this.deps.provider.getStream(photo.blobPath);
+          const remoteStream = await this.deps.provider.getStream(photo.blobPath, signal);
           await store.restoreOriginal(
             photo.contentHash,
             signal === undefined ? remoteStream : addAbortSignal(signal, remoteStream),
@@ -743,25 +742,24 @@ export class RestoreEngine {
     paths: RestorePaths,
     discovery: RestoreDiscovery,
     candidate: RestoreCandidate,
-    masterKey: Buffer,
+    request: RestoreRequest,
   ): Promise<KeyStore> {
-    const libraryIdPath = join(paths.stagingDir, 'library-id');
-    await writeFile(`${libraryIdPath}.tmp`, candidate.manifest.libraryId);
-    await rename(`${libraryIdPath}.tmp`, libraryIdPath);
+    writeLibraryId(paths.stagingDir, candidate.manifest.libraryId);
     const keysPath = join(paths.stagingDir, 'keys.json');
     if (!existsSync(keysPath)) {
       const temporaryKeysPath = `${keysPath}.tmp`;
       await writeFile(temporaryKeysPath, JSON.stringify({ version: 1, keys: discovery.bootstrap.keys }, null, 2));
       await rename(temporaryKeysPath, keysPath);
     }
-    const installed = installRecoveredMaster(paths.stagingDir, this.deps.safeStorage, masterKey);
+    const installed = installRecoveredMaster(paths.stagingDir, this.deps.safeStorage, request.masterKey);
     if (installed !== 'installed' && installed !== 'already-installed') {
       throw new RestoreError('wrong-key', `recovered master installation failed: ${installed}`);
     }
     const recovered = KeyStore.open({ safeStorage: this.deps.safeStorage, dataDir: paths.stagingDir, recordMasterBackup: false });
     try {
-      const requiresFreshWriteKey = discovery.bootstrap.schema === 1 || candidate.generation !== discovery.bootstrap.manifestGeneration;
-      if (requiresFreshWriteKey) {
+      // A synced copy and its source can keep writing independently.
+      const currentGeneration = discovery.bootstrap.schema === 2 && candidate.generation === discovery.bootstrap.manifestGeneration;
+      if (request.syncLibraryId !== undefined || !currentGeneration) {
         const recoveredActive = discovery.bootstrap.keys.find((key) => key.status === 'active');
         if (recoveredActive === undefined) throw new RestoreError('corrupt', 'recovery bootstrap has no active key');
         const activeId = recovered.currentKey().id;

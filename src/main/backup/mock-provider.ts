@@ -127,7 +127,7 @@ export class MockProvider implements StorageProvider {
     return { bytes: written };
   }
 
-  async getStream(path: string): Promise<Readable> {
+  async getStream(path: string, signal?: AbortSignal): Promise<Readable> {
     this.assertAuth();
     const target = this.resolve(path);
     try {
@@ -135,7 +135,7 @@ export class MockProvider implements StorageProvider {
     } catch {
       throw new ProviderError(`no remote entry at ${path}`, 'not-found');
     }
-    return createReadStream(target);
+    return createReadStream(target, signal === undefined ? undefined : { signal });
   }
 
   async probe(path: string, signal?: AbortSignal): Promise<{ bytes: number }> {
@@ -256,11 +256,11 @@ export class FaultInjectingProvider implements StorageProvider {
     return this.inner.put(path, bytes);
   }
 
-  async getStream(path: string): Promise<Readable> {
+  async getStream(path: string, signal?: AbortSignal): Promise<Readable> {
     if (this.faults.has('transient-get')) {
       throw new ProviderError('injected download failure', 'transient');
     }
-    return this.inner.getStream(path);
+    return this.inner.getStream(path, signal);
   }
 
   async probe(path: string, signal?: AbortSignal): Promise<{ bytes: number }> {

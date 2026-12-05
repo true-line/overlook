@@ -39,7 +39,7 @@ export function createActiveProvider(options: ActiveProviderOptions): StoragePro
     authState: () => delegate().authState(),
     accountIdentity: (signal) => delegate().accountIdentity(signal),
     put: (path, bytes) => delegate().put(path, bytes),
-    getStream: (path) => delegate().getStream(path),
+    getStream: (path, signal) => delegate().getStream(path, signal),
     probe: (path, signal) => delegate().probe(path, signal),
     list: (prefix, signal) => delegate().list(prefix, signal),
     delete: (path) => delegate().delete(path),

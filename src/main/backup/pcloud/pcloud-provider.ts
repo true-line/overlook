@@ -341,6 +341,7 @@ export class PCloudProvider implements StorageProvider {
     try {
       response = await this.fetchImpl(`https://${record.apiHost}/${method}`, init);
     } catch (error) {
+      signal?.throwIfAborted();
       const message = error instanceof Error ? error.message : 'network failure';
       throw new ProviderError(redactTokens(`pCloud ${method} failed: ${message}`), 'transient');
     }
@@ -409,8 +410,8 @@ export class PCloudProvider implements StorageProvider {
     }
   }
 
-  async getStream(path: string): Promise<Readable> {
-    const data = await this.api('getfilelink', { path: this.remotePath(path) });
+  async getStream(path: string, signal?: AbortSignal): Promise<Readable> {
+    const data = await this.api('getfilelink', { path: this.remotePath(path) }, undefined, signal);
     const hosts = Array.isArray(data['hosts']) ? (data['hosts'] as string[]) : [];
     const filePath = typeof data['path'] === 'string' ? data['path'] : null;
     if (hosts[0] === undefined || filePath === null) {
@@ -418,8 +419,9 @@ export class PCloudProvider implements StorageProvider {
     }
     let response: Response;
     try {
-      response = await this.fetchImpl(`https://${hosts[0]}${filePath}`);
+      response = await this.fetchImpl(`https://${hosts[0]}${filePath}`, { signal: signal ?? null });
     } catch (error) {
+      signal?.throwIfAborted();
       const message = error instanceof Error ? error.message : 'network failure';
       throw new ProviderError(redactTokens(`pCloud download failed: ${message}`), 'transient');
     }

@@ -109,7 +109,7 @@ async function openCandidate(
   signal?: AbortSignal,
 ): Promise<RestoreCandidate> {
   assertNotAborted(signal);
-  const sealed = await readLimited(await provider.getStream(entry.path), MAX_MANIFEST_BYTES, signal);
+  const sealed = await readLimited(await provider.getStream(entry.path, signal), MAX_MANIFEST_BYTES, signal);
   const sealedSha256 = createHash('sha256').update(sealed).digest('hex');
   if (expectedSha256 !== undefined && sealedSha256 !== expectedSha256) {
     throw new RestoreError('corrupt', `${entry.path} does not match its authenticated recovery-bootstrap digest`);
@@ -161,7 +161,7 @@ export async function discoverRestore(provider: StorageProvider, masterKey: Buff
   try {
     assertNotAborted(signal);
     if ((await provider.authState()) !== 'connected') throw new RestoreError('auth', 'backup provider is not connected');
-    const bootstrapBytes = await readLimited(await provider.getStream('recovery/bootstrap.ovrb'), MAX_BOOTSTRAP_BYTES, signal);
+    const bootstrapBytes = await readLimited(await provider.getStream('recovery/bootstrap.ovrb', signal), MAX_BOOTSTRAP_BYTES, signal);
     let bootstrap: RecoveryBootstrap;
     try {
       bootstrap = openRecoveryBootstrap(bootstrapBytes, masterKey);
@@ -170,7 +170,7 @@ export async function discoverRestore(provider: StorageProvider, masterKey: Buff
       const reason = /authentication|wrapped key/u.test(message) ? 'wrong-key' : 'corrupt';
       throw new RestoreError(reason, message);
     }
-    const entries = (await provider.list('manifest'))
+    const entries = (await provider.list('manifest', signal))
       .map((entry) => ({ entry, generation: generationOf(entry) }))
       .filter((item): item is { entry: RemoteEntry; generation: number } => item.generation !== null)
       .sort((left, right) => right.generation - left.generation);

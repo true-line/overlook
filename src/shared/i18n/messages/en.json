@@ -2234,6 +2234,93 @@
   "libswitch.actions.duplicate": {
     "defaultMessage": "Actions for {name} ({hint})"
   },
+  "libswitch.cloud.activating": {
+    "defaultMessage": "Preparing local library…"
+  },
+  "libswitch.cloud.back": {
+    "defaultMessage": "Back to libraries"
+  },
+  "libswitch.cloud.busy": {
+    "defaultMessage": "Wait for the active backup or restore to finish, then try again."
+  },
+  "libswitch.cloud.cancel": {
+    "defaultMessage": "Cancel sync"
+  },
+  "libswitch.cloud.canceling": {
+    "defaultMessage": "Canceling sync…"
+  },
+  "libswitch.cloud.cancelled": {
+    "defaultMessage": "Sync canceled. You can try again."
+  },
+  "libswitch.cloud.checking": {
+    "defaultMessage": "Checking connected cloud account…"
+  },
+  "libswitch.cloud.complete": {
+    "defaultMessage": "Opening library…"
+  },
+  "libswitch.cloud.confirm": {
+    "defaultMessage": "Sync & Open"
+  },
+  "libswitch.cloud.count": {
+    "defaultMessage": "{done, number} / {total, number}"
+  },
+  "libswitch.cloud.disconnected": {
+    "defaultMessage": "Reconnect the cloud account in Settings and try again."
+  },
+  "libswitch.cloud.discovering": {
+    "defaultMessage": "Checking cloud backup…"
+  },
+  "libswitch.cloud.diskSpace": {
+    "defaultMessage": "Free up disk space on this device and try again."
+  },
+  "libswitch.cloud.downloading": {
+    "defaultMessage": "Downloading and verifying files…"
+  },
+  "libswitch.cloud.excluded": {
+    "defaultMessage": "This backup excludes originals. Include them in the backup on the source device and try again."
+  },
+  "libswitch.cloud.failed": {
+    "defaultMessage": "Overlook could not sync a complete copy of this library. Try again."
+  },
+  "libswitch.cloud.hint": {
+    "defaultMessage": "{provider} · Sync to this device before opening"
+  },
+  "libswitch.cloud.instruction": {
+    "defaultMessage": "Choose the recovery key and enter its password to sync a local copy. The source backup stays read-only from this copy."
+  },
+  "libswitch.cloud.name": {
+    "defaultMessage": "Library {id}"
+  },
+  "libswitch.cloud.offline": {
+    "defaultMessage": "The cloud account could not be reached. Try again."
+  },
+  "libswitch.cloud.openFailed": {
+    "defaultMessage": "Sync finished. Open the local copy from the library list."
+  },
+  "libswitch.cloud.password": {
+    "defaultMessage": "Recovery-key password"
+  },
+  "libswitch.cloud.rebuilding": {
+    "defaultMessage": "Rebuilding thumbnails and catalog…"
+  },
+  "libswitch.cloud.remote": {
+    "defaultMessage": "Remote"
+  },
+  "libswitch.cloud.retry": {
+    "defaultMessage": "Retry cloud discovery"
+  },
+  "libswitch.cloud.title": {
+    "defaultMessage": "Open cloud library"
+  },
+  "libswitch.cloud.unavailable": {
+    "defaultMessage": "Cloud libraries are unavailable. Try again."
+  },
+  "libswitch.cloud.verifying": {
+    "defaultMessage": "Verifying cloud backup…"
+  },
+  "libswitch.cloud.wrongKey": {
+    "defaultMessage": "Check that the recovery key and its password belong to this library."
+  },
   "libswitch.displayName.cancel": {
     "defaultMessage": "Cancel"
   },

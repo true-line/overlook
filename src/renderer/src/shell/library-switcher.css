@@ -95,6 +95,15 @@
   color: var(--text-body);
 }
 
+.ovl-libswitch__cloud-label {
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+
+.ovl-libswitch__cloud-label > .mono-data {
+  min-width: 0;
+}
+
 .ovl-libswitch__path {
   color: var(--text-muted);
   overflow: hidden;

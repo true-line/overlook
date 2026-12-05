@@ -635,6 +635,7 @@ const egressRuntime = new EgressRuntime({
 });
 
 async function closeLibraryResources(mode: 'restore' | 'lock' | 'switch'): Promise<void> {
+  cancelCloudLibrarySync?.();
   registryRuntime.closeDocumentSummary();
   [autoBackupTrigger, manifestSyncTrigger] = [undefined, undefined];
   importRuntime?.service.close();
@@ -714,6 +715,7 @@ const { switchLibrary, getRelocationRuntime, settleRelocationJournals, reportSta
   harnessEnv,
 });
 let appLockHost: AppLockHost | undefined, restoreRuntime: RestoreRuntime | undefined;
+let cancelCloudLibrarySync: (() => void) | undefined;
 const recoveryExportReceipt = new RecoveryExportReceipt();
 function buildAppLockController(): ReturnType<typeof createAppLockRuntime> {
   return createAppLockRuntime({
@@ -797,7 +799,7 @@ void externalOpen.whenReady().then(async () => {
     send: (name, payload) => broadcast((win) => win.webContents.send(name, payload)),
     settings: () => getSettingsStore().get(),
   });
-  registerAppServices({
+  cancelCloudLibrarySync = registerAppServices({
     dataDir: () => libraryDataDir(),
     harnessEnv,
     libraryOpen: () => libraryService !== undefined,
@@ -820,6 +822,7 @@ void externalOpen.whenReady().then(async () => {
       }),
       open: switchLibrary,
     },
+    libraryRegistry: () => registryRuntime.getRegistry(),
     getProtected: getProtectedRuntime,
     getThumbs: getThumbService,
     ...{ getEdits: () => ensureMaintenanceServices().photoEdits, getProvenance: () => ensureMaintenanceServices().provenance },
@@ -844,6 +847,7 @@ void externalOpen.whenReady().then(async () => {
     authorizePassword: (password) => lock.authorize(password),
     safeStorage: pickSafeStorage,
     providerBusy: custodyWorkActive,
+    waitForProviderIdle: () => providerWork.idle(),
     ...{ pcloudEnabled: productionInterop.pcloud.enabled, liveLocalEnabled: productionInterop.liveLocalEnabled },
     onManifestChanged: markManifestDebt,
     onImported: () => {
