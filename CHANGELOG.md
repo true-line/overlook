@@ -1,5 +1,11 @@
 # photos
 
+## 0.80.0
+
+### Minor Changes
+
+- 4ea0a13: Show remote cloud libraries in the library picker and sync a complete local copy before opening it.
+
 ## 0.79.3
 
 ### Patch Changes
