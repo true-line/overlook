@@ -54,6 +54,14 @@ describe('native macOS file-promise bridge (#796/#1027)', () => {
     assert.match(readFileSync(join(process.cwd(), 'native/touch-id/drag.cjs'), 'utf8'), /drag\.node\.napi/u);
   });
 
+  test('forwards unmatched pointer motion before applying the native drag threshold', () => {
+    const source = readFileSync(join(process.cwd(), 'native/touch-id/native_drag.mm'), 'utf8');
+    assert.match(
+      source,
+      /OverlookDragSource\* source = preparedSource;\s*if \(source == nil\) \{[^}]*return event;\s*\}\s*NSPoint down = [\s\S]*?std::hypot\(current\.x - down\.x, current\.y - down\.y\) < 5\.0/u,
+    );
+  });
+
   test('does not load on unsupported or unpackaged processes and fails malformed bindings closed', () => {
     let loads = 0;
     const loadBinding = () => {

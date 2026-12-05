@@ -74,9 +74,7 @@ export class EgressRuntime {
       },
       activity: this.options.activity,
       bridge:
-        testDestination === undefined
-          ? createNativeDragBridge({ platform: process.platform, packaged: app.isPackaged })
-          : new TestNativeDragBridge(testDestination),
+        testDestination === undefined ? createNativeDragBridge({ packaged: app.isPackaged }) : new TestNativeDragBridge(testDestination),
       getPhoto: (photoId) => repo.get(photoId),
       editHead: (photoId) => revisions.head(photoId).head,
       isMigrating: (photoId) => repo.isInProtectedMigration(photoId),

@@ -302,16 +302,17 @@ void InstallMouseMonitor(Napi::Env env) {
       ClearGesture();
       return event;
     }
+    OverlookDragSource* source = preparedSource;
+    if (source == nil) {
+      ClearGesture();
+      TraceSession("chromium-fallback");
+      return event;
+    }
     NSPoint down = pointerDown.locationInWindow;
     NSPoint current = event.locationInWindow;
     if (std::hypot(current.x - down.x, current.y - down.y) < 5.0) return nil;
     NSEvent* initiatingEvent = pointerDown;
-    OverlookDragSource* source = preparedSource;
     ClearGesture();
-    if (source == nil) {
-      TraceSession("chromium-fallback");
-      return event;
-    }
     // Suppress any remaining mouse movement from this press, including
     // movement after Escape and before the button is released.
     claimedPress = true;

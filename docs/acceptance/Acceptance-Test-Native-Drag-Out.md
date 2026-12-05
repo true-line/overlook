@@ -58,6 +58,7 @@ native-session acceptance.
 3. Drop photos onto the desktop and into Finder, Safari/Chrome, Mail, and Preview. Confirm each receiver gets the promised image and Overlook remains responsive.
 4. Repeat with one selected photo, a multi-selection, an offloaded photo, and while locking Overlook. Confirm canceled deliveries leave no plaintext scratch or partial receiver file.
 5. Drag files from Finder into Overlook and drop a recovery key on its declared target. Confirm these independent inbound paths remain responsive.
+6. Open the photo grid, switch to a Moodboard, and move a placement by 1 to 4 points. Confirm the placement follows the pointer.
 
 ## Signed initiation evidence
 

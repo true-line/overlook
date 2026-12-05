@@ -31,7 +31,7 @@ try {
   assert.equal(typeof drag.installInitiationProbe, process.env.OVERLOOK_NATIVE_DRAG_PROBE === '1' ? 'function' : 'undefined');
 
   const result = await new Promise((resolveResult, reject) => {
-    const child = spawn(executable, ['--overlook-release-smoke', `--user-data-dir=${profile}`], {
+    const child = spawn(executable, ['--overlook-release-smoke', '--overlook-release-smoke-native-drag', `--user-data-dir=${profile}`], {
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     let stdout = '';

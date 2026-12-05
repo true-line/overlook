@@ -102,7 +102,7 @@ function chromiumCustomData(token: string): Buffer {
 }
 
 export function createNativeDragBridge(options: {
-  readonly platform: NodeJS.Platform;
+  readonly platform?: NodeJS.Platform;
   readonly packaged: boolean;
   readonly bundleId?: string | undefined;
   readonly loadBinding?: (() => unknown) | undefined;
@@ -112,7 +112,7 @@ export function createNativeDragBridge(options: {
   let closed = false;
   const resolve = (): NativeBinding | null => {
     if (closed) return null;
-    if (options.platform !== 'darwin') {
+    if ((options.platform ?? process.platform) !== 'darwin') {
       unavailable = 'unsupported-platform';
       return null;
     }
