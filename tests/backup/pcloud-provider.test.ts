@@ -416,3 +416,33 @@ describe('pCloud provider adapter (#255)', () => {
     });
   });
 });
+
+for (const result of [0, 2004]) {
+  test(`pCloud conditional copy uses server noover and maps result ${String(result)} without replacement (#1561)`, async () => {
+    const { provider, calls } = world({
+      createfolderifnotexists: () => ok(),
+      copyfile: (params) => {
+        assert.equal(params.get('path'), '/Overlook/lib1/cloud-sync/pending/prepared');
+        assert.equal(params.get('topath'), '/Overlook/lib1/cloud-sync/slots/2');
+        assert.equal(params.get('noover'), '1');
+        return { result };
+      },
+    });
+    assert.equal(await provider.copyIfAbsent('cloud-sync/pending/prepared', 'cloud-sync/slots/2'), result === 0);
+    assert.equal(calls.filter((call) => call.method === 'copyfile').length, 1);
+    assert.equal(
+      calls.some((call) => call.method === 'uploadfile' || call.method === 'deletefile'),
+      false,
+    );
+  });
+}
+
+test('pCloud conditional copy validates both paths and sends no request after cancellation (#1561)', async () => {
+  const { provider, calls } = world({});
+  const controller = new AbortController();
+  controller.abort();
+  await assert.rejects(provider.copyIfAbsent('pending/source', 'slots/2', controller.signal), { name: 'AbortError' });
+  await assert.rejects(provider.copyIfAbsent('../other/source', 'slots/2'), ProviderError);
+  await assert.rejects(provider.copyIfAbsent('pending/source', '../other/2'), ProviderError);
+  assert.equal(calls.length, 0);
+});

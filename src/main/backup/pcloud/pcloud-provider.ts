@@ -350,6 +350,7 @@ export class PCloudProvider implements StorageProvider {
     }
     const data = (await response.json()) as Record<string, unknown>;
     const result = typeof data['result'] === 'number' ? data['result'] : Number.NaN;
+    if (result === 2004 && method === 'copyfile' && params['noover'] === '1') return data;
     if (result !== 0) {
       const detail = typeof data['error'] === 'string' ? data['error'] : `result ${String(result)}`;
       throw new ProviderError(redactTokens(`pCloud ${method} failed: ${detail}`), kindForResult(result));
@@ -363,7 +364,7 @@ export class PCloudProvider implements StorageProvider {
     return `${this.root}/${path}`;
   }
 
-  private async ensureFolder(remoteFolder: string): Promise<void> {
+  private async ensureFolder(remoteFolder: string, signal?: AbortSignal): Promise<void> {
     if (this.knownFolders.has(remoteFolder)) {
       return;
     }
@@ -375,7 +376,8 @@ export class PCloudProvider implements StorageProvider {
       if (this.knownFolders.has(current)) {
         continue;
       }
-      await this.api('createfolderifnotexists', { path: current });
+      signal?.throwIfAborted();
+      await this.api('createfolderifnotexists', { path: current }, undefined, signal);
       this.knownFolders.add(current);
     }
   }
@@ -408,6 +410,16 @@ export class PCloudProvider implements StorageProvider {
     } finally {
       await upload.cleanup();
     }
+  }
+
+  async copyIfAbsent(source: string, destination: string, signal?: AbortSignal): Promise<boolean> {
+    signal?.throwIfAborted();
+    const from = this.remotePath(source);
+    const to = this.remotePath(destination);
+    await this.ensureFolder(to.slice(0, to.lastIndexOf('/')), signal);
+    signal?.throwIfAborted();
+    const result = await this.api('copyfile', { path: from, topath: to, noover: '1' }, undefined, signal);
+    return result['result'] === 0;
   }
 
   async getStream(path: string, signal?: AbortSignal): Promise<Readable> {
