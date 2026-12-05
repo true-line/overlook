@@ -17,6 +17,7 @@ import { Button } from '../components/Button';
 import { IconButton } from '../components/IconButton';
 import { previewFailureLabel } from '../components/previewFailureLabel';
 import { CropOverlay } from './CropOverlay';
+import { LightboxControlBar, isControlBarMoveKey, type ControlBarPosition } from './LightboxControlBar';
 import {
   DEFAULT_ORIENTATION,
   DEFAULT_VIEW_INTENT,
@@ -88,6 +89,8 @@ interface LightboxViewportProps {
   readonly photo: PhotoRecord;
   readonly viewIntent: LightboxViewIntent;
   readonly onViewIntentChange: (intent: LightboxViewIntent) => void;
+  readonly controlBarPosition: ControlBarPosition;
+  readonly onControlBarPositionChange: (position: ControlBarPosition) => void;
   readonly imageSrc: string;
   readonly chromeVisible: boolean;
   readonly onActivity: () => void;
@@ -137,6 +140,8 @@ export function LightboxViewport({
   photo,
   viewIntent,
   onViewIntentChange,
+  controlBarPosition,
+  onControlBarPositionChange,
   imageSrc,
   chromeVisible,
   onActivity,
@@ -187,7 +192,6 @@ export function LightboxViewport({
   const cropOffset = cropCenterOffset(activeCrop);
   const cropShift = { x: -cropOffset.x * fullOriented.width * transform.zoom, y: -cropOffset.y * fullOriented.height * transform.zoom };
   const clip = activeCrop === null ? null : cropClipInset(activeCrop, orientation);
-  const toolbarTop = Math.max(64, Math.min((viewport.height + fitted.height) / 2 - 8, viewport.height - 92));
   const chromeClass = chromeVisible ? ' ovl-lightbox__chrome--on' : '';
   const dirty = edit !== undefined && !transformsEqual(draft, persisted);
   const editable = edit !== undefined && edit.unsupported === null && !edit.busy;
@@ -343,6 +347,12 @@ export function LightboxViewport({
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
+      if (
+        event.target instanceof HTMLElement &&
+        event.target.classList.contains('ovl-lightbox__control-grip') &&
+        isControlBarMoveKey(event)
+      )
+        return;
       const inField =
         event.target instanceof HTMLElement && event.target.closest('input, textarea, select, [contenteditable="true"]') !== null;
       const modalOpen = document.querySelector('[role="dialog"][aria-modal="true"]') !== null;
@@ -568,152 +578,147 @@ export function LightboxViewport({
           {previewFailureLabel(intl, photo.previewFailure)}
         </div>
       ) : null}
-      {showHint && chromeVisible ? (
-        <div className="ovl-lightbox__gesture-hint prose-note" role="status">
-          Double-click to fill · Option + scroll to zoom · scroll or arrows to pan
-        </div>
-      ) : null}
       {edit !== undefined && edit.unsupported !== null ? (
         <div className="ovl-lightbox__edit-status prose-note" role="status" data-testid="lightbox-edit-unsupported">
           {intl.formatMessage(messages.unsupported)}
         </div>
       ) : null}
-      <div
-        className={`ovl-lightbox__orientation ovl-lightbox__chrome${chromeClass}`}
-        role="toolbar"
-        aria-label="Image orientation controls"
-        style={{ top: toolbarTop }}
-      >
-        <IconButton
-          icon="refresh-cw"
-          size="md"
-          label={commandLabel('view.lightbox.orientationReset')}
-          aria-keyshortcuts={ariaShortcut('view.lightbox.orientationReset')}
-          onClick={resetOrientation}
-        />
-        <IconButton
-          icon="flip-horizontal-2"
-          size="md"
-          label={commandLabel('view.lightbox.flipHorizontal')}
-          aria-keyshortcuts={ariaShortcut('view.lightbox.flipHorizontal')}
-          onClick={flipHorizontal}
-        />
-        <IconButton
-          icon="flip-horizontal-2"
-          size="md"
-          className="ovl-lightbox__flip-vertical"
-          label={commandLabel('view.lightbox.flipVertical')}
-          aria-keyshortcuts={ariaShortcut('view.lightbox.flipVertical')}
-          onClick={flipVertical}
-        />
-        <span className="ovl-lightbox__orientation-divider" role="separator" aria-orientation="vertical" />
-        <IconButton
-          icon="rotate-ccw"
-          size="md"
-          label={commandLabel('view.lightbox.rotateLeft')}
-          aria-keyshortcuts={ariaShortcut('view.lightbox.rotateLeft')}
-          onClick={() => rotateBy(-1)}
-        />
-        <IconButton
-          icon="rotate-cw"
-          size="md"
-          label={commandLabel('view.lightbox.rotateRight')}
-          aria-keyshortcuts={ariaShortcut('view.lightbox.rotateRight')}
-          onClick={() => rotateBy(1)}
-        />
-      </div>
-      <div
-        className={`ovl-lightbox__zoom ovl-lightbox__chrome${chromeClass}`}
-        role="toolbar"
-        aria-label="Image zoom controls"
-        style={{ top: toolbarTop }}
-      >
-        <IconButton icon="minus" size="sm" label="Zoom out (−)" onClick={() => zoomBy(1 / KEYBOARD_ZOOM_STEP)} />
-        <Button
-          className="ovl-lightbox__zoom-reset mono-data"
-          variant="ghost"
-          size="sm"
-          aria-label={intl.formatMessage(messages.fitImage, { zoom: String(Math.round(transform.zoom * 100)) })}
-          onClick={resetView}
-        >
-          {Math.round(transform.zoom * 100)}%
-        </Button>
-        <IconButton icon="plus" size="sm" label="Zoom in (+)" onClick={() => zoomBy(KEYBOARD_ZOOM_STEP)} />
-      </div>
-      {edit === undefined ? null : (
+      <LightboxControlBar position={controlBarPosition} onPositionChange={onControlBarPositionChange} chromeClass={chromeClass}>
+        {edit === undefined ? null : (
+          <div
+            className={`ovl-lightbox__edit ovl-lightbox__chrome${chromeClass}`}
+            role="toolbar"
+            aria-label={intl.formatMessage(messages.editToolbar)}
+            data-testid="lightbox-edit-toolbar"
+          >
+            {cropMode ? (
+              <>
+                <Button size="sm" variant="primary" icon="check" data-testid="lightbox-crop-apply" onClick={() => leaveCropMode(true)}>
+                  {intl.formatMessage(messages.cropApply)}
+                </Button>
+                <Button size="sm" variant="ghost" icon="x" data-testid="lightbox-crop-cancel" onClick={() => leaveCropMode(false)}>
+                  {intl.formatMessage(messages.cropCancel)}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={cropDraft === null}
+                  data-testid="lightbox-crop-clear"
+                  onClick={() => setCropDraft(null)}
+                >
+                  {intl.formatMessage(messages.cropClear)}
+                </Button>
+              </>
+            ) : (
+              <>
+                <IconButton
+                  icon="crop"
+                  size="md"
+                  label={commandLabel('photo.edit.crop')}
+                  aria-keyshortcuts={ariaShortcut('photo.edit.crop')}
+                  data-testid="lightbox-edit-crop"
+                  disabled={!editable}
+                  onClick={enterCropMode}
+                />
+                <Button
+                  size="sm"
+                  variant={dirty ? 'primary' : 'ghost'}
+                  disabled={!dirty || !editable}
+                  aria-keyshortcuts={ariaShortcut('photo.edit.save')}
+                  data-testid="lightbox-edit-save"
+                  onClick={saveEdit}
+                >
+                  {commandLabel('photo.edit.save')}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={!editable || (!dirty && isIdentityTransform(persisted))}
+                  data-testid="lightbox-edit-reset"
+                  onClick={resetEdits}
+                >
+                  {commandLabel('photo.edit.reset')}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={!editable || !edit.canRevert}
+                  data-testid="lightbox-edit-revert"
+                  onClick={revertEdit}
+                >
+                  {commandLabel('photo.edit.revert')}
+                </Button>
+                {dirty ? (
+                  <span className="ovl-lightbox__edit-dirty mono-data" role="status">
+                    {intl.formatMessage(messages.unsaved)}
+                  </span>
+                ) : null}
+              </>
+            )}
+          </div>
+        )}
         <div
-          className={`ovl-lightbox__edit ovl-lightbox__chrome${chromeClass}`}
+          className={`ovl-lightbox__orientation ovl-lightbox__chrome${chromeClass}`}
           role="toolbar"
-          aria-label={intl.formatMessage(messages.editToolbar)}
-          data-testid="lightbox-edit-toolbar"
-          style={{ top: toolbarTop }}
+          aria-label="Image orientation controls"
         >
-          {cropMode ? (
-            <>
-              <Button size="sm" variant="primary" icon="check" data-testid="lightbox-crop-apply" onClick={() => leaveCropMode(true)}>
-                {intl.formatMessage(messages.cropApply)}
-              </Button>
-              <Button size="sm" variant="ghost" icon="x" data-testid="lightbox-crop-cancel" onClick={() => leaveCropMode(false)}>
-                {intl.formatMessage(messages.cropCancel)}
-              </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                disabled={cropDraft === null}
-                data-testid="lightbox-crop-clear"
-                onClick={() => setCropDraft(null)}
-              >
-                {intl.formatMessage(messages.cropClear)}
-              </Button>
-            </>
-          ) : (
-            <>
-              <IconButton
-                icon="crop"
-                size="md"
-                label={commandLabel('photo.edit.crop')}
-                aria-keyshortcuts={ariaShortcut('photo.edit.crop')}
-                data-testid="lightbox-edit-crop"
-                disabled={!editable}
-                onClick={enterCropMode}
-              />
-              <Button
-                size="sm"
-                variant={dirty ? 'primary' : 'ghost'}
-                disabled={!dirty || !editable}
-                aria-keyshortcuts={ariaShortcut('photo.edit.save')}
-                data-testid="lightbox-edit-save"
-                onClick={saveEdit}
-              >
-                {commandLabel('photo.edit.save')}
-              </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                disabled={!editable || (!dirty && isIdentityTransform(persisted))}
-                data-testid="lightbox-edit-reset"
-                onClick={resetEdits}
-              >
-                {commandLabel('photo.edit.reset')}
-              </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                disabled={!editable || !edit.canRevert}
-                data-testid="lightbox-edit-revert"
-                onClick={revertEdit}
-              >
-                {commandLabel('photo.edit.revert')}
-              </Button>
-              {dirty ? (
-                <span className="ovl-lightbox__edit-dirty mono-data" role="status">
-                  {intl.formatMessage(messages.unsaved)}
-                </span>
-              ) : null}
-            </>
-          )}
+          <IconButton
+            icon="refresh-cw"
+            size="md"
+            label={commandLabel('view.lightbox.orientationReset')}
+            aria-keyshortcuts={ariaShortcut('view.lightbox.orientationReset')}
+            onClick={resetOrientation}
+          />
+          <IconButton
+            icon="flip-horizontal-2"
+            size="md"
+            label={commandLabel('view.lightbox.flipHorizontal')}
+            aria-keyshortcuts={ariaShortcut('view.lightbox.flipHorizontal')}
+            onClick={flipHorizontal}
+          />
+          <IconButton
+            icon="flip-horizontal-2"
+            size="md"
+            className="ovl-lightbox__flip-vertical"
+            label={commandLabel('view.lightbox.flipVertical')}
+            aria-keyshortcuts={ariaShortcut('view.lightbox.flipVertical')}
+            onClick={flipVertical}
+          />
+          <span className="ovl-lightbox__orientation-divider" role="separator" aria-orientation="vertical" />
+          <IconButton
+            icon="rotate-ccw"
+            size="md"
+            label={commandLabel('view.lightbox.rotateLeft')}
+            aria-keyshortcuts={ariaShortcut('view.lightbox.rotateLeft')}
+            onClick={() => rotateBy(-1)}
+          />
+          <IconButton
+            icon="rotate-cw"
+            size="md"
+            label={commandLabel('view.lightbox.rotateRight')}
+            aria-keyshortcuts={ariaShortcut('view.lightbox.rotateRight')}
+            onClick={() => rotateBy(1)}
+          />
         </div>
-      )}
+        <div className={`ovl-lightbox__zoom ovl-lightbox__chrome${chromeClass}`} role="toolbar" aria-label="Image zoom controls">
+          <IconButton icon="minus" size="sm" label="Zoom out (−)" onClick={() => zoomBy(1 / KEYBOARD_ZOOM_STEP)} />
+          <Button
+            className="ovl-lightbox__zoom-reset mono-data"
+            variant="ghost"
+            size="sm"
+            aria-label={intl.formatMessage(messages.fitImage, { zoom: String(Math.round(transform.zoom * 100)) })}
+            onClick={resetView}
+          >
+            {Math.round(transform.zoom * 100)}%
+          </Button>
+          <IconButton icon="plus" size="sm" label="Zoom in (+)" onClick={() => zoomBy(KEYBOARD_ZOOM_STEP)} />
+        </div>
+        {showHint && chromeVisible ? (
+          <div className="ovl-lightbox__gesture-hint prose-note" role="status">
+            Double-click to fill · Option + scroll to zoom · scroll or arrows to pan
+          </div>
+        ) : null}
+      </LightboxControlBar>
     </div>
   );
 }

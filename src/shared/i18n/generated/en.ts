@@ -832,6 +832,8 @@ export const en = {
   "libswitch.row.reconnect": "Reconnect the volume to open this library",
   "lightbox.animation.play": "Play animation",
   "lightbox.animation.stop": "Show static poster",
+  "lightbox.controls.move": "Move Lightbox controls",
+  "lightbox.controls.move.instructions": "Drag to move. Use the arrow keys to move, Home to dock at the top, or End to dock at the bottom.",
   "lightbox.edit.cropApply": "Apply crop (Enter)",
   "lightbox.edit.cropCancel": "Cancel crop (Esc)",
   "lightbox.edit.cropClear": "Clear crop",

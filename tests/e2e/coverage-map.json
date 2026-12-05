@@ -979,7 +979,7 @@
         },
         {
           "type": "manual",
-          "reason": "Issue #499 visual parity uses the immutable 924x540 design/handoff/references/06-lightbox-default-contain.png source plus the measured HandoffTransformToolbar story and docs/acceptance/acceptance-test-full-display-image.md for side-by-side, Inspector, 200% zoom, focus-state, and reduced-motion review."
+          "reason": "The HandoffTransformToolbar story checks group sizing and the centered bottom inset. Follow docs/acceptance/acceptance-test-full-display-image.md for physical dragging, Inspector, 200% zoom, focus states, and chrome visibility."
         }
       ]
     },

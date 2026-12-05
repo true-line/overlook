@@ -81,10 +81,11 @@
 
 .ovl-lightbox__gesture-hint {
   position: absolute;
-  bottom: 106px;
+  bottom: calc(100% + var(--space-3));
   left: 50%;
   translate: -50% 0;
-  max-width: calc(100% - var(--space-6));
+  width: max-content;
+  max-width: 100%;
   padding: var(--space-1) var(--space-2);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
@@ -98,10 +99,35 @@
   animation: ovl-lightbox-hint-in var(--duration-normal) var(--ease-out);
 }
 
+.ovl-lightbox__control-bar {
+  position: absolute;
+  width: max-content;
+  max-width: calc(100% - var(--space-6));
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: var(--space-3) var(--lightbox-toolbar-gap);
+}
+
+.ovl-lightbox__control-bar .ovl-lightbox__control-grip {
+  -webkit-app-region: no-drag;
+  background: var(--gray-1);
+  border: 1px solid var(--border-2);
+  border-radius: var(--radius-2);
+  box-shadow: var(--shadow-2);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.ovl-lightbox__control-bar .ovl-lightbox__control-grip[data-dragging='true'] {
+  cursor: grabbing;
+}
+
 .ovl-lightbox__orientation,
 .ovl-lightbox__zoom,
 .ovl-lightbox__edit {
-  position: absolute;
   display: flex;
   align-items: center;
   gap: calc(var(--space-2) + var(--space-1));
@@ -110,11 +136,6 @@
   border-radius: var(--radius-2);
   background: var(--gray-1);
   box-shadow: var(--shadow-2);
-}
-
-.ovl-lightbox__orientation {
-  left: 50%;
-  translate: -50% 0;
 }
 
 .ovl-lightbox__orientation-divider {
@@ -129,16 +150,9 @@
   rotate: 90deg;
 }
 
-.ovl-lightbox__zoom {
-  inset-inline-start: calc(50% + var(--lightbox-toolbar-handoff));
-  translate: 0 0;
-}
-
-/* Persisted-edit controls (#493): the zoom cluster's mirror image, the same
-   hand-off from the centered orientation toolbar on the other side. */
 .ovl-lightbox__edit {
-  inset-inline-end: calc(50% + var(--lightbox-toolbar-handoff));
-  translate: 0 0;
+  flex-wrap: wrap;
+  justify-content: center;
 }
 
 .ovl-lightbox__edit-dirty {
@@ -344,28 +358,6 @@
 
   .ovl-lightbox__custody {
     order: -1;
-  }
-}
-
-@container (max-width: 860px) {
-  .ovl-lightbox__orientation {
-    translate: -50% -38px;
-  }
-
-  .ovl-lightbox__zoom {
-    translate: 0 -38px;
-  }
-}
-
-@container (max-width: 720px) {
-  .ovl-lightbox__zoom {
-    inset-inline-start: auto;
-    left: 50%;
-    translate: -50% -82px;
-  }
-
-  .ovl-lightbox__gesture-hint {
-    bottom: 194px;
   }
 }
 

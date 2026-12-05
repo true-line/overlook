@@ -30,19 +30,22 @@ Electron coverage, including the keyboard-pan contract from #449.
 4. Double-click the image. Confirm Fill activates without the single-click
    gesture hiding the controls before the double-click completes.
 
-## Transform-toolbar visual parity
+## Control bar position and movement
 
-Use `design/handoff/references/06-lightbox-default-contain.png` as the source
-reference at its native 924×540 viewport. Confirm the orientation toolbar:
-
-1. remains horizontally centered and sits 448px from the viewport top;
-2. uses a 155×34px tokenized surface with the handoff shadow and 6px radius;
-3. preserves four 28×28px controls, the separator, and an 11px gap before the
-   separate zoom surface;
-4. keeps the same geometry with Inspector undocked, then stacks without overlap
-   at the 600px compact fixture and at 200% application zoom;
-5. fades and wakes with the rest of the lightbox chrome, while hover, pressed,
-   disabled, and keyboard-focus states remain visible.
+1. Open Lightbox with the Inspector closed. Confirm the combined edit, orientation,
+   and zoom bar is horizontally centered with its bottom edge 100 px above the
+   bottom of the viewer.
+2. Drag the grip toward the middle of the photo, then release. Confirm the
+   groups move together and the bar stays where released.
+3. Drag near the top, then the bottom. Confirm the bar snaps to the horizontal
+   center and lands 100 px from the respective viewer edge.
+4. Focus the grip. Use the arrow keys to move the bar and Home and End to dock
+   it at the top and bottom. Confirm the photo stays selected while moving it.
+5. Switch photos, open the Inspector, and try the minimum window size and
+   200% zoom. Confirm the bar retains its position, recenters in the available
+   viewer when docked, and wraps without clipping the controls.
+6. Test the edit, orientation, and zoom controls. Confirm they keep their
+   independent focus states and fade and wake with the rest of the chrome.
 
 ## Transform persistence
 

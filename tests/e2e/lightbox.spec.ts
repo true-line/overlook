@@ -2,6 +2,64 @@ import type { Locator, Page } from '@playwright/test';
 
 import { test, expect } from './support/app.js';
 
+async function expectControlBarDocked(bar: Locator, viewport: Locator, edge: 'top' | 'bottom'): Promise<void> {
+  await expect(bar).toHaveAttribute('data-dock', edge);
+  await expect
+    .poll(async () => {
+      const frame = await viewport.boundingBox();
+      const controls = await bar.boundingBox();
+      if (frame === null || controls === null) return null;
+      return {
+        horizontalOffset: Math.round(controls.x + controls.width / 2 - (frame.x + frame.width / 2)),
+        inset: Math.round(edge === 'top' ? controls.y - frame.y : frame.y + frame.height - (controls.y + controls.height)),
+      };
+    })
+    .toEqual({ horizontalOffset: 0, inset: 100 });
+}
+
+async function dragControlBar(page: Page, grip: Locator, x: number, y: number): Promise<void> {
+  const handle = await grip.boundingBox();
+  if (handle === null) throw new Error('Lightbox control grip is missing');
+  await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(x, y, { steps: 10 });
+  await page.mouse.up();
+}
+
+test('Lightbox centers the whole control bar at the bottom and snaps a dragged bar to either edge', async ({ launchOverlook }) => {
+  const { page } = await launchOverlook({ prefix: 'overlook-e2e-lightbox-bar-', env: { OVERLOOK_SEED: '3' } });
+  await page.locator('.ovl-tile__img').first().waitFor();
+  await page.locator('.ovl-grid__cell').nth(1).click();
+  const viewport = page.getByTestId('lightbox-viewport');
+  const bar = page.getByTestId('lightbox-control-bar');
+  const grip = page.getByRole('button', { name: 'Move Lightbox controls' });
+  await expectControlBarDocked(bar, viewport, 'bottom');
+  const frame = await viewport.boundingBox();
+  if (frame === null) throw new Error('Lightbox viewport is missing');
+  const x = frame.x + frame.width / 2;
+
+  await dragControlBar(page, grip, x, frame.y + frame.height / 2);
+  await expect(bar).toHaveAttribute('data-dock', 'floating');
+  await dragControlBar(page, grip, x, frame.y + 60);
+  await expectControlBarDocked(bar, viewport, 'top');
+  await bar.getByLabel('Zoom in (+)', { exact: true }).click();
+  await expect(viewport).toHaveAttribute('data-zoom', '1.250');
+  await expectControlBarDocked(bar, viewport, 'top');
+  await page.getByRole('button', { name: 'Next (→)' }).click();
+  await expect(page.getByTestId('lightbox')).toContainText('IMG_4035.JPG');
+  await expectControlBarDocked(bar, viewport, 'top');
+
+  await dragControlBar(page, grip, x, frame.y + frame.height - 60);
+  await expectControlBarDocked(bar, viewport, 'bottom');
+  await grip.press('Home');
+  await expectControlBarDocked(bar, viewport, 'top');
+  await grip.press('ArrowRight');
+  await expect(bar).toHaveAttribute('data-dock', 'floating');
+  await expect(page.getByTestId('lightbox')).toContainText('IMG_4035.JPG');
+  await grip.press('End');
+  await expectControlBarDocked(bar, viewport, 'bottom');
+});
+
 // #93 exit criteria: the mock's keyboard contract in lightbox mode — ←/→
 // step the visible sequence with wraparound, Esc closes the lightbox first
 // (dual semantics), i toggles the Inspector — all without clicking to focus.
