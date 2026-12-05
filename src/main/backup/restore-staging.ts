@@ -1,10 +1,11 @@
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
-import { dirname } from 'node:path';
+import { mkdir, readFile, readdir, rename, rm, statfs, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 
 import { z } from 'zod';
 
 import { RestoreError, type RestoreCheckpoint } from './restore-types.js';
+import type { RestoreCoverage, RestoreMissingObject } from '../../shared/backup/restore-contract.js';
 
 const checkpointSchema = z.strictObject({
   version: z.literal(1),
@@ -31,6 +32,11 @@ export interface ActivationOperations {
 }
 
 const defaultOperations: ActivationOperations = { rename, rm };
+
+export async function defaultAvailableBytes(path: string): Promise<number> {
+  const info = await statfs(path);
+  return Number(info.bavail) * Number(info.bsize);
+}
 
 export function restorePaths(targetDir: string): RestorePaths {
   return {
@@ -82,6 +88,21 @@ export async function saveCheckpoint(paths: RestorePaths, checkpoint: RestoreChe
   const temporary = `${paths.checkpointPath}.tmp`;
   await writeFile(temporary, JSON.stringify(parsed));
   await rename(temporary, paths.checkpointPath);
+}
+
+/** The report travels with the staging directory when it becomes the active library (#915/#994). */
+export async function writeRestoreReport(
+  paths: RestorePaths,
+  report: {
+    readonly generation: number;
+    readonly generatedAt: string;
+    readonly coverage: RestoreCoverage;
+    readonly missing: readonly RestoreMissingObject[];
+  },
+): Promise<void> {
+  const reportPath = join(paths.stagingDir, 'restore-report.json');
+  await writeFile(`${reportPath}.tmp`, JSON.stringify({ version: 1, ...report }, null, 2));
+  await rename(`${reportPath}.tmp`, reportPath);
 }
 
 /** Sibling-directory renames keep activation on one filesystem. If the

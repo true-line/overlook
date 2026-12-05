@@ -30,6 +30,7 @@ import type { HistoryService } from './history/history-service.js';
 import {
   registerAlbumHandlers,
   registerBoardHandlers,
+  registerCloudLibraryHandlers,
   registerBackupHandlers,
   registerDiagnosticsHandlers,
   registerExportHandlers,
@@ -53,6 +54,8 @@ import type { DrainablePurgeFacade } from './library/purge-runtime.js';
 import type { ProtectedRuntime } from './library/protected-runtime.js';
 import { createRestoreFacade } from './backup/restore-facade.js';
 import type { RestoreRuntime } from './backup/restore-runtime.js';
+import { CloudLibraryRuntime } from './library/cloud-library-runtime.js';
+import type { LibraryRegistry } from './library/library-registry.js';
 import { getSettingsStore } from './settings/settings-runtime.js';
 import { registerThumbProtocol } from './thumbs/thumb-protocol.js';
 import type { ThumbService } from './thumbs/thumb-service.js';
@@ -106,6 +109,7 @@ export interface AppServicesOptions {
   readonly getActivity: () => ActivityFacade;
   readonly getHistory: () => HistoryService;
   readonly libraries: LibraryRegistryFacade;
+  readonly libraryRegistry: () => LibraryRegistry;
   readonly getProtected: () => ProtectedRuntime;
   readonly getThumbs: () => ThumbService;
   readonly getEdits: () => PhotoEditService;
@@ -223,7 +227,7 @@ async function pickDiagnosticsExport(options: AppServicesOptions): Promise<strin
   return result.canceled ? null : (result.filePath ?? null);
 }
 
-export function registerAppServices(options: AppServicesOptions): void {
+export function registerAppServices(options: AppServicesOptions): () => void {
   installLibraryMasterBackup(createLibraryMasterBackup({ platform: process.platform }));
   registerCustodyHandlers(() => readProbedLibraryCustody(options.libraryOpen(), options.dataDir(), options.safeStorage()));
   registerOriginalRecoveryHandlers(options.getOriginalRecovery, options.requireContentAccess, options.authorizationEpoch, async () => {
@@ -328,6 +332,27 @@ export function registerAppServices(options: AppServicesOptions): void {
       return state === 'unconfigured-unlocked' || state === 'unlocked' ? null : options.activeLibraryId();
     },
   );
+  const cloudLibraries = new CloudLibraryRuntime({
+    root: path.join(app.getPath('userData'), 'libraries'),
+    workerUrl: new URL('./thumbnail-worker.js', import.meta.url),
+    registry: options.libraryRegistry,
+    connectedProvider: async () => {
+      const runtime = options.backup.runtime();
+      const id = runtime.activeId();
+      if (id === null) return null;
+      const status = await runtime.status(id);
+      if (!status.connected || !status.provider.available) return null;
+      return runtime.provider(id) ?? null;
+    },
+    admit: options.requireContentAccess,
+    authorizationEpoch: options.authorizationEpoch,
+    busy: options.providerBusy,
+    workChanged: options.backup.workChanged,
+    safeStorage: options.safeStorage,
+    open: (id) => options.libraries.open(id),
+    progress: createEmitter(events.cloudLibraryProgress, options.broadcast),
+  });
+  registerCloudLibraryHandlers(cloudLibraries);
   registerSettingsHandlers(() => getSettingsStore());
   registerLlmHandlers(getLlmFacade);
   registerDiagnosticsHandlers(getDiagnosticsService, () => pickDiagnosticsExport(options));
@@ -347,4 +372,5 @@ export function registerAppServices(options: AppServicesOptions): void {
   if (options.pcloudEnabled || options.liveLocalEnabled) {
     registerInboundMoveHandlers(getProductionInboundMoveController, options.requireContentAccess);
   }
+  return () => cloudLibraries.cancelActive();
 }

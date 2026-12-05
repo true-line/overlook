@@ -4,7 +4,7 @@ import type { SafeStorageLike } from '../crypto/keystore.js';
 import { readRecoveryKeyFile } from '../crypto/recovery-key-facade.js';
 import type { StorageProvider } from './provider.js';
 import { RestoreCoordinator, type RestoreSource } from './restore-coordinator.js';
-import { RestoreEngine, type RestoreRunResult } from './restore-engine.js';
+import { RestoreEngine, type RestoreEngineDeps, type RestoreRunResult } from './restore-engine.js';
 import { loadCheckpoint, restorePaths, type ActivationOperations } from './restore-staging.js';
 import type { RestoreProgress } from './restore-types.js';
 import type { RestoreStatusSnapshot } from '../../shared/backup/restore-contract.js';
@@ -27,6 +27,27 @@ export interface RestoreRuntimeOptions {
   readonly activated: (result: RestoreRunResult) => void;
 }
 
+export function createRestoreRunner(workerUrl: URL, options: Omit<RestoreEngineDeps, 'thumbnails'>): Pick<RestoreEngine, 'run' | 'verify'> {
+  const pool = new ThumbnailPool({ workerUrl });
+  const engine = new RestoreEngine({ ...options, thumbnails: (store) => new ThumbnailService(pool, store) });
+  return {
+    run: async (request) => {
+      try {
+        return await engine.run(request);
+      } finally {
+        await pool.close();
+      }
+    },
+    verify: async (request) => {
+      try {
+        return await engine.verify(request);
+      } finally {
+        await pool.close();
+      }
+    },
+  };
+}
+
 export class RestoreRuntime {
   readonly coordinator: RestoreCoordinator;
 
@@ -35,36 +56,17 @@ export class RestoreRuntime {
       readRecoveryKey: readRecoveryKeyFile,
       localMasterKey: options.localMasterKey,
       sources: options.sources,
-      createRunner: (provider: StorageProvider, progress) => {
-        const pool = new ThumbnailPool({ workerUrl: options.workerUrl });
-        const engine = new RestoreEngine({
+      createRunner: (provider: StorageProvider, progress) =>
+        createRestoreRunner(options.workerUrl, {
           provider,
           targetDir: options.targetDir,
           safeStorage: options.safeStorage(),
-          thumbnails: (store) => new ThumbnailService(pool, store),
           beforeActivate: options.beforeActivate,
           activationOperations: options.activationOperations,
           resetLockAnchor: options.resetLockAnchor,
           reestablishLock: options.reestablishLock,
           events: { progress },
-        });
-        return {
-          run: async (request) => {
-            try {
-              return await engine.run(request);
-            } finally {
-              await pool.close();
-            }
-          },
-          verify: async (request) => {
-            try {
-              return await engine.verify(request);
-            } finally {
-              await pool.close();
-            }
-          },
-        };
-      },
+        }),
       sessionId: options.sessionId,
       resumeAvailable: async (libraryId, candidate) => {
         const checkpoint = await loadCheckpoint(restorePaths(options.targetDir));

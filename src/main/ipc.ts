@@ -10,6 +10,7 @@ import { wrapHandler as createValidatedHandler } from '../shared/ipc/registry.js
 import type { HandlerErrorReport } from '../shared/ipc/registry.js';
 import type { AppSettings, SettingsPatch } from '../shared/settings/settings.js';
 import type { LibraryDescriptor } from '../shared/library/registry.js';
+import type { CloudLibraryRuntime } from './library/cloud-library-runtime.js';
 import type { BoardExportRequest, BoardExportResult } from '../shared/moodboard/export-contract.js';
 import type { RelocationRuntime } from './library/relocation-runtime.js';
 import { RelocationDestinationAuthority, RelocationDestinationGrantError } from './library/relocation-destination-authority.js';
@@ -519,6 +520,21 @@ export function registerLibraryRegistryHandlers(
   );
   ipcMain.handle(channels.libraryRegistryPickCreateLocation.name, (_event, request: unknown) =>
     wrapHandler(channels.libraryRegistryPickCreateLocation, () => getFacade().pickCreateLocation())(request),
+  );
+}
+
+export function registerCloudLibraryHandlers(runtime: Pick<CloudLibraryRuntime, 'list' | 'sync' | 'cancel'>): void {
+  ipcMain.handle(channels.cloudLibraryList.name, (_event, request: unknown) =>
+    wrapHandler(channels.cloudLibraryList, () => runtime.list())(request),
+  );
+  ipcMain.handle(channels.cloudLibrarySync.name, (_event, request: unknown) =>
+    wrapHandler(channels.cloudLibrarySync, (input) => runtime.sync(input))(request),
+  );
+  ipcMain.handle(channels.cloudLibraryCancel.name, (_event, request: unknown) =>
+    wrapHandler(channels.cloudLibraryCancel, ({ id }) => {
+      runtime.cancel(id);
+      return {};
+    })(request),
   );
 }
 

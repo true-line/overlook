@@ -55,8 +55,9 @@ export class LibraryRegistry {
     if (clash !== undefined) {
       throw new LibraryRegistryError(`path already registered to library ${clash.id} (${clash.name})`);
     }
-    this.file = { ...this.file, entries: [...this.file.entries, entry] };
-    this.persist();
+    const updated = { ...this.file, entries: [...this.file.entries, entry] };
+    this.persist(updated);
+    this.file = updated;
     return entry;
   }
 
@@ -157,10 +158,10 @@ export class LibraryRegistry {
     return parsed.data;
   }
 
-  private persist(): void {
+  private persist(file = this.file): void {
     mkdirSync(path.dirname(this.options.filePath), { recursive: true });
     const staging = `${this.options.filePath}.tmp`;
-    writeFileSync(staging, `${JSON.stringify(this.file, null, 2)}\n`, 'utf8');
+    writeFileSync(staging, `${JSON.stringify(file, null, 2)}\n`, 'utf8');
     renameSync(staging, this.options.filePath);
   }
 }

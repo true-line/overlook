@@ -425,6 +425,10 @@ const overlook: OverlookApi = {
   }),
   libraries: Object.freeze({
     list: async () => libraryRegistryList({}),
+    listRemote: async () => createInvoker(channels.cloudLibraryList, invokeTransport)({}),
+    syncRemote: createInvoker(channels.cloudLibrarySync, invokeTransport),
+    cancelRemoteSync: createInvoker(channels.cloudLibraryCancel, invokeTransport),
+    onRemoteSyncProgress: createSubscriber(events.cloudLibraryProgress, subscribeTransport),
     create: createInvoker(channels.libraryRegistryCreate, invokeTransport),
     open: createInvoker(channels.libraryRegistryOpen, invokeTransport),
     remove: createInvoker(channels.libraryRegistryRemove, invokeTransport),

@@ -6,6 +6,12 @@ import { originalRecoveryChannels } from './original-recovery-channels.js';
 import { settingsPatchSchema, settingsSchema } from '../settings/settings.js';
 import { libraryCustodyStates } from '../library/custody.js';
 import { libraryDescriptorSchema, libraryDisplayNameSchema, libraryIdSchema } from '../library/registry.js';
+import {
+  cloudLibraryListSchema,
+  cloudLibraryProgressSchema,
+  cloudLibrarySyncRequestSchema,
+  cloudLibrarySyncResponseSchema,
+} from '../library/cloud-library.js';
 import { mediaInfoSchema } from '../library/media-info.js';
 import {
   relocationFailureReasonSchema,
@@ -895,6 +901,9 @@ export const channels = {
   // registry entries and read the active library. open selects what the next
   // bootstrap opens — the live in-process switch is #385.
   libraryRegistryList: defineChannel('library-registry:list', z.object({}), z.object({ libraries: z.array(libraryDescriptorSchema) })),
+  cloudLibraryList: defineChannel('cloud-library:list', z.object({}), cloudLibraryListSchema),
+  cloudLibrarySync: defineChannel('cloud-library:sync', cloudLibrarySyncRequestSchema, cloudLibrarySyncResponseSchema),
+  cloudLibraryCancel: defineChannel('cloud-library:cancel', z.object({ id: libraryIdSchema }), z.object({})),
   libraryRegistryCreate: defineChannel(
     'library-registry:create',
     z.object({ name: libraryDisplayNameSchema, path: z.string().min(1).nullable() }),
@@ -1126,6 +1135,7 @@ export const events = {
     z.object({ done: z.number().int().nonnegative(), total: z.number().int().nonnegative(), photoId: z.string().nullable() }),
   ),
   restoreProgress: defineEvent('restore:progress', restoreProgressSchema),
+  cloudLibraryProgress: defineEvent('cloud-library:progress', cloudLibraryProgressSchema),
   restoreStatusChanged: defineEvent('restore:status-changed', restoreStatusSchema),
   protectedAlbumsChanged: defineEvent('protected-album:changed', z.object({})),
   protectedWorkflowProgress: defineEvent(

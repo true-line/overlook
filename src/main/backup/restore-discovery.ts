@@ -170,7 +170,7 @@ export async function discoverRestore(provider: StorageProvider, masterKey: Buff
       const reason = /authentication|wrapped key/u.test(message) ? 'wrong-key' : 'corrupt';
       throw new RestoreError(reason, message);
     }
-    const entries = (await provider.list('manifest'))
+    const entries = (await provider.list('manifest', signal))
       .map((entry) => ({ entry, generation: generationOf(entry) }))
       .filter((item): item is { entry: RemoteEntry; generation: number } => item.generation !== null)
       .sort((left, right) => right.generation - left.generation);

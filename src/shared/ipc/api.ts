@@ -381,6 +381,10 @@ export interface OverlookApi {
   };
   readonly libraries: {
     readonly list: () => Promise<Res<typeof channels.libraryRegistryList>>;
+    readonly listRemote: () => Promise<Res<typeof channels.cloudLibraryList>>;
+    readonly syncRemote: (request: Req<typeof channels.cloudLibrarySync>) => Promise<Res<typeof channels.cloudLibrarySync>>;
+    readonly cancelRemoteSync: (request: Req<typeof channels.cloudLibraryCancel>) => Promise<Res<typeof channels.cloudLibraryCancel>>;
+    readonly onRemoteSyncProgress: (listener: (payload: z.output<typeof events.cloudLibraryProgress.payload>) => void) => () => void;
     readonly create: (request: Req<typeof channels.libraryRegistryCreate>) => Promise<Res<typeof channels.libraryRegistryCreate>>;
     readonly open: (request: Req<typeof channels.libraryRegistryOpen>) => Promise<Res<typeof channels.libraryRegistryOpen>>;
     readonly remove: (request: Req<typeof channels.libraryRegistryRemove>) => Promise<Res<typeof channels.libraryRegistryRemove>>;
