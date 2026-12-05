@@ -1,5 +1,11 @@
 # photos
 
+## 0.80.2
+
+### Patch Changes
+
+- f5f7850: Restore dragging photos from Overlook to the desktop and Finder on macOS. When Privacy settings withhold metadata, Overlook delivers a Baked JPEG and names the settings that caused the substitution.
+
 ## 0.80.1
 
 ### Patch Changes
