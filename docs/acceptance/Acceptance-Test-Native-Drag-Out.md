@@ -3,9 +3,9 @@
 Issues: [#796](https://github.com/true-line/overlook/issues/796), [#1027](https://github.com/true-line/overlook/issues/1027),
 [#1028](https://github.com/true-line/overlook/issues/1028), [#1137](https://github.com/true-line/overlook/issues/1137)
 
-Native drag-out is disabled in ordinary packages after the signed AppKit session
-introduced by #796 was found to crash at drag initiation. The materializer and
-native source are available in a signed candidate package for #1028.
+Signed macOS packages use the AppKit drag session introduced by #1028. The
+[signed desktop test](https://github.com/true-line/overlook/issues/1137#issuecomment-7426821690)
+confirmed delivery of a Baked JPEG with Privacy settings enabled.
 
 Main uses the **public export plan** for unidentified drag recipients. An
 original promise requires Public permission for every potentially embedded
@@ -44,7 +44,7 @@ with no Baked output prevents an external drag for that selection.
 - Main chooses the original or Baked format. Native-drag IPC grants neither
   shared-recipient trust nor operation widening.
 
-`tests/native-drag/*` proves the planner/materializer and disabled-bridge
+`tests/native-drag/*` proves the planner/materializer and bridge eligibility
 contracts. `tests/e2e/native-drag-out.spec.ts` exercises real app import,
 the privacy notice and Baked materialization through **TestNativeDragBridge**. Neither
 enters the signed AppKit session initiation path or satisfies #1028's evidence
@@ -55,8 +55,8 @@ native-session acceptance.
 
 1. In a signed/notarized build, click an ordinary photo and begin dragging it without leaving the Overlook window. Repeat rapidly in grid and list views. Confirm the app remains responsive and does not terminate.
 2. Move ordinary photos between Overlook albums. Confirm the existing internal copy/move semantics remain intact and cancelled drags release their visual state.
-3. Drag toward Finder, Safari/Chrome, Mail, and Preview. Confirm Overlook remains responsive and does not advertise or materialize a native file promise while the bridge is disabled.
-4. Repeat with one selected photo, a multi-selection, an offloaded photo, and while locking Overlook. Confirm no plaintext scratch or receiver file appears.
+3. Drop photos onto the desktop and into Finder, Safari/Chrome, Mail, and Preview. Confirm each receiver gets the promised image and Overlook remains responsive.
+4. Repeat with one selected photo, a multi-selection, an offloaded photo, and while locking Overlook. Confirm canceled deliveries leave no plaintext scratch or partial receiver file.
 5. Drag files from Finder into Overlook and drop a recovery key on its declared target. Confirm these independent inbound paths remain responsive.
 
 ## Signed initiation evidence
@@ -100,9 +100,10 @@ begin before the native start call returns. Chromium should log `dragstart` and
 `dragend` only while using the control. A refusal, exception, missing end,
 duplicate start, or stuck pointer is evidence to investigate before proceeding.
 
-### Test real drops in the signed candidate
+### Test real drops in a signed build
 
-Run the Package workflow with `native_drag_probe` enabled. Quit any running
+Use the signed release or a signed Package workflow artifact. Enable
+`native_drag_probe` when you need the native event trace. Quit any running
 Overlook instance and launch the extracted app in its ordinary photo-library mode.
 
 ```sh

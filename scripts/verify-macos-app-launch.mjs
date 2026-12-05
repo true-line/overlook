@@ -1,5 +1,7 @@
+import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { extname, join, resolve } from 'node:path';
 
@@ -21,6 +23,13 @@ const executable = join(appPath, 'Contents', 'MacOS', executableName);
 const profile = await mkdtemp(join(tmpdir(), 'overlook-release-smoke-'));
 
 try {
+  const require = createRequire(import.meta.url);
+  const drag = require(join(appPath, 'Contents/Resources/app.asar.unpacked/node_modules/@overlook/touch-id/drag.cjs'));
+  for (const method of ['status', 'prepareDrag', 'complete', 'cancelAll']) {
+    assert.equal(typeof drag[method], 'function', `native drag export ${method}`);
+  }
+  assert.equal(typeof drag.installInitiationProbe, process.env.OVERLOOK_NATIVE_DRAG_PROBE === '1' ? 'function' : 'undefined');
+
   const result = await new Promise((resolveResult, reject) => {
     const child = spawn(executable, ['--overlook-release-smoke', `--user-data-dir=${profile}`], {
       stdio: ['ignore', 'pipe', 'pipe'],

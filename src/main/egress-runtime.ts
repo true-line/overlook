@@ -1,5 +1,4 @@
 import { app } from 'electron';
-import { nativeDragProbeIncluded } from './build-config.js';
 import type { EphemeralOriginalService } from './backup/ephemeral-originals.js';
 import { PhotosRepository } from './db/photos-repository.js';
 import { EditRevisionRepository } from './db/edit-revision-repository.js';
@@ -76,7 +75,7 @@ export class EgressRuntime {
       activity: this.options.activity,
       bridge:
         testDestination === undefined
-          ? createNativeDragBridge({ platform: process.platform, packaged: app.isPackaged, enabled: nativeDragProbeIncluded() })
+          ? createNativeDragBridge({ platform: process.platform, packaged: app.isPackaged })
           : new TestNativeDragBridge(testDestination),
       getPhoto: (photoId) => repo.get(photoId),
       editHead: (photoId) => revisions.head(photoId).head,
