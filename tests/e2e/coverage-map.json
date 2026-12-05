@@ -2346,6 +2346,20 @@
       ]
     },
     {
+      "id": "1521-open-cloud-library",
+      "wiki": "ADR-0017-Multi-Library-Registry-Keying-And-Lifecycle",
+      "coverage": [
+        {
+          "type": "unit-dom",
+          "paths": ["tests/backup/cloud-library-runtime.test.ts", "tests/dom/cloud-library-picker.test.tsx"]
+        },
+        {
+          "type": "manual",
+          "reason": "Back up a library on one device and connect the same provider account on a second device with a different local library. In Libraries, select the Remote entry, choose its recovery key, and check progress and the switch into the downloaded catalog. Repeat with cancellation or an interrupted connection and check that the previous library stays open and the remote entry can be retried."
+        }
+      ]
+    },
+    {
       "id": "multi-library-registry-keying",
       "wiki": "ADR-0017-Multi-Library-Registry-Keying-And-Lifecycle",
       "coverage": [

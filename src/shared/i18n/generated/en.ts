@@ -751,6 +751,34 @@ export const en = {
   "librename.title": "Rename library folder",
   "libswitch.actions": "Actions for {name}",
   "libswitch.actions.duplicate": "Actions for {name} ({hint})",
+  "libswitch.cloud.activating": "Preparing local library…",
+  "libswitch.cloud.back": "Back to libraries",
+  "libswitch.cloud.busy": "Wait for the active backup or restore to finish, then try again.",
+  "libswitch.cloud.cancel": "Cancel sync",
+  "libswitch.cloud.canceling": "Canceling sync…",
+  "libswitch.cloud.cancelled": "Sync canceled. You can try again.",
+  "libswitch.cloud.checking": "Checking connected cloud account…",
+  "libswitch.cloud.complete": "Opening library…",
+  "libswitch.cloud.confirm": "Sync & Open",
+  "libswitch.cloud.count": "{done, number} / {total, number}",
+  "libswitch.cloud.disconnected": "Reconnect the cloud account in Settings and try again.",
+  "libswitch.cloud.discovering": "Checking cloud backup…",
+  "libswitch.cloud.diskSpace": "Free up disk space on this device and try again.",
+  "libswitch.cloud.downloading": "Downloading and verifying files…",
+  "libswitch.cloud.failed": "Overlook could not sync a complete copy of this library. Try again.",
+  "libswitch.cloud.hint": "{provider} · Sync to this device before opening",
+  "libswitch.cloud.instruction": "Choose the recovery key for this library and enter its password to sync a local copy.",
+  "libswitch.cloud.name": "Library {id}",
+  "libswitch.cloud.offline": "The cloud account could not be reached. Try again.",
+  "libswitch.cloud.openFailed": "Sync finished. Open the local copy from the library list.",
+  "libswitch.cloud.password": "Recovery-key password",
+  "libswitch.cloud.rebuilding": "Rebuilding thumbnails and catalog…",
+  "libswitch.cloud.remote": "Remote",
+  "libswitch.cloud.retry": "Retry cloud discovery",
+  "libswitch.cloud.title": "Open cloud library",
+  "libswitch.cloud.unavailable": "Cloud libraries are unavailable. Try again.",
+  "libswitch.cloud.verifying": "Verifying cloud backup…",
+  "libswitch.cloud.wrongKey": "Check that the recovery key and its password belong to this library.",
   "libswitch.displayName.cancel": "Cancel",
   "libswitch.displayName.changed": "Display name changed to {name}",
   "libswitch.displayName.duplicateHint": "Location: {location} · ID ending {id}",
@@ -1495,6 +1523,9 @@ interface InterpolatedMessageArguments {
   "librename.pathArrow": { "from": MessageValue; "to": MessageValue };
   "libswitch.actions": { "name": MessageValue };
   "libswitch.actions.duplicate": { "hint": MessageValue; "name": MessageValue };
+  "libswitch.cloud.count": { "done": number | bigint; "total": number | bigint };
+  "libswitch.cloud.hint": { "provider": MessageValue };
+  "libswitch.cloud.name": { "id": MessageValue };
   "libswitch.displayName.changed": { "name": MessageValue };
   "libswitch.displayName.duplicateHint": { "id": MessageValue; "location": MessageValue };
   "libswitch.move.count": { "count": MessageValue };
