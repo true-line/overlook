@@ -71,8 +71,10 @@ changes coalesce. Different changes to the same field, delete-versus-edit,
 identity/custody changes and incompatible schema changes require explicit review.
 Do not use timestamps, arrival order or device priority to discard an edit.
 
-Main owns durable conflict items and decisions. The renderer sees only an
-admitted projection and sends typed decisions. Choices are bound to the reviewed
+Main owns durable conflict items and decisions. The first review surface may
+use a main-owned native dialog; a renderer surface sees only an admitted
+projection and sends typed decisions. Neither surface supplies authority to
+overwrite an unreviewed version. Choices are bound to the reviewed
 local version, remote head, library and authorization epoch. A new remote head or
 local edit invalidates stale decisions and produces a new analysis. Pause,
 cancel, auth failure, account change and restart retain both sides' work.
@@ -88,6 +90,29 @@ bounded work and cancellation, and publish only an internally consistent state.
 Deletes and original-byte replacement retain their existing explicit ceremony.
 
 ### Retention, integrity and compatibility
+
+Each installed writer has a fresh, durable device identity. A cloud bundle
+retains each known device's acknowledged version frontier. A device may advance
+its own frontier only after its version is committed; a received frontier never
+creates local sealing authority. Offload must publish its named custody claim
+before removing the last local original. An incoming exclusion cannot advance
+the device's frontier until any required local original is safely retrieved.
+An offline device's frontier remains a retention reference, not an expiring lease.
+
+Legacy originals remain recovery inputs until their existing writer has migrated
+or an explicit retirement ceremony proves its custody obligations are settled.
+A retained or uncertain version keeps an exclusion/purge pending; synchronization
+must not report the provider copy removed while it is still retained. New sync
+never deletes legacy source bytes merely because the latest catalog omits them.
+
+Device-local numeric key ids, envelope ownership, preview addresses, metadata
+counters and Activity sequence numbers are storage facts rather than competing
+user edits. Stable references and object bindings select their compiled values.
+Collection order and membership merge independent additions; conflicting reorders
+remain explicit choices. Device-local offload flags do not change another
+device's custody posture. The synchronized recovery projection promises verified
+provider objects; Sync & Open materializes its complete copy, including protected
+objects, while subsequent reconciliation preserves existing local offload state.
 
 Only verified, acknowledged committed versions participate in retention. Keep
 objects referenced by retained versions, unresolved conflicts or uncertain
