@@ -11,6 +11,7 @@ import { thumbUrl } from '../../../shared/library/thumb-url.js';
 import type { PhotoRecord } from '../../../shared/library/types.js';
 import { destructiveActions } from '../../../shared/destructive-actions.js';
 import { LightboxViewport, type LightboxEditProps } from './LightboxViewport';
+import type { ControlBarPosition } from './LightboxControlBar';
 import { usePhotoEdits, type PhotoEditApi } from './use-photo-edits';
 import type { EditMutationResult } from '../../../shared/ipc/photo-edit-channels.js';
 import { LightboxVideo } from './LightboxVideo';
@@ -131,6 +132,7 @@ export function Lightbox({
     readonly stage: 'fetching' | 'verifying' | 'ready' | 'released' | 'error';
   } | null>(null);
   const [viewIntent, setViewIntent] = useState(DEFAULT_VIEW_INTENT);
+  const [controlBarPosition, setControlBarPosition] = useState<ControlBarPosition>('bottom');
   const { chrome, rootRef, armTimer, wakeChrome, startClickGesture, trackClickGesture, cancelClickGesture, hideForImageClick } =
     useLightboxChrome(photo.id);
 
@@ -272,6 +274,8 @@ export function Lightbox({
           photo={photo}
           viewIntent={viewIntent}
           onViewIntentChange={setViewIntent}
+          controlBarPosition={controlBarPosition}
+          onControlBarPositionChange={setControlBarPosition}
           imageSrc={source}
           chromeVisible={chrome}
           onActivity={wakeChrome}

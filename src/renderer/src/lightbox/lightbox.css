@@ -81,10 +81,11 @@
 
 .ovl-lightbox__gesture-hint {
   position: absolute;
-  bottom: 106px;
+  bottom: calc(100% + var(--space-3));
   left: 50%;
   translate: -50% 0;
-  max-width: calc(100% - var(--space-6));
+  width: max-content;
+  max-width: 100%;
   padding: var(--space-1) var(--space-2);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
@@ -98,11 +99,89 @@
   animation: ovl-lightbox-hint-in var(--duration-normal) var(--ease-out);
 }
 
+.ovl-lightbox__control-lane {
+  position: absolute;
+  inset: var(--lightbox-top-height) calc(var(--control-h-lg) + var(--lightbox-nav-padding)) var(--lightbox-strip-height);
+  container-type: size;
+}
+
+.ovl-lightbox__dock-guide {
+  position: absolute;
+  inline-size: 0;
+  block-size: 0;
+}
+
+.ovl-lightbox__dock-guide--top {
+  top: var(--lightbox-dock-top);
+}
+
+.ovl-lightbox__dock-guide--bottom {
+  bottom: var(--lightbox-dock-bottom);
+}
+
+.ovl-lightbox__placement-target {
+  position: absolute;
+  inset: 0;
+  border: 0;
+  background: transparent;
+  cursor: crosshair;
+}
+
+.ovl-lightbox__control-bar {
+  position: absolute;
+  width: max-content;
+  max-width: 100%;
+  display: flex;
+  align-items: center;
+  gap: var(--lightbox-toolbar-gap);
+}
+
+.ovl-lightbox__control-bar .ovl-lightbox__control-grip {
+  flex: none;
+  -webkit-app-region: no-drag;
+  background: var(--gray-1);
+  border: 1px solid var(--border-2);
+  border-radius: var(--radius-2);
+  box-shadow: var(--shadow-2);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.ovl-lightbox__control-bar .ovl-lightbox__control-grip[data-dragging='true'] {
+  cursor: grabbing;
+}
+
+.ovl-lightbox__control-bar .ovl-lightbox__control-grip[aria-pressed='true'] {
+  background: var(--accent-cyan-dim);
+  color: var(--accent-cyan);
+}
+
+.ovl-lightbox__control-groups {
+  min-inline-size: 0;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: var(--space-3) var(--lightbox-toolbar-gap);
+}
+
+@container (max-height: 316px) {
+  .ovl-lightbox__control-groups {
+    max-block-size: max(var(--control-h-lg), calc(100cqh - var(--lightbox-dock-top) - var(--lightbox-dock-bottom) - var(--space-7)));
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+}
+
 .ovl-lightbox__orientation,
 .ovl-lightbox__zoom,
 .ovl-lightbox__edit {
-  position: absolute;
   display: flex;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  flex-wrap: wrap;
+  justify-content: center;
   align-items: center;
   gap: calc(var(--space-2) + var(--space-1));
   padding: var(--space-1) calc(var(--space-2) + var(--space-1));
@@ -110,11 +189,6 @@
   border-radius: var(--radius-2);
   background: var(--gray-1);
   box-shadow: var(--shadow-2);
-}
-
-.ovl-lightbox__orientation {
-  left: 50%;
-  translate: -50% 0;
 }
 
 .ovl-lightbox__orientation-divider {
@@ -129,16 +203,11 @@
   rotate: 90deg;
 }
 
-.ovl-lightbox__zoom {
-  inset-inline-start: calc(50% + var(--lightbox-toolbar-handoff));
-  translate: 0 0;
-}
-
-/* Persisted-edit controls (#493): the zoom cluster's mirror image, the same
-   hand-off from the centered orientation toolbar on the other side. */
-.ovl-lightbox__edit {
-  inset-inline-end: calc(50% + var(--lightbox-toolbar-handoff));
-  translate: 0 0;
+.ovl-lightbox__edit .ovl-button {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .ovl-lightbox__edit-dirty {
@@ -182,7 +251,7 @@
 }
 
 .ovl-lightbox__zoom-reset {
-  min-width: 58px;
+  min-width: min(58px, 100%);
   justify-content: center;
   font: var(--type-meta);
   letter-spacing: 0.04em;
@@ -197,7 +266,7 @@
 
 .ovl-lightbox__preview {
   position: absolute;
-  top: calc(64px + var(--space-2));
+  top: calc(var(--lightbox-top-height) + var(--space-2));
   inset-inline-end: var(--space-3);
   color: var(--text-photo-muted);
   font: var(--type-meta);
@@ -211,7 +280,7 @@
  * target is ever obscured (SC 2.5.8). */
 .ovl-lightbox__animation {
   position: absolute;
-  top: calc(64px + var(--space-2));
+  top: calc(var(--lightbox-top-height) + var(--space-2));
   left: 50%;
   translate: -50%;
   z-index: 1;
@@ -235,7 +304,7 @@
   top: 0;
   left: 0;
   right: 0;
-  height: 64px;
+  height: var(--lightbox-top-height);
   display: flex;
   align-items: flex-start;
   gap: calc(var(--space-1) * 1.5);
@@ -278,7 +347,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 calc(var(--space-2) + var(--space-1) / 2);
+  padding: 0 var(--lightbox-nav-padding);
   background: none;
 }
 
@@ -296,7 +365,7 @@
   bottom: 0;
   left: 0;
   right: 0;
-  min-height: 54px;
+  min-height: var(--lightbox-strip-height);
   display: flex;
   align-items: flex-end;
   justify-content: space-between;
@@ -330,6 +399,10 @@
 }
 
 @media (max-width: 860px) {
+  .ovl-lightbox {
+    --lightbox-strip-height: var(--lightbox-strip-compact-height);
+  }
+
   .ovl-lightbox__title {
     display: none;
   }
@@ -339,33 +412,10 @@
     flex-direction: column;
     justify-content: flex-end;
     gap: var(--space-1);
-    min-height: 82px;
   }
 
   .ovl-lightbox__custody {
     order: -1;
-  }
-}
-
-@container (max-width: 860px) {
-  .ovl-lightbox__orientation {
-    translate: -50% -38px;
-  }
-
-  .ovl-lightbox__zoom {
-    translate: 0 -38px;
-  }
-}
-
-@container (max-width: 720px) {
-  .ovl-lightbox__zoom {
-    inset-inline-start: auto;
-    left: 50%;
-    translate: -50% -82px;
-  }
-
-  .ovl-lightbox__gesture-hint {
-    bottom: 194px;
   }
 }
 

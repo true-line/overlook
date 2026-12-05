@@ -2477,6 +2477,18 @@
   "lightbox.animation.stop": {
     "defaultMessage": "Show static poster"
   },
+  "lightbox.controls.move": {
+    "defaultMessage": "Move Lightbox controls"
+  },
+  "lightbox.controls.move.instructions": {
+    "defaultMessage": "Drag or click to move. Use the arrow keys to move, Home to dock at the top, or End to dock at the bottom."
+  },
+  "lightbox.controls.place": {
+    "defaultMessage": "Place Lightbox controls"
+  },
+  "lightbox.controls.place.hint": {
+    "defaultMessage": "Click where you want to place the controls."
+  },
   "lightbox.edit.cropApply": {
     "defaultMessage": "Apply crop (Enter)"
   },

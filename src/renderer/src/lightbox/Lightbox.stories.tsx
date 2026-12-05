@@ -468,9 +468,7 @@ export const OrientationToolbar: Story = {
   },
 };
 
-// #499: measured from the supplied 924×540 handoff reference at
-// design/handoff/references/06-lightbox-default-contain.png. Geometry assertions
-// make spacing/placement drift fail without relying on platform font rasterization.
+// #499 handoff sizing with viewport-relative placement for the full bar.
 export const HandoffTransformToolbar: Story = {
   ...OrientationToolbar,
   parameters: { lightboxWidth: 924, lightboxHeight: 540 },
@@ -480,18 +478,18 @@ export const HandoffTransformToolbar: Story = {
     const image = canvas.getByRole('img', { name: 'PORTRAIT.JPG' });
     const orientation = canvas.getByRole('toolbar', { name: 'Image orientation controls' });
     const zoom = canvas.getByLabelText('Image zoom controls');
+    const bar = canvas.getByTestId('lightbox-control-bar');
     const controls = within(orientation).getAllByRole('button');
     await waitFor(() => expect(image).toHaveProperty('naturalWidth', 960));
 
-    await waitFor(() => expect(Math.round(orientation.getBoundingClientRect().top - viewport.getBoundingClientRect().top)).toBe(448));
     const viewportRect = viewport.getBoundingClientRect();
+    const barRect = bar.getBoundingClientRect();
     const orientationRect = orientation.getBoundingClientRect();
     const zoomRect = zoom.getBoundingClientRect();
     await expect(Math.round(viewportRect.width)).toBe(924);
     await expect(Math.round(viewportRect.height)).toBe(540);
-    await expect(
-      Math.abs(orientationRect.left + orientationRect.width / 2 - (viewportRect.left + viewportRect.width / 2)),
-    ).toBeLessThanOrEqual(1);
+    await expect(Math.round(viewportRect.bottom - barRect.bottom)).toBe(100);
+    await expect(Math.abs(barRect.left + barRect.width / 2 - (viewportRect.left + viewportRect.width / 2))).toBeLessThanOrEqual(1);
     await expect(Math.round(orientationRect.width)).toBe(189);
     await expect(Math.round(orientationRect.height)).toBe(34);
     await expect(Math.round(zoomRect.left - orientationRect.right)).toBe(11);
@@ -535,14 +533,19 @@ export const DurableSyncPatchPreservesViewport: Story = {
 
 export const NarrowOrientationToolbar: Story = {
   ...OrientationToolbar,
-  parameters: { lightboxWidth: 600 },
+  parameters: { lightboxWidth: 350 },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     const orientation = canvas.getByRole('toolbar', { name: 'Image orientation controls' });
     const zoom = canvas.getByLabelText('Image zoom controls');
     await expect(orientation).toBeVisible();
     await expect(zoom).toBeVisible();
-    await waitFor(() => expect(zoom.getBoundingClientRect().bottom).toBeLessThanOrEqual(orientation.getBoundingClientRect().top));
+    await expect(orientation.getBoundingClientRect().bottom).toBeLessThanOrEqual(zoom.getBoundingClientRect().top);
+    const bar = canvas.getByTestId('lightbox-control-bar').getBoundingClientRect();
+    const viewport = canvas.getByTestId('lightbox-viewport').getBoundingClientRect();
+    await expect(bar.left).toBeGreaterThanOrEqual(viewport.left);
+    await expect(bar.right).toBeLessThanOrEqual(viewport.right);
+    await expect(Math.round(viewport.bottom - bar.bottom)).toBe(100);
   },
 };
 

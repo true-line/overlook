@@ -30,7 +30,12 @@
   --statusbar-h: 26px;
   --sidebar-w: 216px;
   --inspector-w: 280px;
-  --lightbox-toolbar-handoff: 105px; /* centered orientation toolbar half-width + gap to its side clusters */
+  --lightbox-toolbar-gap: 11px;
+  --lightbox-toolbar-inset: 100px;
+  --lightbox-top-height: 64px;
+  --lightbox-strip-height: 54px;
+  --lightbox-strip-compact-height: 82px;
+  --lightbox-nav-padding: calc(var(--space-2) + var(--space-1) / 2);
 
   /* Controls */
   --interactive-target-min: 24px; /* WCAG 2.2 SC 2.5.8 */
