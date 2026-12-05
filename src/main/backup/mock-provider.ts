@@ -47,7 +47,7 @@ export class MockProvider implements StorageProvider {
   } as const;
   private readonly rootDir: string;
   private readonly totalBytes: number;
-  private readonly libraryId: string;
+  readonly libraryId: string;
   private account: ProviderAccountIdentity | null;
   private connected = true;
 
@@ -239,6 +239,10 @@ export class FaultInjectingProvider implements StorageProvider {
 
   listLibraries(signal?: AbortSignal): Promise<readonly string[]> {
     return this.inner.listLibraries(signal);
+  }
+
+  get libraryId(): string | undefined {
+    return this.inner.libraryId;
   }
 
   forLibrary(libraryId: string): StorageProvider {

@@ -1,3 +1,4 @@
+import { cloudRecoveryView } from './cloud-recovery-view.js';
 import { createHash } from 'node:crypto';
 import { addAbortSignal, Readable } from 'node:stream';
 
@@ -24,6 +25,7 @@ export interface RestoreCandidate {
 }
 
 export interface RestoreDiscovery {
+  readonly provider: StorageProvider;
   readonly bootstrap: RecoveryBootstrap;
   readonly resolveKey: KeyResolver;
   /** Highest advertised generation, even when its manifest is invalid. */
@@ -161,6 +163,7 @@ export async function discoverRestore(provider: StorageProvider, masterKey: Buff
   try {
     assertNotAborted(signal);
     if ((await provider.authState()) !== 'connected') throw new RestoreError('auth', 'backup provider is not connected');
+    provider = await cloudRecoveryView(provider, masterKey, signal);
     const bootstrapBytes = await readLimited(await provider.getStream('recovery/bootstrap.ovrb', signal), MAX_BOOTSTRAP_BYTES, signal);
     let bootstrap: RecoveryBootstrap;
     try {
@@ -198,7 +201,7 @@ export async function discoverRestore(provider: StorageProvider, masterKey: Buff
       }
     }
     if (candidates.length === 0) throw new RestoreError('corrupt', 'no valid restorable manifest generation was found');
-    return { bootstrap, resolveKey, newestGeneration, candidates };
+    return { provider, bootstrap, resolveKey, newestGeneration, candidates };
   } catch (error) {
     throw toRestoreError(error);
   }

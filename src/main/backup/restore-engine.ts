@@ -217,7 +217,7 @@ export class RestoreEngine {
   }
 
   private async scanBlobs(
-    _discovery: RestoreDiscovery,
+    discovery: RestoreDiscovery,
     candidate: RestoreCandidate,
     missing: RestoreMissingObject[],
     fingerprints: string[],
@@ -229,14 +229,14 @@ export class RestoreEngine {
     // Excluded records (ADR-0033 §4) promise no blob and are not scanned.
     const carried = blobPhotos(candidate.manifest.photos);
     const listed = await listObjectBytes(
-      this.deps.provider,
+      discovery.provider,
       carried.map((photo) => photo.blobPath),
       signal,
     );
     for (const photo of carried) {
       assertNotAborted(signal);
       try {
-        const bytes = await presentBytes(this.deps.provider, listed, photo.blobPath, signal);
+        const bytes = await presentBytes(discovery.provider, listed, photo.blobPath, signal);
         addPresenceFingerprint(fingerprints, photo.blobPath, bytes);
       } catch (error) {
         if (error instanceof ProviderError && error.kind === 'not-found') {
@@ -265,7 +265,7 @@ export class RestoreEngine {
     for (const sidecar of candidate.manifest.sidecars) {
       assertNotAborted(signal);
       try {
-        const stream = await this.deps.provider.getStream(sidecar.blobPath, signal);
+        const stream = await discovery.provider.getStream(sidecar.blobPath, signal);
         const buf = await buffer(signal === undefined ? stream : addAbortSignal(signal, stream));
         addObjectFingerprint(fingerprints, sidecar.blobPath, buf);
         const decrypt = custody.createCompanionDecryptStream(discovery.resolveKey, sidecar);
@@ -288,7 +288,7 @@ export class RestoreEngine {
   }
 
   private async scanProtected(
-    _discovery: RestoreDiscovery,
+    discovery: RestoreDiscovery,
     candidate: RestoreCandidate,
     missing: RestoreMissingObject[],
     fingerprints: string[],
@@ -302,7 +302,7 @@ export class RestoreEngine {
     for (const entry of entries) {
       assertNotAborted(signal);
       try {
-        const stream = await this.deps.provider.getStream(entry.object.path, signal);
+        const stream = await discovery.provider.getStream(entry.object.path, signal);
         const buf = await buffer(signal === undefined ? stream : addAbortSignal(signal, stream));
         addObjectFingerprint(fingerprints, entry.object.path, buf);
         const h = createHash('sha256').update(buf).digest('hex');
@@ -405,7 +405,7 @@ export class RestoreEngine {
     await protectedStore.init();
     checkpoint = await this.restoreBlobs(paths, store, discovery, candidate, checkpoint, missing, request.signal);
     checkpoint = await this.restoreSidecars(paths, store, discovery, candidate, checkpoint, missing, request.signal);
-    checkpoint = await this.restoreProtectedBlobs(paths, protectedStore, candidate, checkpoint, missing, request.signal);
+    checkpoint = await this.restoreProtectedBlobs(paths, protectedStore, discovery, candidate, checkpoint, missing, request.signal);
     const restoreCandidate =
       missing === null ? candidate : { ...candidate, manifest: projectVerifiedManifest(candidate.manifest, missing) };
     if (missing !== null) {
@@ -521,7 +521,7 @@ export class RestoreEngine {
     for (const entry of pending) {
       assertNotAborted(signal);
       try {
-        const remoteStream = await this.deps.provider.getStream(entry.sidecar.blobPath, signal);
+        const remoteStream = await discovery.provider.getStream(entry.sidecar.blobPath, signal);
         await store.restoreSidecar(
           sidecarOwnerOf(entry.sidecar),
           entry.sidecar.hash,
@@ -552,6 +552,7 @@ export class RestoreEngine {
   private async restoreProtectedBlobs(
     paths: RestorePaths,
     store: ProtectedBlobStore,
+    discovery: RestoreDiscovery,
     candidate: RestoreCandidate,
     checkpoint: RestoreCheckpoint,
     missing: MissingObjects,
@@ -589,7 +590,7 @@ export class RestoreEngine {
     for (const entry of pending) {
       assertNotAborted(signal);
       try {
-        const remote = await this.deps.provider.getStream(entry.object.path, signal);
+        const remote = await discovery.provider.getStream(entry.object.path, signal);
         await store.restoreEncrypted({
           albumId: entry.photo.albumId,
           blobRef: entry.photo.blobRef,
@@ -639,7 +640,7 @@ export class RestoreEngine {
     await custody.pruneUnverifiedCompletedBlobs(store, discovery.resolveKey, carried, completed);
     checkpoint = { ...checkpoint, completedBlobIds: [...completed] };
     await saveCheckpoint(paths, checkpoint);
-    const remote = new Map((await this.deps.provider.list('blobs', signal)).map((entry) => [entry.path, entry]));
+    const remote = new Map((await discovery.provider.list('blobs', signal)).map((entry) => [entry.path, entry]));
     const skipped = new Set((missing ?? []).map((item) => item.path));
     const pending = carried.filter((photo) => !completed.has(photo.id) && !skipped.has(photo.blobPath));
     // #969: list() is a size hint only. A listing miss is not NOT FOUND —
@@ -667,7 +668,7 @@ export class RestoreEngine {
           store.hasOriginal(photo.contentHash) &&
           (await store.verifyOriginal(photo.contentHash, discovery.resolveKey, assetOwnerOf(photo)));
         if (!shared) {
-          const remoteStream = await this.deps.provider.getStream(photo.blobPath, signal);
+          const remoteStream = await discovery.provider.getStream(photo.blobPath, signal);
           await store.restoreOriginal(
             photo.contentHash,
             signal === undefined ? remoteStream : addAbortSignal(signal, remoteStream),

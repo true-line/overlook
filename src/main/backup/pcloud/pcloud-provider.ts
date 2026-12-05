@@ -237,6 +237,10 @@ export class PCloudProvider implements StorageProvider {
     this.spoolThresholdBytes = options.spoolThresholdBytes ?? DEFAULT_SPOOL_THRESHOLD_BYTES;
   }
 
+  get libraryId(): string {
+    return this.options.libraryId;
+  }
+
   async listLibraries(signal?: AbortSignal): Promise<readonly string[]> {
     let data: Record<string, unknown>;
     try {

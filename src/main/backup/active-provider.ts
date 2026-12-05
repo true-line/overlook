@@ -28,6 +28,9 @@ export function createActiveProvider(options: ActiveProviderOptions): StoragePro
     get id() {
       return delegate().id;
     },
+    get libraryId() {
+      return delegate().libraryId;
+    },
     get label() {
       return delegate().label;
     },

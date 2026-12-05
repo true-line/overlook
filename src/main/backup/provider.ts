@@ -120,6 +120,8 @@ export interface StorageProvider {
   readonly id: ProviderId;
   /** Human label for settings and restore surfaces. */
   readonly label: string;
+  /** Scoped remote identity, when the adapter exposes it for versioned recovery. */
+  readonly libraryId?: string | undefined;
   /** UI and policy truth; adapters state limits explicitly. */
   readonly capabilities: ProviderCapabilities;
 
