@@ -1,5 +1,11 @@
 # photos
 
+## 0.80.1
+
+### Patch Changes
+
+- b249177: Center the Lightbox control bar 100 px above the viewer bottom. Drag its grip to move it, or snap it to a centered position 100 px from the top or bottom.
+
 ## 0.80.0
 
 ### Minor Changes
