@@ -1,3 +1,4 @@
+import { migrateCloudSourceSelection } from './cloud-source-migration.js';
 import type { ProviderBuildOptions } from './provider-build-options.js';
 import { join } from 'node:path';
 
@@ -798,6 +799,7 @@ export class ProviderRuntime {
       register(faulty);
     }
     this.registryInstance = registry;
+    migrateCloudSourceSelection(this.options, this.cloudSourceWritable, this.persistedAccountIdentity('pcloud') !== null);
     return createActiveProvider({ registry, activeId: () => this.activeId(), defaultId: () => this.defaultTarget() });
   }
 

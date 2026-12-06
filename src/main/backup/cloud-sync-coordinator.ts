@@ -108,52 +108,70 @@ export class CloudSyncCoordinator {
       this.parent = await this.publishVersion(this.options.emptyManifest(), {}, null, signal);
       return 'ready';
     }
+    if ((await this.reconcileCatalog(remote, interactive, signal, head, head === null)) !== 'ready') return 'conflict';
+    if (head === null) {
+      // Fence the complete legacy recovery version before publishing local
+      // edits. Its matching keys/manifest and copied originals stay usable
+      // as fallback even if the first subsequent local publication fails.
+      const objects = remote.bundle.objects;
+      const adoptedBundle = { ...remote.bundle, pendingObjects: (await this.options.pendingObjects?.(objects, signal)) ?? [] };
+      this.options.store.update((value) => ({ ...value, publicationPlan: { contents: remote.contents, objects } }));
+      const intent = await this.options.publication.prepare(adoptedBundle, null, signal);
+      const adopted = await this.options.publication.commit(intent, signal);
+      signal.throwIfAborted();
+      this.options.admit();
+      acknowledgeCloudPublication(this.options.store, adopted, remote.contents, () => this.options.acknowledgeStorage(objects));
+      this.parent = { ...remote, bundle: adoptedBundle, head: adopted };
+    } else {
+      this.parent = remote;
+      const writer = this.options.store.load().writerId;
+      if (remote.bundle.writerId !== writer && remote.bundle.devices[writer] === undefined)
+        this.parent = await this.publishVersion(remote.manifest, remote.bundle.objects, remote, signal);
+    }
+    if (head !== null && this.parent?.bundle.legacy != null && !(await this.options.legacyUnchanged(this.parent, signal))) {
+      const legacy = await this.options.legacy(signal);
+      if (legacy === null) throw new Error('The legacy cloud recovery source disappeared.');
+      if ((await this.reconcileCatalog(legacy, interactive, signal, this.parent.head, true, {})) !== 'ready') return 'conflict';
+      // The new publication binds the reviewed legacy input, while its CAS
+      // parent and common base remain the actual committed cloud version.
+      this.parent = { ...this.parent, bundle: { ...this.parent.bundle, legacy: legacy.bundle.legacy } };
+    }
+    return 'ready';
+  }
+  private async reconcileCatalog(
+    remote: CloudRemoteCatalog,
+    interactive: boolean,
+    signal: AbortSignal,
+    expectedHead: CloudHead | null,
+    legacySource: boolean,
+    mergeBase?: CloudValue,
+  ): Promise<'ready' | 'conflict'> {
     this.options.admit();
     signal.throwIfAborted();
-    const review = this.reconciler.analyze(remote.head.fingerprint, remote.contents);
+    const review = this.reconciler.analyze(remote.head.fingerprint, remote.contents, mergeBase);
     let choices: Readonly<Record<string, CloudChoice>> = {};
-    if (review.conflicts.length > 0 || this.options.store.load().base === null) {
+    if (review.conflicts.length > 0 || this.options.store.load().base === null || mergeBase !== undefined) {
       if (!interactive) return 'conflict';
       const decision = await this.options.review(review, signal);
       if (decision === null) return 'conflict';
       choices = decision;
     }
     const state = this.options.store.load();
-    const merged = mergeCloudValues(state.base?.contents ?? {}, this.options.snapshot(), remote.contents, choices);
+    const merged = mergeCloudValues(mergeBase ?? state.base?.contents ?? {}, this.options.snapshot(), remote.contents, choices);
     if (merged.unresolved.length > 0) return 'conflict';
     const prepared = await this.options.prepareApply(merged.merged, remote, signal);
     this.apply = prepared.apply;
     try {
       const current = await this.options.publication.head(signal);
       if (
-        head === null
-          ? current !== null || !(await this.options.legacyUnchanged(remote, signal))
-          : current?.fingerprint !== head.fingerprint
+        (current?.fingerprint ?? null) !== (expectedHead?.fingerprint ?? null) ||
+        (legacySource && !(await this.options.legacyUnchanged(remote, signal)))
       )
         throw new StaleCloudReview();
       signal.throwIfAborted();
       this.options.admit();
       if (!this.reconciler.decide(review.id, remote.head.fingerprint, choices).applied) return 'conflict';
       prepared.committed();
-      if (head === null) {
-        // Fence the complete legacy recovery version before publishing local
-        // edits. Its matching keys/manifest and copied originals stay usable
-        // as fallback even if the first subsequent local publication fails.
-        const objects = remote.bundle.objects;
-        const adoptedBundle = { ...remote.bundle, pendingObjects: (await this.options.pendingObjects?.(objects, signal)) ?? [] };
-        this.options.store.update((value) => ({ ...value, publicationPlan: { contents: remote.contents, objects } }));
-        const intent = await this.options.publication.prepare(adoptedBundle, null, signal);
-        const adopted = await this.options.publication.commit(intent, signal);
-        signal.throwIfAborted();
-        this.options.admit();
-        acknowledgeCloudPublication(this.options.store, adopted, remote.contents, () => this.options.acknowledgeStorage(objects));
-        this.parent = { ...remote, bundle: adoptedBundle, head: adopted };
-      } else {
-        this.parent = remote;
-        const writer = this.options.store.load().writerId;
-        if (remote.bundle.writerId !== writer && remote.bundle.devices[writer] === undefined)
-          this.parent = await this.publishVersion(remote.manifest, remote.bundle.objects, remote, signal);
-      }
       return 'ready';
     } finally {
       this.apply = undefined;

@@ -15,6 +15,7 @@ export const cloudReviewSchema = z.strictObject({
   localDigest: z.string().regex(/^[a-f0-9]{64}$/u),
   remoteVersion: z.string().min(1),
   cloud: cloudValueSchema,
+  mergeBase: cloudValueSchema.optional(),
   conflicts: z.array(cloudConflictSchema),
 });
 export const cloudSyncStateSchema = z.strictObject({

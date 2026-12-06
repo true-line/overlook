@@ -9,7 +9,7 @@ import type { KeyStore } from '../crypto/keystore.js';
 import { KeyringRepository } from '../db/keyring-repository.js';
 import { queryGet } from '../db/sql.js';
 import { PhotosRepository } from '../db/photos-repository.js';
-import { discoverRestore } from './restore-discovery.js';
+import { discoverLegacyRestore } from './restore-discovery.js';
 import { cloudCompatibleManifest } from './cloud-bundle-catalog.js';
 import { projectCloudCatalog, materializeCloudCatalog } from './cloud-catalog.js';
 import { receiveCloudKeys } from './cloud-key-receive.js';
@@ -28,6 +28,7 @@ interface LegacyOptions {
   readonly store: ReturnType<typeof createCloudSyncStateStore>;
   readonly objects: CloudObjectStore;
   readonly admit: () => void;
+  readonly receivedSource?: boolean;
   readonly progress: (done: number, total: number) => void;
 }
 
@@ -105,7 +106,7 @@ export async function prepareLegacyCloudCatalog(options: LegacyOptions, signal: 
     const bootstrapHash = cloudDigest(
       await readCloudBytes(await provider.getStream('recovery/bootstrap.ovrb', signal), 1024 * 1024, signal),
     );
-    const discovery = await discoverRestore(provider, master, signal);
+    const discovery = await discoverLegacyRestore(provider, master, signal);
     const candidate = discovery.candidates[0];
     if (candidate === undefined || candidate.generation !== discovery.newestGeneration)
       throw new ProviderError('Repair the newest backup before adopting cloud synchronization.', 'corrupt', 'object');
@@ -137,6 +138,14 @@ export async function prepareLegacyCloudCatalog(options: LegacyOptions, signal: 
       repo: new KeyringRepository(db),
       now: new Date().toISOString(),
     });
+    if (options.receivedSource === true)
+      keys.holdReceivedKeys(
+        new Set(
+          discovery.bootstrap.keys
+            .filter((key) => key.origin === undefined || key.origin === 'local')
+            .flatMap((key) => (key.keyRef === undefined ? [] : [key.keyRef])),
+        ),
+      );
     const remoteKeys = new Map(manifest.keyring.map((key) => [key.keyId, key]));
     const resolver = discovery.resolveKey;
     const staged: Record<string, CloudObjectBinding> = {};

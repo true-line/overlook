@@ -1,3 +1,7 @@
+import { buffer } from 'node:stream/consumers';
+import { createEncryptStream } from '../../src/main/crypto/envelope.js';
+import { sealRecoveryBootstrap } from '../../src/main/backup/recovery-bootstrap.js';
+import { cloudDigest } from '../../src/main/backup/cloud-sync-format.js';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -171,4 +175,67 @@ test('two real contexts preserve Sync & Open identity and combine changes throug
   assert.equal(await a.hooks.beforeRun(true, a.signal), 'ready');
   assert.equal(a.repo.get('p')?.title, 'B conflict');
   assert.equal(a.reviews(), 1, JSON.stringify(a.reviewPaths));
+});
+
+test('a later legacy-writer change is reviewed against the actual cloud head rather than ignored', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'overlook-legacy-context-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const provider = new MockProvider({
+    rootDir: join(root, 'remote'),
+    libraryId: ID,
+    accountIdentity: { accountId: 'account', accountLabel: 'Synthetic' },
+  });
+  const a = await device(t, join(root, 'a'), provider);
+  const initial = materializeCloudCatalog(snapshotCloudCatalog(a.db, ID), {
+    template: a.repo.manifestSnapshot(),
+    objects: {},
+    generatedAt: new Date().toISOString(),
+  });
+  const master = a.keys.masterKeyBytes();
+  async function legacy(generation: number, manifest: typeof initial, previous: string | null): Promise<string> {
+    const sealed = await buffer(
+      Readable.from([JSON.stringify(manifest)]).pipe(createEncryptStream(a.keys.currentKey(), { photoId: 'manifest' })),
+    );
+    const sha256 = cloudDigest(sealed);
+    await provider.put(`manifest/gen-${String(generation)}.ovlk`, Readable.from([sealed]));
+    await provider.put(
+      'recovery/bootstrap.ovrb',
+      Readable.from([
+        sealRecoveryBootstrap(
+          {
+            schema: 2,
+            libraryId: ID,
+            generatedAt: manifest.generatedAt,
+            manifestGeneration: generation,
+            manifestSha256: sha256,
+            previousManifest: previous === null ? null : { generation: generation - 1, sha256: previous },
+            keys: a.keys.exportWrappedKeys(),
+          },
+          master,
+        ),
+      ]),
+    );
+    return sha256;
+  }
+  try {
+    const first = await legacy(1, initial, null);
+    await a.publish();
+    const newer = {
+      ...initial,
+      albums: [{ id: 'legacy-album', name: 'Legacy addition', createdAt: initial.generatedAt, position: 0, photoIds: [] }],
+      totals: { ...initial.totals, albums: 1 },
+      albumTree: [{ albumId: 'legacy-album', parentId: null, inheritsVisibility: false, tags: [] }],
+    };
+    await legacy(2, newer, first);
+    assert.equal(await a.hooks.beforeRun(false, a.signal), 'conflict');
+    assert.equal(a.repo.albums().length, 0);
+    assert.equal(await a.hooks.beforeRun(true, a.signal), 'ready');
+    assert.equal(a.repo.albums()[0]?.name, 'Legacy addition');
+    await a.publish();
+    const decisions = a.reviews();
+    assert.equal(await a.hooks.beforeRun(true, a.signal), 'ready');
+    assert.equal(a.reviews(), decisions, 'reviewed legacy fingerprint is bound into the next publication');
+  } finally {
+    master.fill(0);
+  }
 });

@@ -429,6 +429,7 @@ function getBackupEngine(): BackupEngine {
     const audit = createBackupAuditLogger(path.join(libraryDataDir(), 'backup-audit.log'));
     cloudSyncRuntime = createCloudLibrarySync({
       parts,
+      dataDir: libraryDataDir(),
       libraryId: getProviderRuntime().libraryId(),
       accountId: () => getProviderRuntime().tokenStore().load()?.accountId ?? null,
       epoch: () => getAppLockController().authorizationEpoch(),

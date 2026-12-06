@@ -1,3 +1,4 @@
+import { readCloudBackupSource } from './cloud-backup-source.js';
 import type { BackupEngine } from './backup-engine.js';
 import { dialog } from 'electron';
 import type { CloudChoice } from '../../shared/backup/cloud-sync-merge.js';
@@ -52,14 +53,20 @@ async function reviewCloudChanges(review: CloudReview, signal: AbortSignal): Pro
 }
 
 export function createCloudLibrarySync(
-  options: Omit<CloudContextOptions, 'review'> & { readonly accountId: () => string | null },
+  options: Omit<CloudContextOptions, 'review'> & { readonly dataDir: string; readonly accountId: () => string | null },
 ): CloudSyncRuntime {
   return new CloudSyncRuntime({
     libraryId: options.libraryId,
     admit: options.admit,
     accountId: options.accountId,
     createContext: (provider, signal, uploadSignal, admit) =>
-      createCloudSyncContext({ ...options, review: reviewCloudChanges }, provider, signal, uploadSignal, admit),
+      createCloudSyncContext(
+        { ...options, receivedSource: readCloudBackupSource(options.dataDir) === 'pcloud', review: reviewCloudChanges },
+        provider,
+        signal,
+        uploadSignal,
+        admit,
+      ),
   });
 }
 

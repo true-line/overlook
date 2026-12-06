@@ -1,3 +1,4 @@
+import { archiveLegacyCloudMutation } from './cloud-legacy-journal.js';
 import { createActiveProvider } from './active-provider.js';
 import { Readable } from 'node:stream';
 import { buffer } from 'node:stream/consumers';
@@ -30,6 +31,7 @@ import { ProviderError, type StorageProvider } from './provider.js';
 export interface CloudContextOptions {
   readonly parts: Omit<LibraryParts, 'protected'> & { readonly protected: Pick<LibraryParts['protected'], 'cloudSyncBinding' | 'cancel'> };
   readonly libraryId: string;
+  readonly receivedSource?: boolean;
   readonly epoch: () => number;
   readonly admit: () => void;
   readonly changed: (ids: readonly string[], hashes: readonly string[]) => void;
@@ -170,7 +172,11 @@ export async function createCloudSyncContext(
         },
       );
     },
-    legacy: (scope) => prepareLegacyCloudCatalog({ provider, db, keys, blobs, store, objects, admit, progress: options.progress }, scope),
+    legacy: (scope) =>
+      prepareLegacyCloudCatalog(
+        { provider, db, keys, blobs, store, objects, admit, receivedSource: options.receivedSource === true, progress: options.progress },
+        scope,
+      ),
     legacyUnchanged: (remote, scope) => legacyCatalogUnchanged(provider, remote, scope),
     receive: async (head, bundle, scope) => {
       const master = masterKey();
@@ -209,7 +215,10 @@ export async function createCloudSyncContext(
         remote,
         scope,
       ),
-    acknowledgeStorage: (bindings) => applyAcknowledgedCloudBindings(db, bindings, authority.id),
+    acknowledgeStorage: (bindings) => {
+      applyAcknowledgedCloudBindings(db, bindings, authority.id);
+      archiveLegacyCloudMutation(db, provider.id, identity.accountId, options.libraryId);
+    },
     seal: (manifest, bindings, parent, scope) => sealVersion(manifest, bindings, parent, scope),
     pendingObjects: async (bindings, scope) => {
       await collection.retireUnused(new Set(Object.values(bindings).map((binding) => binding.path)), scope);

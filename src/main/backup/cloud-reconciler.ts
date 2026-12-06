@@ -29,7 +29,7 @@ export class CloudReconciler {
     },
   ) {}
 
-  analyze(remoteVersion: string, cloud: CloudValue): CloudReview {
+  analyze(remoteVersion: string, cloud: CloudValue, mergeBase?: CloudValue): CloudReview {
     this.options.admit();
     const state = this.options.store.load();
     const local = this.options.snapshot();
@@ -42,10 +42,11 @@ export class CloudReconciler {
       current.session === this.options.session() &&
       current.remoteVersion === remoteVersion &&
       current.localDigest === localDigest &&
-      fingerprint(current.cloud) === fingerprint(cloud)
+      fingerprint(current.cloud) === fingerprint(cloud) &&
+      canonicalJson(current.mergeBase ?? null) === canonicalJson(mergeBase ?? null)
     )
       return current;
-    const result = mergeCloudValues(state.base?.contents ?? {}, local, cloud);
+    const result = mergeCloudValues(mergeBase ?? state.base?.contents ?? {}, local, cloud);
     const review = {
       id: randomBytes(16).toString('hex'),
       epoch,
@@ -53,6 +54,7 @@ export class CloudReconciler {
       localDigest,
       remoteVersion,
       cloud,
+      ...(mergeBase === undefined ? {} : { mergeBase }),
       conflicts: [...result.conflicts],
     };
     this.options.store.update((value) => ({ ...value, review }));
@@ -80,11 +82,15 @@ export class CloudReconciler {
         review.localDigest !== fingerprint(local)
       )
         throw new StaleCloudReview();
-      const result = mergeCloudValues(state.base?.contents ?? {}, local, review.cloud, choices);
+      const result = mergeCloudValues(review.mergeBase ?? state.base?.contents ?? {}, local, review.cloud, choices);
       if (result.unresolved.length > 0) return { applied: false, unresolved: result.unresolved.length };
       this.options.apply(result.merged);
       this.options.store.recordDecision(review.id, choices);
-      this.options.store.update((current) => ({ ...current, base: { version: remoteVersion, contents: review.cloud }, review: null }));
+      this.options.store.update((current) => ({
+        ...current,
+        base: review.mergeBase === undefined ? { version: remoteVersion, contents: review.cloud } : current.base,
+        review: null,
+      }));
       return { applied: true, unresolved: 0 };
     });
   }

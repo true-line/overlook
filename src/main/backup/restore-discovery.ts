@@ -171,7 +171,7 @@ async function openCandidate(
   };
 }
 
-async function discoverLegacyRestore(provider: StorageProvider, masterKey: Buffer, signal?: AbortSignal): Promise<RestoreDiscovery> {
+export async function discoverLegacyRestore(provider: StorageProvider, masterKey: Buffer, signal?: AbortSignal): Promise<RestoreDiscovery> {
   try {
     assertNotAborted(signal);
     const bootstrapBytes = await readLimited(await provider.getStream('recovery/bootstrap.ovrb', signal), MAX_BOOTSTRAP_BYTES, signal);
