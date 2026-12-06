@@ -643,9 +643,18 @@
       "id": "509-disclosure-policy",
       "wiki": "Acceptance-Test-Disclosure-Policy",
       "coverage": [
-        { "type": "playwright-e2e", "path": "tests/e2e/disclosure-overrides.spec.ts" },
-        { "type": "storybook", "path": "src/renderer/src/disclosure/DisclosureOverrides.stories.tsx" },
-        { "type": "unit-dom", "path": "tests/dom/disclosure-overrides.test.tsx" },
+        {
+          "type": "playwright-e2e",
+          "path": "tests/e2e/disclosure-overrides.spec.ts"
+        },
+        {
+          "type": "storybook",
+          "path": "src/renderer/src/disclosure/DisclosureOverrides.stories.tsx"
+        },
+        {
+          "type": "unit-dom",
+          "path": "tests/dom/disclosure-overrides.test.tsx"
+        },
         {
           "type": "playwright-e2e",
           "path": "tests/e2e/disclosure.spec.ts"
@@ -3372,6 +3381,27 @@
         {
           "type": "manual",
           "reason": "Follow the excluded local-custody section of docs/acceptance/Acceptance-Test-Backup-Coverage.md in packaged builds to verify background discovery and repair on real disks, provider-disconnected operation, and lock/library-switch cancellation."
+        }
+      ]
+    },
+    {
+      "id": "1561-cloud-library-sync",
+      "wiki": "Acceptance-Test-Cloud-Library-Sync",
+      "coverage": [
+        {
+          "type": "unit-dom",
+          "paths": [
+            "tests/backup/cloud-sync-context.test.ts",
+            "tests/backup/cloud-source-migration.test.ts",
+            "tests/backup/cloud-publication.test.ts",
+            "tests/backup/cloud-reconciler.test.ts",
+            "tests/backup/cloud-collection.test.ts",
+            "tests/backup/cloud-sync-runtime.test.ts"
+          ]
+        },
+        {
+          "type": "manual",
+          "reason": "Follow Acceptance-Test-Cloud-Library-Sync.md for native review, two-profile pCloud behavior, lock/restart and the opt-in isolated live no-overwrite race. Contract-adapter integration is automated; it is not real-provider or native-dialog evidence."
         }
       ]
     }

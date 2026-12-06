@@ -1,3 +1,10 @@
+import { createManifestSyncTrigger } from '../../src/main/backup/backup-run-lifecycle.js';
+import { BackupEngine, sidecarBackupDeps } from '../../src/main/backup/backup-engine.js';
+import { SyncLedger } from '../../src/main/backup/sync-ledger.js';
+import { createBackupClaimDeps } from '../../src/main/db/backup-claims.js';
+import { libraryDataBackupDeps } from '../../src/main/backup/library-data-backup-deps.js';
+import { createRecoveryHealthCheck } from '../../src/main/backup/recovery-health.js';
+import { discoverRestore } from '../../src/main/backup/restore-discovery.js';
 import { buffer } from 'node:stream/consumers';
 import { createEncryptStream } from '../../src/main/crypto/envelope.js';
 import { sealRecoveryBootstrap } from '../../src/main/backup/recovery-bootstrap.js';
@@ -238,4 +245,131 @@ test('a later legacy-writer change is reviewed against the actual cloud head rat
   } finally {
     master.fill(0);
   }
+});
+
+function engineFor(current: Awaited<ReturnType<typeof device>>, hooks = current.hooks) {
+  const device = current;
+  return new BackupEngine({
+    provider: device.facade,
+    cloudSync: hooks,
+    ledger: new SyncLedger(device.db),
+    dirtyPhotos: () => device.repo.dirtyPhotos(),
+    encryptedStream: (hash) => device.blobs.getEncryptedStream(hash),
+    sealManifest: () => Promise.reject(new Error('Mutable publication must not run')),
+    sealRecoveryBootstrap: () => {
+      throw new Error('Mutable bootstrap must not run');
+    },
+    libraryId: () => ID,
+    manifestSnapshot: () => device.repo.manifestSnapshot(),
+    ...libraryDataBackupDeps(device.db, device.repo),
+    ...sidecarBackupDeps(device.db, device.blobs),
+    ...createBackupClaimDeps(device.db, device.blobs),
+    settings: () => ({ throttlePercent: null, wifiOnly: false, autoBackupOnImport: false }),
+    network: () => 'wifi',
+    events: { progress: () => undefined },
+    now: () => Date.now(),
+    sleep: () => Promise.resolve(),
+    pendingCountChanged: () => undefined,
+    pendingCount: () => device.repo.pendingCount(),
+    syncStateChanged: () => undefined,
+    audit: () => undefined,
+    integrityScrub: () => Promise.resolve({ checked: 0, repaired: 0, unrecoverable: 0, cycleComplete: true }),
+    recoveryGenerationHealthy: createRecoveryHealthCheck(device.facade, () => ID, device.keys),
+  });
+}
+
+test('BackupEngine publishes and recovers original-source changes through concrete cloud contexts', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'overlook-cloud-engine-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const provider = new MockProvider({
+    rootDir: join(root, 'remote'),
+    libraryId: ID,
+    accountIdentity: { accountId: 'account', accountLabel: 'Synthetic' },
+  });
+  const a = await device(t, join(root, 'a'), provider);
+  const engineA = engineFor(a);
+  assert.equal((await engineA.run()).manifestUploaded, true);
+  const master = a.keys.masterKeyBytes();
+  try {
+    await new RestoreEngine({
+      provider,
+      targetDir: join(root, 'b'),
+      safeStorage,
+      thumbnails: () => ({ generateFor: () => Promise.reject(new Error('Empty initial library')) }),
+      events: { progress: () => undefined },
+    }).run({ masterKey: master, allowReplace: false, syncLibraryId: ID });
+    const b = await device(t, join(root, 'b'), provider, true);
+    const engineB = engineFor(b);
+    assert.equal((await engineB.run()).manifestUploaded, true);
+    const stored = await a.blobs.putOriginal(Readable.from(['real engine original']), a.keys.currentKey(), 'p');
+    a.repo.insert({ ...fixture().photos[0]!, contentHash: stored.contentHash, bytes: stored.bytes, keyId: a.keys.currentKey().id });
+    const published = await engineA.run();
+    assert.equal(published.failed, 0);
+    assert.equal(published.uploaded, 1);
+    assert.equal(published.manifestUploaded, true);
+    assert.equal((await engineB.run()).manifestUploaded, true);
+    assert.equal(b.repo.get('p')?.contentHash, stored.contentHash);
+    run(b.db, "UPDATE photos SET user_title = 'Synced copy edit' WHERE id = 'p'");
+    new SyncLedger(b.db).markDirty('p');
+    assert.equal((await engineB.run()).manifestUploaded, true);
+    assert.equal((await engineA.run()).manifestUploaded, true);
+    assert.equal(a.repo.get('p')?.title, 'Synced copy edit');
+    const discovery = await discoverRestore(provider, master);
+    assert.equal(discovery.candidates[0]?.manifest.photos[0]?.title, 'Synced copy edit');
+    assert.equal(discovery.bootstrap.libraryId, ID);
+  } finally {
+    master.fill(0);
+  }
+});
+
+test('a catalog edit during publication keeps debt and coalesces an automatic follow-up snapshot', { timeout: 15_000 }, async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'overlook-cloud-debt-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const provider = new MockProvider({
+    rootDir: join(root, 'remote'),
+    libraryId: ID,
+    accountIdentity: { accountId: 'account', accountLabel: 'Synthetic' },
+  });
+  const a = await device(t, join(root, 'a'), provider);
+  let changed = false;
+  let engine: BackupEngine;
+  engine = engineFor(a, {
+    ...a.hooks,
+    publish: async (manifest, signal) => {
+      if (!changed) {
+        changed = true;
+        a.repo.setGalleryPolicy({ showUnavailable: false, minimumMegapixels: null });
+        engine.oweManifest();
+      }
+      await a.hooks.publish(manifest, signal);
+    },
+  });
+  let runs = 0;
+  let complete = (): void => undefined;
+  const done = new Promise<void>((resolve) => {
+    complete = resolve;
+  });
+  const trigger = createManifestSyncTrigger({
+    engine,
+    active: () => true,
+    pendingCount: () => a.repo.pendingCount(),
+    run: async () => {
+      runs++;
+      const result = await engine.run(undefined, false);
+      if (runs === 2) complete();
+      return result;
+    },
+  });
+  trigger();
+  trigger();
+  await done;
+  assert.equal(runs, 2);
+  assert.equal(engine.hasManifestDebt(), false);
+  const master = a.keys.masterKeyBytes();
+  try {
+    assert.equal((await discoverRestore(provider, master)).candidates[0]?.manifest.schema, 16);
+  } finally {
+    master.fill(0);
+  }
+  assert.equal(a.repo.galleryPolicy().showUnavailable, false);
 });

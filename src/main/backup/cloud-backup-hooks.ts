@@ -1,3 +1,5 @@
+import { CloudHeadConflict } from './cloud-publication.js';
+import { StaleCloudReview } from './cloud-reconciler.js';
 import type { BackupManifestV16 } from './backup-manifest.js';
 
 export interface CloudBackupHooks {
@@ -19,4 +21,8 @@ export async function collectCloudBackup(
   } catch {
     audit('CLOUD-CLEANUP-PENDING');
   }
+}
+
+export function isCloudBackupConflict(error: unknown): boolean {
+  return error instanceof CloudHeadConflict || error instanceof StaleCloudReview;
 }

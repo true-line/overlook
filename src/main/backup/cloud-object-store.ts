@@ -137,7 +137,7 @@ export class CloudObjectStore {
           throw new ProviderError('Cloud ciphertext changed; retry with fresh immutable staging.', 'transient', 'object', true);
         }
         try {
-          await this.verify(logical);
+          await raceWithAbort(this.verify(logical), signal);
         } catch (error) {
           if (!(error instanceof ProviderError) || !['not-found', 'corrupt'].includes(error.kind)) throw error;
           this.forceUpload.add(logical);
@@ -269,7 +269,7 @@ export class CloudObjectStore {
       let entries = this.listings.get(folder);
       if (entries === undefined) {
         entries = await this.options.provider.list(folder, signal);
-        if (this.listings.size >= 32) {
+        if (this.listings.size >= 256) {
           const oldest = this.listings.keys().next().value;
           if (oldest !== undefined) this.listings.delete(oldest);
         }

@@ -161,13 +161,14 @@ export class CloudCollection {
   }
   /** Serialize with publication in CloudSyncRuntime. Retiring ownership is
    * durable before deletion, so a future candidate must upload a fresh path. */
-  async retireUnused(used: ReadonlySet<string>, signal: AbortSignal): Promise<void> {
+  async retireUnused(used: ReadonlySet<string>, signal: AbortSignal, budget = 64): Promise<void> {
     const state = this.options.store.load();
     if (state.intent !== null) return;
     for (const row of this.options.store.stageRows()) {
       signal.throwIfAborted();
       this.options.admit();
       if (used.has(row.path) || !row.settled) continue;
+      if (budget-- <= 0) return;
       this.options.store.retireStage(row.logical, row.path);
       await this.removePath(row.path, signal);
       await recordCloudStagingRemoval(this.options, state.writerId, row, signal);
@@ -198,6 +199,8 @@ export class CloudCollection {
       ),
       signal,
     );
+    if (this.options.store.stageRows().some((row) => row.logical === logical))
+      throw new ProviderError('Cloud removal is pending while staged copies are collected.', 'transient', 'object', true);
     // No canonical or retained payload promises this logical object; all
     // released references have authenticated completion evidence before success.
     const outstanding = await this.filterDebt(current.bundle.cleanupDebt ?? [], signal);

@@ -160,3 +160,18 @@ test('collection and staging evidence cannot be substituted for a publication re
     master.fill(0);
   }
 });
+
+test('unused completed staging retires only the bounded batch', async (t) => {
+  const w = world(t);
+  const signal = new AbortController().signal;
+  for (let i = 0; i < 3; i++) {
+    const path = `cloud-sync/objects/aa/${String(i).padStart(32, '0')}`;
+    w.store.beginStage('blobs/aa/synthetic', path);
+    await w.provider.put(path, Readable.from(['unused completed ciphertext']));
+    w.store.markStageSettled('blobs/aa/synthetic', path);
+  }
+  await w.collection.retireUnused(new Set(), signal, 1);
+  assert.equal(w.store.stageRows().length, 2);
+  await w.collection.retireUnused(new Set(), signal, 1);
+  assert.equal(w.store.stageRows().length, 1);
+});

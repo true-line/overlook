@@ -1,6 +1,6 @@
 import { claimCloudBeforeOffload, createCloudLibrarySync } from './backup/cloud-sync-factory.js';
 import type { CloudSyncRuntime } from './backup/cloud-sync-runtime.js';
-import { createTrackedBackupRunner } from './backup/backup-run-lifecycle.js';
+import { createManifestSyncTrigger, createTrackedBackupRunner } from './backup/backup-run-lifecycle.js';
 import path from 'node:path';
 import { buffer } from 'node:stream/consumers';
 import { app, dialog, session } from 'electron';
@@ -611,12 +611,12 @@ function getBackupEngine(): BackupEngine {
     // it); with dirty rows the user's next backup carries the manifest,
     // and we never upload blobs they didn't ask for. Disconnected keeps
     // the debt for the next run.
-    manifestSyncTrigger = () => {
-      engine.oweManifest();
-      if (getProviderRuntime().activeId() !== null && repo.pendingCount() === 0) {
-        void runAndReport(true).catch(() => undefined);
-      }
-    };
+    manifestSyncTrigger = createManifestSyncTrigger({
+      engine,
+      active: () => backupEngine === engine && getProviderRuntime().activeId() !== null,
+      pendingCount: () => repo.pendingCount(),
+      run: () => runAndReport(true),
+    });
   }
   return backupEngine;
 }

@@ -160,7 +160,7 @@ export class CloudSyncRuntime {
           const context = await this.getContext(scope);
           return context.objects.lookup(logical) === undefined && !context.versioned()
             ? raceWithAbort(provider.verify(logical), scope)
-            : context.objects.verify(logical);
+            : raceWithAbort(context.objects.verify(logical), scope);
         }),
       delete: (logical) =>
         this.track((scope) =>

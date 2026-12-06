@@ -254,6 +254,12 @@
   "appLock.password": {
     "defaultMessage": "App password"
   },
+  "backup.cloudChangesNeedReview": {
+    "defaultMessage": "Cloud changes need review before syncing"
+  },
+  "backup.indexPending": {
+    "defaultMessage": "Backup index pending — will retry"
+  },
   "commands.album.delete": {
     "defaultMessage": "Delete album…"
   },

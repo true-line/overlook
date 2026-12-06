@@ -1,4 +1,4 @@
-import { collectCloudBackup, type CloudBackupHooks } from './cloud-backup-hooks.js';
+import { collectCloudBackup, isCloudBackupConflict, type CloudBackupHooks } from './cloud-backup-hooks.js';
 import { publishLegacyManifest } from './legacy-manifest-publication.js';
 import { ManifestPublication, type ManifestPublicationJournal, type PendingManifestMutation } from './manifest-publication.js';
 import type { ManifestDebtStore } from './manifest-debt.js';
@@ -24,7 +24,6 @@ import type { BackupManifestEditRevisionV11 } from './backup-manifest-edit-revis
 import type { BackupManifestProvenanceV12 } from './backup-manifest-provenance.js';
 import type { BackupManifestVariantFamilyV13 } from './backup-manifest-variants.js';
 import { DEFAULT_GALLERY_POLICY, type GalleryPolicy } from '../../shared/library/gallery-policy.js';
-import { SidecarRepository } from '../db/sidecar-repository.js';
 import type { SyncStatus } from '../../shared/library/types.js';
 import type { BackupIntegritySummary } from './integrity-scrubber.js';
 import type { ActivityEvent } from '../../shared/activity/types.js';
@@ -85,21 +84,7 @@ export interface BackupRunResult {
   readonly blockedRemoteOnly: number;
 }
 
-/** Composition-root helper (#484): the three sidecar deps in one spread —
- * index.ts sits at its file-size budget. */
-export function sidecarBackupDeps(
-  db: ConstructorParameters<typeof SidecarRepository>[0],
-  blobs: { getEncryptedSidecarStream(photoId: string, contentHash: string): Readable },
-): Pick<BackupEngineDeps, 'sidecarsForPhoto' | 'allSidecars' | 'encryptedSidecarStream'> {
-  // One repository for the whole engine lifetime — sidecarsForPhoto sits in
-  // the per-photo upload loop (PR #849 review).
-  const sidecars = new SidecarRepository(db);
-  return {
-    sidecarsForPhoto: (photoId) => sidecars.listForPhoto(photoId),
-    allSidecars: () => sidecars.allRows(),
-    encryptedSidecarStream: (photoId, hash) => blobs.getEncryptedSidecarStream(photoId, hash),
-  };
-}
+export { sidecarBackupDeps } from './sidecar-backup-deps.js';
 
 export interface SidecarBackupObject {
   readonly ownerId?: string | undefined;
@@ -280,6 +265,7 @@ export class BackupEngine {
   private current: Promise<BackupRunResult> | null = null;
   /** A failed manifest upload owes the remote a generation. */
   private manifestOwed = false;
+  private manifestRevision = 0;
   private presence: RemotePresence | null = null;
   private readonly lockedPhotoIds = new Set<string>();
   private readonly lockedKeys = new Set<number>();
@@ -326,7 +312,12 @@ export class BackupEngine {
    * manifestSnapshot() without touching pendingCount, and a restore-from-backup
    * against the stale manifest would resurrect the deleted photo. */
   oweManifest(): void {
+    this.manifestRevision += 1;
     this.setManifestOwed(true);
+  }
+
+  hasManifestDebt(): boolean {
+    return this.manifestOwed;
   }
 
   private setManifestOwed(owed: boolean): void {
@@ -476,17 +467,20 @@ export class BackupEngine {
 
     let manifestUploaded = true;
     let publishBlocked = false;
+    let cloudConflict = false;
     let blockedRemoteOnly = 0;
     if (uploaded > 0 || this.manifestOwed) {
       for (let attempt = 0; ; attempt += 1) {
         try {
+          const revision = this.manifestRevision;
           await this.uploadManifest(publicationScope());
-          this.setManifestOwed(false);
+          this.setManifestOwed(revision !== this.manifestRevision);
           manifestUploaded = true;
           publishBlocked = false;
           settleManifestOnly();
           break;
         } catch (error) {
+          cloudConflict ||= isCloudBackupConflict(error);
           // Blobs landed and their rows are TRUTHFULLY synced — but the
           // remote is owed a manifest generation. The debt survives durably
           // and the result says so; the next run (manual or auto) retries
@@ -618,8 +612,9 @@ export class BackupEngine {
           // that blocked earlier in this run.
           this.setManifestOwed(true);
           try {
+            const revision = this.manifestRevision;
             await this.uploadManifest(publicationScope());
-            this.setManifestOwed(false);
+            this.setManifestOwed(revision !== this.manifestRevision);
             manifestUploaded = true;
             settleManifestOnly();
             if (recoveryRepaired) {
@@ -657,7 +652,7 @@ export class BackupEngine {
     if (livePending !== pending) {
       this.deps.pendingCountChanged(livePending);
     }
-    return { uploaded, failed, manifestUploaded, skipped: null, integrity, blockedRemoteOnly };
+    return { uploaded, failed, manifestUploaded, skipped: cloudConflict ? 'cloud-conflict' : null, integrity, blockedRemoteOnly };
   }
 
   private canBackUp(item: { readonly id: string; readonly keyId: number }): boolean {

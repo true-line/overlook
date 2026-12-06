@@ -96,3 +96,23 @@ folder with the _wrong_ ID is rejected rather than adopted.
 Never hand-edit `libraries.json`; if it is ever corrupted, Overlook refuses
 to overwrite it and tells you at startup rather than silently forgetting your
 libraries.
+
+## Sync & Open and pCloud changes
+
+Sync & Open keeps the library's identity and its original pCloud account/root.
+Both manual and automatic backup reconcile the authenticated common base before
+publishing a conditional immutable version. Independent changes combine;
+conflicting edits/deletes pause automatic work and open a main-owned review when
+retried. A changed local catalog, remote head or authorization invalidates the
+old decision. Cancel preserves both sides.
+
+Existing copies with the old source marker receive a one-time source-selection
+migration. A later explicit disconnect or selected different provider remains a
+user decision. Restored keys are held for decryption and the new device allocates
+nonces with its own fresh write key. Offload first publishes its acknowledged
+frontier; exclusions and removals remain pending while retained/uncertain custody
+still requires provider bytes. Legacy source bytes remain retained during migration.
+
+See [ADR-0036](./adr/ADR-0036-Conflict-Safe-Cloud-Library-Sync.md) and
+[cloud sync acceptance](./acceptance/Acceptance-Test-Cloud-Library-Sync.md) for
+conflict, cancellation, legacy-writer and real-provider evidence boundaries.

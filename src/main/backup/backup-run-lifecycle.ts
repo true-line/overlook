@@ -54,3 +54,32 @@ export function createTrackedBackupRunner(options: {
     return run;
   };
 }
+
+/** Pure catalog edits arriving during a publication owe another snapshot.
+ * Coalesce triggers and re-arm only after success, never after a conflict. */
+export function createManifestSyncTrigger(options: {
+  readonly engine: Pick<BackupEngine, 'oweManifest' | 'hasManifestDebt'>;
+  readonly active: () => boolean;
+  readonly pendingCount: () => number;
+  readonly run: () => Promise<BackupRunResult>;
+}): () => void {
+  let pending = false;
+  const push = (): void => {
+    if (pending || !options.active() || options.pendingCount() !== 0) return;
+    pending = true;
+    void options.run().then(
+      (result) => {
+        pending = false;
+        if (result.skipped === null && result.failed === 0 && result.manifestUploaded && options.engine.hasManifestDebt())
+          queueMicrotask(push);
+      },
+      () => {
+        pending = false;
+      },
+    );
+  };
+  return () => {
+    options.engine.oweManifest();
+    push();
+  };
+}

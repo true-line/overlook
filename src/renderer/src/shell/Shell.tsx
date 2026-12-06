@@ -431,7 +431,7 @@ export function Shell({
         // without it the backup is not restorable (PR #204 review).
         dispatch({
           type: 'toast/shown',
-          toast: backupIndexPendingToast(cloudConflict),
+          toast: backupIndexPendingToast(intl, cloudConflict),
         });
       } else if (integrity.failed) {
         dispatch({
