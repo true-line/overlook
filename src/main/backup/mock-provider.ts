@@ -273,14 +273,14 @@ export class FaultInjectingProvider implements StorageProvider {
     return this.inner.accountIdentity(signal);
   }
 
-  async put(path: string, bytes: Readable): Promise<{ bytes: number }> {
+  async put(path: string, bytes: Readable, signal?: AbortSignal): Promise<{ bytes: number }> {
     if (this.faults.has('auth-expired')) {
       throw new ProviderError('auth token expired', 'auth', 'provider', true);
     }
     if (this.faults.has('put')) {
       throw new ProviderError('injected upload failure', 'transient', 'provider', true);
     }
-    return this.inner.put(path, bytes);
+    return this.inner.put(path, bytes, signal);
   }
 
   get copyIfAbsent(): StorageProvider['copyIfAbsent'] {
@@ -319,8 +319,8 @@ export class FaultInjectingProvider implements StorageProvider {
     return this.inner.quota(signal);
   }
 
-  async verify(path: string): Promise<{ sha256: string; bytes: number }> {
-    const real = await this.inner.verify(path);
+  async verify(path: string, signal?: AbortSignal): Promise<{ sha256: string; bytes: number }> {
+    const real = await this.inner.verify(path, signal);
     if (this.faults.has('verify-mismatch')) {
       // Guaranteed-different digest: flip the first hex nibble (a fixed
       // prefix was a no-op 1 time in 16 — ciphertext hashes are random).

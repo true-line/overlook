@@ -41,7 +41,7 @@ export function createActiveProvider(options: ActiveProviderOptions): StoragePro
     forLibrary: (libraryId) => delegate().forLibrary(libraryId),
     authState: () => delegate().authState(),
     accountIdentity: (signal) => delegate().accountIdentity(signal),
-    put: (path, bytes) => delegate().put(path, bytes),
+    put: (path, bytes, signal) => delegate().put(path, bytes, signal),
     get copyIfAbsent() {
       const provider = delegate();
       return provider.copyIfAbsent?.bind(provider);
@@ -51,6 +51,6 @@ export function createActiveProvider(options: ActiveProviderOptions): StoragePro
     list: (prefix, signal) => delegate().list(prefix, signal),
     delete: (path) => delegate().delete(path),
     quota: (signal) => delegate().quota(signal),
-    verify: (path) => delegate().verify(path),
+    verify: (path, signal) => delegate().verify(path, signal),
   };
 }

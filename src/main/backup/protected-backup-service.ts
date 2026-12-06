@@ -36,9 +36,9 @@ export class ProtectedBackupService {
       if (signal?.aborted === true) break;
       try {
         const path = protectedObjectPath(object.blobRef, object.kind);
-        await this.options.provider.put(path, this.options.blobs.getEncryptedStream(object.albumId, object.blobRef, object.kind));
+        await this.options.provider.put(path, this.options.blobs.getEncryptedStream(object.albumId, object.blobRef, object.kind), signal);
         const local = await this.options.blobs.ciphertextInfo(object.albumId, object.blobRef, object.kind);
-        const remote = await this.options.provider.verify(path);
+        const remote = await this.options.provider.verify(path, signal);
         if (remote.sha256 !== local.sha256 || remote.bytes !== local.bytes) {
           throw new ProviderError('protected ciphertext verification failed', 'corrupt');
         }

@@ -542,7 +542,7 @@ export class BackupEngine {
               if (!this.canBackUp(owner)) continue;
               const local = await this.hashStream(this.encryptedSidecar(sidecar));
               if (!this.canBackUp(owner)) continue;
-              const remote = await this.deps.provider.verify(remotePath);
+              const remote = await this.deps.provider.verify(remotePath, signal);
               if (!this.canBackUp(owner)) continue;
               if (remote.sha256 !== local.sha256 || remote.bytes !== local.bytes) {
                 throw new ProviderError(`verify mismatch for ${sidecar.fileName}`, 'corrupt');
@@ -701,7 +701,7 @@ export class BackupEngine {
       // before the row may go synced.
       const local = await this.hashLocalCiphertext(item.contentHash);
       requireCustody();
-      const remote = await this.deps.provider.verify(remotePath);
+      const remote = await this.deps.provider.verify(remotePath, signal);
       requireCustody();
       if (remote.sha256 !== local.sha256 || remote.bytes !== local.bytes) {
         this.deps.audit(
@@ -729,7 +729,7 @@ export class BackupEngine {
           requireCustody();
           const localSidecar = await this.hashStream(this.encryptedSidecar(sidecar));
           requireCustody();
-          const remoteSidecar = await this.deps.provider.verify(sidecarRemote);
+          const remoteSidecar = await this.deps.provider.verify(sidecarRemote, signal);
           requireCustody();
           if (remoteSidecar.sha256 !== localSidecar.sha256 || remoteSidecar.bytes !== localSidecar.bytes) {
             this.deps.audit(`VERIFY-MISMATCH sidecar=${sidecarRemote}`);
@@ -831,7 +831,7 @@ export class BackupEngine {
   private async uploadWithRetry(path: string, open: () => Readable, signal?: AbortSignal): Promise<void> {
     for (let attempt = 1; ; attempt += 1) {
       try {
-        await this.deps.provider.put(path, open());
+        await this.deps.provider.put(path, open(), signal);
         return;
       } catch (error) {
         const transient = error instanceof ProviderError && error.kind === 'transient';
