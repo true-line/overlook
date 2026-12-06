@@ -138,8 +138,10 @@ export interface StorageProvider {
   accountIdentity(signal?: AbortSignal): Promise<ProviderAccountIdentity>;
 
   /** Uploads `plaintext` (already-encrypted envelope bytes) to `path`,
-   * replacing any existing entry. Resolves the provider's recorded size. */
-  put(path: string, bytes: Readable): Promise<{ bytes: number }>;
+   * replacing any existing entry. Resolves the provider's recorded size.
+   * Supported cancellation may release the caller before underlying IO settles;
+   * it never proves that a remote mutation did not occur. */
+  put(path: string, bytes: Readable, signal?: AbortSignal): Promise<{ bytes: number }>;
 
   /** Atomic create-if-absent from a prepared provider object. False means the
    * destination already exists; it MUST NOT replace that object. An exception
@@ -166,6 +168,7 @@ export interface StorageProvider {
 
   /** Verify-after-upload per ADR-0007: the provider-side checksum (sha256
    * hex) and size for `path`. Adapters without a checksum call MUST
-   * implement this by re-download-and-hash — never skip. */
-  verify(path: string): Promise<{ sha256: string; bytes: number }>;
+   * implement this by re-download-and-hash — never skip. Cancellation is
+   * advisory where an adapter cannot interrupt IO; callers must fence late results. */
+  verify(path: string, signal?: AbortSignal): Promise<{ sha256: string; bytes: number }>;
 }

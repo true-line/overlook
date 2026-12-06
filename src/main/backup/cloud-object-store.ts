@@ -137,7 +137,7 @@ export class CloudObjectStore {
           throw new ProviderError('Cloud ciphertext changed; retry with fresh immutable staging.', 'transient', 'object', true);
         }
         try {
-          await raceWithAbort(this.verify(logical), signal);
+          await raceWithAbort(this.verify(logical, signal), signal);
         } catch (error) {
           if (!(error instanceof ProviderError) || !['not-found', 'corrupt'].includes(error.kind)) throw error;
           this.forceUpload.add(logical);
@@ -148,12 +148,12 @@ export class CloudObjectStore {
       }
       const physical = this.stagePath(logical);
       source.pipe(counter);
-      await raceWithAbort(this.options.provider.put(physical, counter), signal);
+      await raceWithAbort(this.options.provider.put(physical, counter, signal), signal);
       signal.throwIfAborted();
       this.options.settled?.(logical, physical);
       if (!counter.writableFinished) throw new ProviderError('Provider acknowledged an incomplete cloud upload.', 'corrupt', 'object');
       const expected = digest.digest('hex');
-      const actual = await raceWithAbort(this.options.provider.verify(physical), signal);
+      const actual = await raceWithAbort(this.options.provider.verify(physical, signal), signal);
       signal.throwIfAborted();
       if (actual.sha256 !== expected || actual.bytes !== bytes)
         throw new ProviderError('Cloud upload failed verification.', 'corrupt', 'object');
@@ -187,7 +187,7 @@ export class CloudObjectStore {
       throw new ProviderError('Immutable cloud staging path already exists.', 'corrupt', 'object');
     }
     this.options.settled?.(logical, path);
-    const verified = await raceWithAbort(this.options.provider.verify(path), signal);
+    const verified = await raceWithAbort(this.options.provider.verify(path, signal), signal);
     signal.throwIfAborted();
     if (verified.sha256 !== binding.sha256 || verified.bytes !== binding.bytes)
       throw new ProviderError('Restaged cloud object failed verification.', 'corrupt', 'object');
@@ -241,9 +241,9 @@ export class CloudObjectStore {
     if (result.bytes !== binding.bytes) throw new ProviderError('Cloud object size changed.', 'corrupt', 'object');
     return result;
   }
-  async verify(logical: string): Promise<{ sha256: string; bytes: number }> {
+  async verify(logical: string, signal?: AbortSignal): Promise<{ sha256: string; bytes: number }> {
     const binding = this.binding(logical);
-    const result = await this.options.provider.verify(binding.path);
+    const result = await this.options.provider.verify(binding.path, signal);
     if (result.sha256 !== binding.sha256 || result.bytes !== binding.bytes)
       throw new ProviderError('Cloud object changed.', 'corrupt', 'object');
     return result;

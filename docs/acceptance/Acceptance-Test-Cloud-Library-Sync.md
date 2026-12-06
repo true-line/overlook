@@ -70,7 +70,17 @@ old writer from its age or delete the retained legacy source automatically.
 - `cloud-publication`, `cloud-reconciler`, `cloud-frontiers`, `cloud-collection`,
   `cloud-sync-runtime`, key/custody and recovery tests cover competing claims,
   stale decisions, transaction rollback, unknown/late outcomes, cancellation,
-  lock/account separation and retained ciphertext. A mock race is not server proof.
+  lock/account separation and retained ciphertext. Caller-cancellation regressions
+  hold upload/verification acknowledgements behind a gate: cancellation must return
+  before that gate opens, late success/failure must not acknowledge old bindings,
+  and a new upload must remain usable. The real engine integration traverses the
+  active-provider adapter, so dropping its signal fails that evidence. A mock race
+  is not server proof.
+- Ordinary/protected cancellation preserves dirty custody without error status or
+  failure audits. Throttle waits release the caller on abort; completed items stay
+  completed. pCloud verification forwards cancellation to checksum and fallback
+  download requests. Other adapter IO remains advisory where interruption is not
+  supported; cancellation never proves that an upload did not reach the server.
 - `tests/backup/pcloud-provider.test.ts` checks the actual pCloud request boundary.
   The opt-in `tests/backup/pcloud-live-contract.test.ts` additionally invokes
   `pcloud-conditional-contract.ts`: two real no-overwrite copies contend for one

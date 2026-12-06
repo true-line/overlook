@@ -112,7 +112,7 @@ export class CloudSyncRuntime {
       ...forward,
       copyIfAbsent: undefined,
       forLibrary: (id) => (id === this.options.libraryId ? facade : provider.forLibrary(id)),
-      put: (logical: string, source: Readable) => {
+      put: (logical: string, source: Readable, caller?: AbortSignal) => {
         const ignore = (): void => undefined;
         source.on('error', ignore);
         source.once('close', () => source.removeListener('error', ignore));
@@ -126,7 +126,7 @@ export class CloudSyncRuntime {
             await context.ensureWritable?.(signal);
             return context.objects.put(logical, source);
           });
-        }).finally(() => source.destroy());
+        }, caller).finally(() => source.destroy());
       },
       getStream: (logical, signal) =>
         this.track(async (scope) => {
@@ -154,14 +154,14 @@ export class CloudSyncRuntime {
             ? provider.list(prefix, scope)
             : context.objects.list(prefix, scope);
         }, signal),
-      verify: (logical) =>
+      verify: (logical, caller) =>
         this.track(async (scope) => {
-          if (!data(logical)) return raceWithAbort(provider.verify(logical), scope);
+          if (!data(logical)) return raceWithAbort(provider.verify(logical, scope), scope);
           const context = await this.getContext(scope);
           return context.objects.lookup(logical) === undefined && !context.versioned()
-            ? raceWithAbort(provider.verify(logical), scope)
-            : raceWithAbort(context.objects.verify(logical), scope);
-        }),
+            ? raceWithAbort(provider.verify(logical, scope), scope)
+            : raceWithAbort(context.objects.verify(logical, scope), scope);
+        }, caller),
       delete: (logical) =>
         this.track((scope) =>
           this.mutate(scope, async () => {

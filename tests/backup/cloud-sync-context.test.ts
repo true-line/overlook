@@ -1,3 +1,4 @@
+import { createActiveProvider } from '../../src/main/backup/active-provider.js';
 import { createManifestSyncTrigger } from '../../src/main/backup/backup-run-lifecycle.js';
 import { BackupEngine, sidecarBackupDeps } from '../../src/main/backup/backup-engine.js';
 import { SyncLedger } from '../../src/main/backup/sync-ledger.js';
@@ -132,7 +133,8 @@ async function device(
         admit,
       ),
   });
-  const facade = runtime.wrap(provider);
+  const pinned = runtime.wrap(provider);
+  const facade = createActiveProvider({ registry: { get: () => pinned }, activeId: () => provider.id, defaultId: () => provider.id });
   const hooks = runtime.hooks(() => provider.id);
   const signal = new AbortController().signal;
   owner.runtime = runtime;
@@ -436,4 +438,74 @@ test('a synced source cannot initialize a missing home or publish to a different
   const oldCopy = await device(t, join(root, 'old-copy'), missingProvider, false, { receivedSource: true });
   await assert.rejects(oldCopy.hooks.beforeRun(true, oldCopy.signal), /original cloud library is unavailable/u);
   assert.deepEqual(await missingProvider.list('cloud-sync'), [], 'a legacy marker never authorizes initializing a replacement home');
+});
+
+test('BackupEngine caller cancellation stops an active immutable upload and preserves retryable local custody', async (t) => {
+  const root = testRoot(t, 'overlook-cloud-caller-cancel-');
+  const provider = new MockProvider({
+    rootDir: join(root, 'remote'),
+    libraryId: ID,
+    accountIdentity: { accountId: 'account', accountLabel: 'Synthetic' },
+  });
+  const a = await device(t, join(root, 'a'), provider);
+  const engine = engineFor(a);
+  const stored = await a.blobs.putOriginal(Readable.from(['caller cancellation original']), a.keys.currentKey(), 'p');
+  a.repo.insert({ ...fixture().photos[0]!, contentHash: stored.contentHash, bytes: stored.bytes, keyId: a.keys.currentKey().id });
+  let enter = (): void => undefined;
+  let release = (): void => undefined;
+  let settle = (): void => undefined;
+  const entered = new Promise<void>((resolve) => {
+    enter = resolve;
+  });
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const settled = new Promise<void>((resolve) => {
+    settle = resolve;
+  });
+  const put = provider.put.bind(provider);
+  let first = true;
+  provider.put = async (path, source) => {
+    if (!first || !path.startsWith('cloud-sync/objects/')) return put(path, source);
+    first = false;
+    const bytes = await buffer(source);
+    enter();
+    await released;
+    try {
+      return await put(path, Readable.from([bytes]));
+    } finally {
+      settle();
+    }
+  };
+  const caller = new AbortController();
+  const pending = engine.run(caller.signal);
+  let outcome = 'pending';
+  void pending.then(
+    () => {
+      outcome = 'returned';
+    },
+    () => {
+      outcome = 'rejected';
+    },
+  );
+  try {
+    await entered;
+    caller.abort();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(outcome, 'returned', 'batch caller returns before the uninterruptible server acknowledgement');
+    const result = await pending;
+    assert.equal(result.manifestUploaded, false);
+    assert.equal(result.failed, 0, 'caller cancellation is not a ciphertext failure');
+    assert.equal(a.repo.get('p')?.syncState, 'local');
+    assert.equal(a.blobs.hasOriginal(stored.contentHash), true);
+    assert.notEqual(a.repo.get('p')?.syncState, 'offloaded');
+    assert.equal(createCloudSyncStateStore(a.db, ID, 'account').stageRows().length, 1, 'unknown upload keeps its durable reservation');
+  } finally {
+    release();
+    await settled;
+    await pending.catch(() => undefined);
+  }
+  const retry = await engine.run();
+  assert.equal(retry.failed, 0);
+  assert.equal(retry.manifestUploaded, true);
 });

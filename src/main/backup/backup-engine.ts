@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto';
 import type { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 
-import { ProviderError, type StorageProvider } from './provider.js';
+import { ProviderError, raceWithAbort, type StorageProvider } from './provider.js';
 import type { SyncLedger } from './sync-ledger.js';
 import {
   buildBackupManifestV16,
@@ -542,7 +542,7 @@ export class BackupEngine {
               if (!this.canBackUp(owner)) continue;
               const local = await this.hashStream(this.encryptedSidecar(sidecar));
               if (!this.canBackUp(owner)) continue;
-              const remote = await this.deps.provider.verify(remotePath);
+              const remote = await this.deps.provider.verify(remotePath, signal);
               if (!this.canBackUp(owner)) continue;
               if (remote.sha256 !== local.sha256 || remote.bytes !== local.bytes) {
                 throw new ProviderError(`verify mismatch for ${sidecar.fileName}`, 'corrupt');
@@ -550,6 +550,7 @@ export class BackupEngine {
               this.notePresent(remotePath);
               this.invalidateListing('sidecars');
             } catch (error) {
+              if (signal?.aborted === true) break;
               if (error instanceof LockedBackupPhotoError) continue;
               requeueFailed += 1;
               console.error(
@@ -676,6 +677,7 @@ export class BackupEngine {
     const started = this.deps.now();
     const originalState = this.deps.ledger.status(item.id) ?? 'local';
     const requireCustody = (): void => {
+      signal?.throwIfAborted();
       if (!this.canBackUp(item)) throw new LockedBackupPhotoError();
     };
     let syncState: SyncStatus = 'synced';
@@ -701,7 +703,7 @@ export class BackupEngine {
       // before the row may go synced.
       const local = await this.hashLocalCiphertext(item.contentHash);
       requireCustody();
-      const remote = await this.deps.provider.verify(remotePath);
+      const remote = await this.deps.provider.verify(remotePath, signal);
       requireCustody();
       if (remote.sha256 !== local.sha256 || remote.bytes !== local.bytes) {
         this.deps.audit(
@@ -729,7 +731,7 @@ export class BackupEngine {
           requireCustody();
           const localSidecar = await this.hashStream(this.encryptedSidecar(sidecar));
           requireCustody();
-          const remoteSidecar = await this.deps.provider.verify(sidecarRemote);
+          const remoteSidecar = await this.deps.provider.verify(sidecarRemote, signal);
           requireCustody();
           if (remoteSidecar.sha256 !== localSidecar.sha256 || remoteSidecar.bytes !== localSidecar.bytes) {
             this.deps.audit(`VERIFY-MISMATCH sidecar=${sidecarRemote}`);
@@ -742,7 +744,7 @@ export class BackupEngine {
       this.deps.ledger.markBackedUp(item.id, new Date(this.deps.now()).toISOString());
       this.notePresent(remotePath);
     } catch (error) {
-      if (error instanceof LockedBackupPhotoError || !this.canBackUp(item)) {
+      if (signal?.aborted === true || error instanceof LockedBackupPhotoError || !this.canBackUp(item)) {
         outcome = 'skipped';
         syncState = originalState;
         if (this.deps.ledger.status(item.id) !== originalState) this.deps.ledger.setStatus(item.id, originalState);
@@ -760,7 +762,7 @@ export class BackupEngine {
     }
     progressed(outcome === 'skipped' ? 'skipped' : outcome === 'uploaded' ? 'uploaded' : 'failed');
     this.deps.syncStateChanged([{ id: item.id, syncState }]);
-    await this.throttle(settings, this.deps.now() - started);
+    await this.throttle(settings, this.deps.now() - started, signal);
     return outcome;
   }
 
@@ -820,18 +822,23 @@ export class BackupEngine {
 
   /** Politeness (#105): at p percent, rest (100-p)/p of each item's upload
    * time — 50% alternates work and rest; unlimited never sleeps. */
-  private async throttle(settings: BackupSettings, elapsedMs: number): Promise<void> {
+  private async throttle(settings: BackupSettings, elapsedMs: number, signal?: AbortSignal): Promise<void> {
     const percent = settings.throttlePercent;
-    if (percent === null || percent >= 100 || percent < 10) {
+    const aborted = (): boolean => signal?.aborted === true;
+    if (aborted() || percent === null || percent >= 100 || percent < 10) {
       return;
     }
-    await this.deps.sleep(Math.round((elapsedMs * (100 - percent)) / percent));
+    try {
+      await raceWithAbort(this.deps.sleep(Math.round((elapsedMs * (100 - percent)) / percent)), signal);
+    } catch (error) {
+      if (!aborted()) throw error;
+    }
   }
 
   private async uploadWithRetry(path: string, open: () => Readable, signal?: AbortSignal): Promise<void> {
     for (let attempt = 1; ; attempt += 1) {
       try {
-        await this.deps.provider.put(path, open());
+        await this.deps.provider.put(path, open(), signal);
         return;
       } catch (error) {
         const transient = error instanceof ProviderError && error.kind === 'transient';

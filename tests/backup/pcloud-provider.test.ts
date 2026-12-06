@@ -100,6 +100,31 @@ function world(
 
 const ok = (extra: Record<string, unknown> = {}) => ({ result: 0, ...extra });
 
+for (const seam of ['checksum', 'download'] as const) {
+  test(`pCloud verification forwards cancellation into the active ${seam} request`, async () => {
+    const controller = new AbortController();
+    let entered = (): void => undefined;
+    const started = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url);
+      if (seam === 'download' && url.pathname === '/checksumfile') return new Response(JSON.stringify(ok({ metadata: { size: 3 } })));
+      if (url.pathname === '/getfilelink') return new Response(JSON.stringify(ok({ hosts: ['dl.test'], path: '/original' })));
+      entered();
+      assert.equal(init?.signal, controller.signal);
+      return new Promise<never>((_resolve, reject) =>
+        controller.signal.addEventListener('abort', () => reject(new DOMException('canceled', 'AbortError')), { once: true }),
+      );
+    };
+    const provider = new PCloudProvider({ auth: () => RECORD, libraryId: 'lib1', fetchImpl });
+    const pending = assert.rejects(provider.verify('blobs/ab/h1', controller.signal), { name: 'AbortError' });
+    await started;
+    controller.abort();
+    await pending;
+  });
+}
+
 /** A private spool dir per test. Leak checks read only this dir: the shared OS
  * temp dir also holds other test files' dirs, created concurrently because
  * node --test runs files in parallel, so diffing it is racy. */

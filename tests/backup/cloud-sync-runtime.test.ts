@@ -177,3 +177,96 @@ test('tracked automatic backup reports conflict distinctly and keeps the existin
     'cloud-conflict',
   );
 });
+
+for (const late of ['success', 'failure'] as const)
+  test(`caller cancellation releases an active cloud upload before late ${late}, without poisoning retries`, async (t) => {
+    const w = setup(t);
+    const logical = 'blobs/aa/original';
+    await w.provider.put(logical, Readable.from(['legacy']));
+    const entered = gate();
+    const release = gate();
+    const settled = gate();
+    const put = w.provider.put.bind(w.provider);
+    let first = true;
+    w.provider.put = async (path, source) => {
+      if (!first) return put(path, source);
+      first = false;
+      const bytes = await buffer(source);
+      entered.resolve();
+      await release.promise;
+      try {
+        if (late === 'failure') throw new Error('late upload failure');
+        return await put(path, Readable.from([bytes]));
+      } finally {
+        settled.resolve();
+      }
+    };
+    const caller = new AbortController();
+    const pending = w.view.put(logical, Readable.from(['cancelled bytes']), caller.signal);
+    let outcome = 'pending';
+    void pending.then(
+      () => {
+        outcome = 'completed';
+      },
+      () => {
+        outcome = 'rejected';
+      },
+    );
+    try {
+      await entered.promise;
+      caller.abort();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      assert.equal(outcome, 'rejected', 'the caller must return while the server operation is still gated');
+      assert.deepEqual(w.received, []);
+      await w.view.put(logical, Readable.from(['retry ciphertext']));
+      assert.equal((await buffer(await w.view.getStream(logical))).toString(), 'retry ciphertext');
+    } finally {
+      release.resolve();
+      await settled.promise;
+      await pending.catch(() => undefined);
+    }
+    assert.equal((await buffer(await w.view.getStream(logical))).toString(), 'retry ciphertext');
+    assert.equal((await buffer(await w.provider.getStream(logical))).toString(), 'legacy');
+  });
+
+test('caller cancellation releases a stalled cloud verification and leaves the library usable', async (t) => {
+  const w = setup(t);
+  const logical = 'blobs/aa/original';
+  await w.view.put(logical, Readable.from(['verified ciphertext']));
+  const entered = gate();
+  const release = gate();
+  const settled = gate();
+  const verify = w.provider.verify.bind(w.provider);
+  let first = true;
+  w.provider.verify = async (path) => {
+    const found = await verify(path);
+    if (!first) return found;
+    first = false;
+    entered.resolve();
+    await release.promise;
+    settled.resolve();
+    return found;
+  };
+  const caller = new AbortController();
+  const pending = w.view.verify(logical, caller.signal);
+  let outcome = 'pending';
+  void pending.then(
+    () => {
+      outcome = 'completed';
+    },
+    () => {
+      outcome = 'rejected';
+    },
+  );
+  try {
+    await entered.promise;
+    caller.abort();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(outcome, 'rejected');
+  } finally {
+    release.resolve();
+    await settled.promise;
+    await pending.catch(() => undefined);
+  }
+  assert.ok((await w.view.verify(logical)).bytes > 0);
+});
