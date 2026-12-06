@@ -96,3 +96,63 @@ describe('cloud common-base reconciliation', () => {
     assert.throws(() => mergeCloudValues(snapshot([photo]), snapshot([photo, photo]), snapshot([{ ...photo, title: 'x' }])), /repeats/u);
   });
 });
+
+it('reviews protected collection credentials and sealed photo inventory together', () => {
+  const family = {
+    protectedAlbums: [{ id: 'a', credentialRecord: 'before' }],
+    protectedPhotos: [{ id: 'p', albumId: 'a', sealedMetadata: 'before' }],
+  };
+  const base = snapshot([], family);
+  const local = snapshot([], { ...family, protectedAlbums: [{ id: 'a', credentialRecord: 'local' }] });
+  const cloud = snapshot([], { ...family, protectedPhotos: [{ id: 'p', albumId: 'a', sealedMetadata: 'cloud' }] });
+  const first = mergeCloudValues(base, local, cloud);
+  assert.equal(first.unresolved.length, 1);
+  assert.equal(first.unresolved[0]?.reason, 'identity');
+  const id = first.unresolved[0]?.id;
+  assert.ok(id);
+  assert.deepEqual(mergeCloudValues(base, local, cloud, { [id]: 'cloud' }).merged, cloud);
+  assert.deepEqual(mergeCloudValues(base, local, cloud, { [id]: 'local' }).merged, local);
+  const unrelated = snapshot([], {
+    ...family,
+    protectedAlbums: [...family.protectedAlbums, { id: 'b', credentialRecord: 'another' }],
+    protectedPhotos: [...family.protectedPhotos, { id: 'q', albumId: 'b', sealedMetadata: 'another' }],
+  });
+  assert.deepEqual(mergeCloudValues(base, local, unrelated).unresolved, []);
+});
+
+it('preserves both independently appended Activity events by eventId', () => {
+  const base = snapshot([], { activity: [{ eventId: 'before', kind: 'import' }] });
+  const local = snapshot([], {
+    activity: [
+      { eventId: 'before', kind: 'import' },
+      { eventId: 'local', kind: 'export' },
+    ],
+  });
+  const cloud = snapshot([], {
+    activity: [
+      { eventId: 'before', kind: 'import' },
+      { eventId: 'cloud', kind: 'edit' },
+    ],
+  });
+  const result = mergeCloudValues(base, local, cloud);
+  assert.deepEqual(result.unresolved, []);
+  assert.deepEqual(
+    result.merged,
+    snapshot([], {
+      activity: [
+        { eventId: 'before', kind: 'import' },
+        { eventId: 'cloud', kind: 'edit' },
+        { eventId: 'local', kind: 'export' },
+      ],
+    }),
+  );
+});
+
+it('keeps independent additions to the same album without a choose-one decision', () => {
+  const base = snapshot([], { albums: [{ id: 'album', photoIds: ['a'] }] });
+  const local = snapshot([], { albums: [{ id: 'album', photoIds: ['a', 'b'] }] });
+  const cloud = snapshot([], { albums: [{ id: 'album', photoIds: ['a', 'c'] }] });
+  const result = mergeCloudValues(base, local, cloud);
+  assert.deepEqual(result.unresolved, []);
+  assert.deepEqual(result.merged, snapshot([], { albums: [{ id: 'album', photoIds: ['a', 'b', 'c'] }] }));
+});

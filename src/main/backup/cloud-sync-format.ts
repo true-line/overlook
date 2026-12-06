@@ -44,7 +44,20 @@ export const cloudBundleSchema = z.strictObject({
     .string()
     .min(1)
     .max(90 * 1024 * 1024),
-  objects: z.record(remotePath, z.strictObject({ path: remotePath, sha256: digest, bytes: z.number().int().nonnegative() })),
+  objects: z.record(
+    remotePath,
+    z.strictObject({
+      path: remotePath,
+      sha256: digest,
+      bytes: z.number().int().nonnegative(),
+      ownerId: z.string().min(1).optional(),
+      keyRef: z
+        .string()
+        .regex(/^[a-f0-9]{32}$/u)
+        .optional(),
+      keyVersion: z.number().int().positive().optional(),
+    }),
+  ),
 });
 export type CloudBundle = z.output<typeof cloudBundleSchema>;
 

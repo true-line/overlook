@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { mergeCloudSequence } from './cloud-sequence.js';
 import { canonicalJson } from '../library/edit-revision.js';
 
 export const cloudValueSchema = z.json();
@@ -30,12 +31,41 @@ const listKey: Readonly<Record<string, readonly string[]>> = {
   editRevisions: ['id'],
   provenance: ['photoId'],
   variantFamilies: ['contentHash'],
+  protectedFamilies: ['id'],
   protectedAlbums: ['id'],
   protectedPhotos: ['id'],
-  activity: ['id'],
+  activity: ['eventId'],
   sidecars: ['photoId', 'ownerId', 'role', 'hash'],
   keyring: ['keyRef', 'version'],
 };
+/** A protected credential and its opaque photo inventory are one family;
+ * concurrent versions cannot be spliced without knowing their private keys. */
+function protectedFamilies(value: ObjectValue): CloudValue[] {
+  const albums = value['protectedAlbums'] ?? [];
+  const photos = value['protectedPhotos'] ?? [];
+  if (!Array.isArray(albums) || !Array.isArray(photos)) throw new Error('Invalid protected cloud inventory.');
+  const byAlbum = new Map<string, Array<ObjectValue & { id: string }>>();
+  const records: Array<ObjectValue & { id: string }> = [];
+  for (const album of albums) {
+    if (!object(album) || typeof album['id'] !== 'string' || byAlbum.has(album['id'])) throw new Error('Invalid protected cloud identity.');
+    byAlbum.set(album['id'], []);
+    records.push({ ...album, id: album['id'] });
+  }
+  const identities = new Set<string>();
+  for (const photo of photos) {
+    if (!object(photo) || typeof photo['id'] !== 'string' || typeof photo['albumId'] !== 'string' || identities.has(photo['id']))
+      throw new Error('Invalid protected cloud identity.');
+    const family = byAlbum.get(photo['albumId']);
+    if (family === undefined) throw new Error('Protected cloud photo has no collection.');
+    identities.add(photo['id']);
+    family.push({ ...photo, id: photo['id'] });
+  }
+  return records.map((album) => ({
+    id: album.id,
+    album,
+    photos: [...(byAlbum.get(album.id) ?? [])].sort((a, b) => a.id.localeCompare(b.id)),
+  }));
+}
 const setFields = new Set(['userTags', 'importedKeywords', 'suppressedKeywords', 'tags', 'hiddenAlbumIds']);
 const derivedRoot = new Set(['schema', 'databaseSchema', 'generatedAt', 'keyIds', 'totals', 'coverage']);
 
@@ -82,6 +112,14 @@ export function mergeCloudValues(
     if (equal(left, right)) return left;
     const field = path.at(-1) ?? '';
     const photo = path.length === 2 && path[0] === 'photos';
+    if (path.length === 2 && path[0] === 'protectedFamilies') {
+      if (before !== undefined && ((left === undefined && !equal(right, before)) || (right === undefined && !equal(left, before))))
+        return conflict(path, 'delete-edit', left, right);
+      if (before !== undefined && right === undefined && left !== undefined) return conflict(path, 'delete-review', left, right);
+      if (equal(left, before)) return right;
+      if (equal(right, before)) return left;
+      return conflict(path, 'identity', left, right);
+    }
     if (photo && object(before)) {
       const localDeleted = !object(left) || (before['deletedAt'] == null && left['deletedAt'] != null);
       const cloudDeleted = !object(right) || (before['deletedAt'] == null && right['deletedAt'] != null);
@@ -97,7 +135,20 @@ export function mergeCloudValues(
     if (object(left) && object(right) && (object(before) || before === undefined)) {
       const original = object(before) ? before : {};
       const entries: Array<[string, CloudValue]> = [];
+      const hasProtected =
+        path.length === 0 &&
+        [original, left, right].some((value) => value['protectedAlbums'] !== undefined || value['protectedPhotos'] !== undefined);
+      if (hasProtected) {
+        const families = merge(protectedFamilies(original), protectedFamilies(left), protectedFamilies(right), ['protectedFamilies']);
+        if (!Array.isArray(families)) throw new Error('Cloud protected families are invalid.');
+        entries.push(['protectedAlbums', families.filter(object).map((family) => family['album'] ?? null)]);
+        entries.push([
+          'protectedPhotos',
+          families.filter(object).flatMap((family) => (Array.isArray(family['photos']) ? family['photos'] : [])),
+        ]);
+      }
       for (const key of [...new Set([...Object.keys(original), ...Object.keys(left), ...Object.keys(right)])].sort()) {
+        if (hasProtected && ['protectedAlbums', 'protectedPhotos'].includes(key)) continue;
         // These are recalculated by the manifest builder, never conflict choices.
         const value = path.length === 0 && derivedRoot.has(key) ? left[key] : merge(original[key], left[key], right[key], [...path, key]);
         if (value !== undefined) entries.push([key, value]);
@@ -128,6 +179,14 @@ export function mergeCloudValues(
           .sort()
           .filter((key) => (b.has(key) ? l.has(key) && r.has(key) : true))
           .map((key) => l.get(key) ?? r.get(key) ?? null);
+      }
+      if (['photoIds', 'collectionOrder'].includes(field) && [...original, ...left, ...right].every((value) => typeof value === 'string')) {
+        const merged = mergeCloudSequence(
+          original.filter((value) => typeof value === 'string'),
+          left.filter((value) => typeof value === 'string'),
+          right.filter((value) => typeof value === 'string'),
+        );
+        if (merged !== null) return merged;
       }
       if (equal(left, before)) return right;
       if (equal(right, before)) return left;
