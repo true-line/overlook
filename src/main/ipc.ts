@@ -1013,12 +1013,7 @@ export function registerExportHandlers(
 }
 
 export interface BackupFacade {
-  run(): Promise<{
-    uploaded: number;
-    failed: number;
-    skipped: 'wifi' | 'disconnected' | null;
-    integrity: { checked: number; repaired: number; unrecoverable: number; recoveryRepaired: boolean; failed: boolean };
-  }>;
+  run(): Promise<z.output<typeof channels.backupRun.response>>;
   offloadPreflight(photoIds: readonly string[]): Promise<OffloadPreflight>;
   offload(photoIds: readonly string[]): Promise<OffloadSummary>;
   rehydrate(photoId: string): Promise<void>;
