@@ -109,6 +109,14 @@ updates:
         versions: ['>=19']
       - dependency-name: '@types/react-dom'
         versions: ['>=19']
+      # Storybook is held on the 10 line: @storybook/test-runner@0.26.1 (latest stable)
+      # peers storybook ^10 only, so a Storybook 11 bump fails `npm ci` for the whole
+      # build-toolchain group (#1556). Taking 11 means moving test:stories:ci off
+      # test-storybook; remove these two together when that migration is its own PR.
+      - dependency-name: storybook
+        versions: ['>=11']
+      - dependency-name: '@storybook/*'
+        versions: ['>=11']
 
   # Keep the pinned action versions in .github/workflows current the same way.
   - package-ecosystem: github-actions
