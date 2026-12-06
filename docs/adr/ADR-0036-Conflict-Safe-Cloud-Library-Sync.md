@@ -38,6 +38,10 @@ before claiming a generation. A bundle binds its manifest, wrapped keys,
 original/sidecar/protected object references, library and parent version.
 Stable logical manifest paths resolve through the bundle's authenticated
 immutable-object map; two writers cannot overwrite each other's ciphertext.
+A publication may reuse its authenticated parent's objects or its own verified
+staging. Objects needed from an older device frontier are restaged at fresh
+physical paths first. Acknowledgement clears staging ownership. Consequently,
+cleanup cannot race a new reference to an old, no-longer-retained physical path.
 
 An immutable generation receipt identifies the verified bundle and its parent.
 Publishing the receipt uses pCloud's atomic no-overwrite copy to the next
