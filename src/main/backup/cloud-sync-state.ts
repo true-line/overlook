@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import type BetterSqlite3 from 'better-sqlite3-multiple-ciphers';
 import { z } from 'zod';
 
-import { cloudConflictSchema, cloudValueSchema } from '../../shared/backup/cloud-sync-merge.js';
+import { cloudConflictSchema, cloudValueSchema, cloudChoiceSchema } from '../../shared/backup/cloud-sync-merge.js';
 import { libraryIdSchema } from '../../shared/library/registry.js';
 import { queryAll, queryGet, run } from '../db/sql.js';
 import { cloudPublicationIntentSchema } from './cloud-publication.js';
@@ -65,7 +65,8 @@ export function migrateCloudSyncState(db: BetterSqlite3.Database): void {
       id TEXT PRIMARY KEY,
       account_id TEXT NOT NULL,
       review TEXT NOT NULL CHECK (json_valid(review)),
-      resolved INTEGER NOT NULL DEFAULT 0 CHECK (resolved IN (0, 1))
+      resolved INTEGER NOT NULL DEFAULT 0 CHECK (resolved IN (0, 1)),
+      decision TEXT CHECK (decision IS NULL OR json_valid(decision))
     ) WITHOUT ROWID;
   `);
 }
@@ -88,6 +89,7 @@ export function createCloudSyncStateStore(
   markStageSettled(logical: string, path: string): void;
   retireStage(logical: string, path: string): void;
   rejectIntent(): void;
+  recordDecision(id: string, choices: Readonly<Record<string, z.output<typeof cloudChoiceSchema>>>): void;
 } {
   const load = (): CloudSyncState => {
     const row = queryGet<{ state: string }>(db, 'SELECT state FROM cloud_sync_state WHERE account_id = ?', accountId);
@@ -105,6 +107,10 @@ export function createCloudSyncStateStore(
   };
   return {
     load,
+    recordDecision: (id, choices) => {
+      const parsed = z.record(z.string(), cloudChoiceSchema).parse(choices);
+      run(db, 'UPDATE cloud_sync_reviews SET decision = ? WHERE id = ? AND account_id = ?', JSON.stringify(parsed), id, accountId);
+    },
     beginStage: (logical, path) => {
       // Validate both paths through the same authenticated-map schema.
       cloudBundleSchema.shape.objects.parse({ [logical]: { path, sha256: '0'.repeat(64), bytes: 0 } });

@@ -11,6 +11,7 @@ import type { SyncStatus } from '../../shared/library/types.js';
 import type { PhotoCustodyStatus } from '../../shared/backup/custody-status.js';
 
 export interface OriginalCustodyRuntimeOptions {
+  readonly beforeOffload?: () => Promise<void>;
   readonly provider: StorageProvider;
   readonly connected: () => boolean;
   readonly offloadAuthority: (bytes: number) => Promise<number>;
@@ -43,6 +44,7 @@ export function createOriginalCustodyRuntime(options: OriginalCustodyRuntimeOpti
     options.stateChanged(state);
   };
   const offload = new OffloadService({
+    ...(options.beforeOffload === undefined ? {} : { beforeOffload: options.beforeOffload }),
     provider: options.provider,
     providerConnected: options.connected,
     offloadAuthority: options.offloadAuthority,

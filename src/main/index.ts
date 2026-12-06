@@ -1,3 +1,5 @@
+import { claimCloudBeforeOffload, createCloudLibrarySync } from './backup/cloud-sync-factory.js';
+import type { CloudSyncRuntime } from './backup/cloud-sync-runtime.js';
 import { createTrackedBackupRunner } from './backup/backup-run-lifecycle.js';
 import path from 'node:path';
 import { buffer } from 'node:stream/consumers';
@@ -303,6 +305,7 @@ function getFullService(): FullService {
 
 const getProtectedRuntime = (): ProtectedRuntime => requireParts('protected runtime').protected;
 
+let cloudSyncRuntime: CloudSyncRuntime | undefined;
 let backupEngine: BackupEngine | undefined, custodyRoutingLifecycle: ReturnType<typeof createCustodyRoutingRuntime> | undefined;
 let offloadService: OffloadService | undefined, ephemeralOriginalService: EphemeralOriginalService | undefined;
 const activeBackupControllers = new Set<AbortController>(),
@@ -424,9 +427,26 @@ function getBackupEngine(): BackupEngine {
     const emitCompleted = createEmitter(events.backupCompleted, send);
     // libraryChanged reuses the module-level emitter — one truth, no shadow.
     const audit = createBackupAuditLogger(path.join(libraryDataDir(), 'backup-audit.log'));
+    cloudSyncRuntime = createCloudLibrarySync({
+      parts,
+      libraryId: getProviderRuntime().libraryId(),
+      accountId: () => getProviderRuntime().tokenStore().load()?.accountId ?? null,
+      epoch: () => getAppLockController().authorizationEpoch(),
+      admit: () => {
+        getAppLockController().requireContentAccess();
+        if (libraryParts !== parts) throw new Error('Library changed during cloud sync.');
+      },
+      progress: (done, total) => emitProgress({ done, total, photoId: null }),
+      changed: (ids, hashes) => {
+        applicationEvents.libraryChanged({ photoIds: [...ids], membership: 'library' });
+        ensureMaintenanceServices().rawRepair.schedule(hashes);
+      },
+    });
+    const cloudSync = cloudSyncRuntime;
     const provider = getProviderRuntime().buildProvider({
       mockRootDir: path.join(app.getPath('userData'), 'mock-remote'),
       fault: harnessEnv('OVERLOOK_BACKUP_FAULT'),
+      wrapPCloud: (raw) => cloudSync.wrap(raw),
     });
     const custodyRouting = createCustodyRoutingRuntime({
       db: parts.db,
@@ -462,6 +482,7 @@ function getBackupEngine(): BackupEngine {
       audit,
     });
     backupEngine = new BackupEngine({
+      cloudSync: cloudSync.hooks(() => getProviderRuntime().activeId() ?? ''),
       provider,
       ledger,
       dirtyPhotos: () => repo.dirtyPhotos(),
@@ -491,6 +512,7 @@ function getBackupEngine(): BackupEngine {
       settleExclusions: () => coverageService?.settlePending() ?? Promise.resolve(undefined),
     });
     const custody = createOriginalCustodyRuntime({
+      beforeOffload: () => claimCloudBeforeOffload(getProviderRuntime().activeId(), getBackupEngine()),
       provider,
       connected: () => getProviderRuntime().activeId() !== null,
       offloadAuthority: custodyRouting.offloadAuthority,
@@ -622,6 +644,7 @@ async function closeLibraryResources(mode: 'restore' | 'lock' | 'switch'): Promi
     Promise.all([productionInterop.lockDesktop(), closeProductionInboundMoveLibrary()]),
     importRuntime?.service.drain() ?? Promise.resolve(),
     egressRuntime.drain(),
+    cloudSyncRuntime?.close() ?? Promise.resolve(),
     maintenance?.close() ?? Promise.resolve(),
     libraryParts?.protected.drain() ?? Promise.resolve(),
     purgeRuntime?.drain() ?? Promise.resolve(),
@@ -656,6 +679,7 @@ async function closeLibraryResources(mode: 'restore' | 'lock' | 'switch'): Promi
   [maintenance, thumbService, fullService] = [undefined, undefined, undefined];
   [backupEngine, offloadService, custodyRoutingLifecycle] = [undefined, undefined, undefined];
   ephemeralOriginalService = undefined;
+  cloudSyncRuntime = undefined;
   [purgeService, purgeRuntime, keyringService] = [undefined, undefined, undefined];
   [consistencyChecker, embeddingRuntime] = [undefined, undefined];
   egressRuntime.reset();

@@ -1,3 +1,4 @@
+import type { ProviderBuildOptions } from './provider-build-options.js';
 import { join } from 'node:path';
 
 import type { SafeStorageLike } from '../crypto/keystore.js';
@@ -99,8 +100,8 @@ type AccountIdentityAttempt =
   | { readonly ok: false; readonly reauthenticate: boolean; readonly result: PCloudConnectResult };
 
 export class ProviderRuntime {
+  private cloudSourceWritable = false;
   private cloudSourceProviderId: string | null = null;
-  private readonly options: ProviderRuntimeOptions;
   private tokenStoreInstance: PCloudTokenStore | undefined;
   private connectFlow: (() => Promise<PCloudConnectResult>) | undefined;
   private googleTokenStoreInstance: GoogleDriveTokenStore | undefined;
@@ -119,9 +120,7 @@ export class ProviderRuntime {
   private reconnectAbortController = new AbortController();
   private readonly reconnectInFlight = new Set<Promise<CustodyReconnectResult>>();
 
-  constructor(options: ProviderRuntimeOptions) {
-    this.options = options;
-  }
+  constructor(private readonly options: ProviderRuntimeOptions) {}
 
   tokenStore(): PCloudTokenStore {
     if (this.tokenStoreInstance === undefined) {
@@ -390,6 +389,7 @@ export class ProviderRuntime {
    * before status or data operations can observe it (#387). */
   resetLibraryBinding(): void {
     this.cloudSourceProviderId = null;
+    this.cloudSourceWritable = false;
     for (const operation of this.storageInFlight.values()) operation.controller.abort(new Error('library binding changed'));
     this.storageInFlight.clear();
     this.registryInstance = undefined;
@@ -721,7 +721,7 @@ export class ProviderRuntime {
    * folder. */
   activeId(): string | null {
     const raw = this.options.providerId();
-    if (raw === null || raw === this.cloudSourceProviderId) return null;
+    if (raw === null || (raw === this.cloudSourceProviderId && !this.cloudSourceWritable)) return null;
     if (raw === 'mock' && !this.mockEnabled()) {
       return null;
     }
@@ -745,12 +745,18 @@ export class ProviderRuntime {
 
   /** The engine-facing provider registry. pCloud is present only in an
    * explicitly enabled build; the mock exists only in E2E. */
-  buildProvider(build: { mockRootDir: string; fault: string | undefined; libraryId?: string | undefined }): StorageProvider {
+  buildProvider(build: ProviderBuildOptions): StorageProvider {
     const registry = new ProviderRegistry();
     const libraryId = build.libraryId ?? this.libraryId();
     this.cloudSourceProviderId = readCloudBackupSource(this.options.dataDir());
+    this.cloudSourceWritable = this.cloudSourceProviderId === 'pcloud' && build.wrapPCloud !== undefined && libraryId === this.libraryId();
     const register = (provider: StorageProvider): void => {
-      registry.register(provider.id === this.cloudSourceProviderId ? protectCloudBackupSource(provider, this.libraryId()) : provider);
+      const wrapped = provider.id === 'pcloud' ? (build.wrapPCloud?.(provider) ?? provider) : provider;
+      registry.register(
+        provider.id === this.cloudSourceProviderId && !this.cloudSourceWritable
+          ? protectCloudBackupSource(wrapped, this.libraryId())
+          : wrapped,
+      );
     };
     if (this.pcloudAvailable()) {
       register(
@@ -825,7 +831,7 @@ export class ProviderRuntime {
   }
 
   private async descriptor(provider: StorageProvider): Promise<ProviderDescriptor> {
-    const readOnly = provider.id === this.cloudSourceProviderId;
+    const readOnly = provider.id === this.cloudSourceProviderId && !this.cloudSourceWritable;
     const googleUnavailable = provider.id === 'google-drive' && this.googleClientId() === null;
     const iCloudStatus = provider.id === 'icloud-drive' ? await this.iCloudStatus() : null;
     const iCloudUnavailable = provider.id === 'icloud-drive' && iCloudStatus?.available !== true;

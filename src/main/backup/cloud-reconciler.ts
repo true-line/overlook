@@ -83,6 +83,7 @@ export class CloudReconciler {
       const result = mergeCloudValues(state.base?.contents ?? {}, local, review.cloud, choices);
       if (result.unresolved.length > 0) return { applied: false, unresolved: result.unresolved.length };
       this.options.apply(result.merged);
+      this.options.store.recordDecision(review.id, choices);
       this.options.store.update((current) => ({ ...current, base: { version: remoteVersion, contents: review.cloud }, review: null }));
       return { applied: true, unresolved: 0 };
     });

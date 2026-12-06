@@ -1,3 +1,4 @@
+import { backupIndexPendingToast } from './backup-toast.js';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
 import { FormattedMessage, defineMessages, useIntl } from 'react-intl';
@@ -412,7 +413,7 @@ export function Shell({
   // Backup completion (#106): failures surface as the red toast with a
   // Retry action; the pending/count refresh rides the existing pushes.
   useEffect(() => {
-    return window.overlook.backup.onCompleted(({ uploaded, failed, manifestUploaded, auto, integrity }) => {
+    return window.overlook.backup.onCompleted(({ uploaded, failed, manifestUploaded, auto, integrity, cloudConflict }) => {
       if (failed > 0) {
         dispatch({
           type: 'toast/shown',
@@ -430,7 +431,7 @@ export function Shell({
         // without it the backup is not restorable (PR #204 review).
         dispatch({
           type: 'toast/shown',
-          toast: { title: 'Backup index pending — will retry', tone: 'red', action: 'retry-backup' },
+          toast: backupIndexPendingToast(cloudConflict),
         });
       } else if (integrity.failed) {
         dispatch({

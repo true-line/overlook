@@ -1,3 +1,4 @@
+import { recordRestoredCloudBase } from './restore-cloud-base.js';
 import { keyResolverForId } from '../crypto/envelope-key-resolver.js';
 import * as custody from './restore-key-custody.js';
 import { sidecarOwnerOf } from '../../shared/library/sidecar-files.js';
@@ -874,6 +875,7 @@ export class RestoreEngine {
       if (!editRevisionsMatch(db, candidate.manifest)) throw new RestoreError('corrupt', 'restored edit revisions mismatch');
       if (!provenanceMatches(db, candidate.manifest)) throw new RestoreError('corrupt', 'restored provenance mismatch');
       if (!variantFamiliesMatch(db, candidate.manifest)) throw new RestoreError('corrupt', 'restored variant families mismatch');
+      await recordRestoredCloudBase(db, candidate, discovery);
     } finally {
       db.close();
     }

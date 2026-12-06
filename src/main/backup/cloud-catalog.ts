@@ -41,7 +41,7 @@ export const cloudCatalogSchema = z
     protectedPhotos: z.array(
       protectedBackupPhotoV3Schema.extend({ objects: z.array(protectedBackupObjectV3Schema.omit({ status: true })) }),
     ),
-    keyring: z.array(backupManifestKeyringEntryV15Schema.omit({ keyId: true, origin: true })),
+    keyring: z.array(backupManifestKeyringEntryV15Schema.omit({ keyId: true, origin: true, fingerprint: true })),
     editRevisions: z.array(backupManifestEditRevisionV11Schema.omit({ current: true })),
     activity: z.array(z.strictObject(backupManifestV16Schema.shape.activity.unwrap().element.shape).omit({ sequence: true })),
     editHeads: z.record(z.string(), z.string().nullable()),
@@ -101,7 +101,7 @@ export function projectCloudCatalog(
       }),
       keyring: [...manifest.keyring]
         .sort((a, b) => a.keyRef.localeCompare(b.keyRef) || a.version - b.version)
-        .map(({ keyId: _id, origin: _origin, ...key }) => key),
+        .map(({ keyId: _id, origin: _origin, fingerprint: _fingerprint, ...key }) => key),
       editRevisions: byId(manifest.editRevisions).map(({ current: _current, ...revision }) => revision),
       editHeads: Object.fromEntries(manifest.photos.map((photo) => [photo.id, heads.get(photo.id) ?? null])),
     }),
@@ -124,6 +124,7 @@ export function materializeCloudCatalog(
   const catalog = cloudCatalogSchema.parse(value);
   const local = new Map(options.template.photos.map((photo) => [photo.id, photo]));
   const keys = new Map(options.template.keyring.map((key) => [`${key.keyRef}:${String(key.version)}`, key]));
+  const keyById = new Map(options.template.keyring.map((key) => [key.keyId, key]));
   const defaultKey = options.template.keyring[0]?.keyId;
   if (defaultKey === undefined) throw new Error('Cloud catalog has no held key registry.');
   const photos = catalog.photos.map((photo) => {
@@ -142,6 +143,10 @@ export function materializeCloudCatalog(
       throw new Error('Cloud original has no verified custody binding.');
     if (photo.coverage !== 'excluded' && !localOnly && encryptionDomain !== 'library' && reference !== encryptionDomain)
       throw new Error('Cloud original encryption domain requires conflict review.');
+    const heldKey = keyById.get(keyId);
+    const actualDomain =
+      heldKey?.kind === 'library' ? 'library' : heldKey === undefined ? null : `${heldKey.keyRef}:${String(heldKey.version)}`;
+    if (actualDomain !== encryptionDomain) throw new Error('Cloud original key crosses its encryption domain.');
     const derivativeKey =
       original?.contentHash === photo.contentHash && original.derivativeKey !== undefined
         ? original.derivativeKey
@@ -160,6 +165,12 @@ export function materializeCloudCatalog(
     const blobPath = `sidecars/${sidecar.ownerId}/${sidecar.hash}`;
     const binding = options.objects[blobPath] ?? (options.localApply === true ? options.localSidecars?.get(blobPath) : undefined);
     if (key === undefined || binding === undefined) throw new Error('Cloud companion binding is unavailable.');
+    const remoteBinding = options.objects[blobPath];
+    if (
+      remoteBinding !== undefined &&
+      (remoteBinding.ownerId !== sidecar.ownerId || remoteBinding.keyRef !== keyRef || remoteBinding.keyVersion !== version)
+    )
+      throw new Error('Cloud companion ciphertext identity changed.');
     return { ...metadata, keyId: key.keyId, blobPath, ciphertext: { sha256: binding.sha256, bytes: binding.bytes } };
   });
   const { editHeads, collectionOrder, ...fields } = catalog;
@@ -179,7 +190,12 @@ export function materializeCloudCatalog(
     generatedAt: options.generatedAt,
     protectedPhotos: catalog.protectedPhotos.map((photo) => ({
       ...photo,
-      objects: photo.objects.map((object) => ({ ...object, status: 'synced' as const })),
+      objects: photo.objects.map((object) => {
+        const binding = options.objects[object.path];
+        if (binding === undefined || binding.sha256 !== object.sha256 || binding.bytes !== object.bytes)
+          throw new Error('Protected cloud ciphertext does not match its inventory.');
+        return { ...object, status: 'synced' as const };
+      }),
     })),
     activity: [...catalog.activity]
       .sort((a, b) => a.occurredAt.localeCompare(b.occurredAt) || a.eventId.localeCompare(b.eventId))
@@ -192,7 +208,7 @@ export function materializeCloudCatalog(
     keyring: catalog.keyring.map((key) => {
       const entry = keys.get(`${key.keyRef}:${String(key.version)}`);
       if (entry === undefined) throw new Error('Cloud key registry was not reconciled.');
-      return { ...key, keyId: entry.keyId, origin: entry.origin };
+      return { ...key, keyId: entry.keyId, origin: entry.origin, fingerprint: entry.fingerprint };
     }),
     keyIds: [...new Set(photos.map((photo) => photo.keyId))].sort((a, b) => a - b),
     totals: { photos: photos.length, bytes: photos.reduce((sum, photo) => sum + photo.bytes, 0), albums: catalog.albums.length },

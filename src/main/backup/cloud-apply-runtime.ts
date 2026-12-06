@@ -156,6 +156,7 @@ export async function prepareCloudApply(
     );
   }
   const protectedCustody = options.protected.cloudSyncBinding();
+  await protectedCustody.ready;
   const priorProtected = new Map(previous.protectedPhotos.map((row) => [row.id, row]));
   for (const photo of manifest.protectedPhotos) {
     const prior = priorProtected.get(photo.id);
@@ -188,7 +189,13 @@ export async function prepareCloudApply(
     await protectedCustody.revoke();
   options.admit();
   signal.throwIfAborted();
-  const ids = [...new Set([...updated, ...removed])];
+  const editChanged = Object.keys(target.editHeads).filter((id) => previous.editHeads[id] !== target.editHeads[id]);
+  const ids = [...new Set([...updated, ...removed, ...editChanged])];
+  const hashes = new Map(target.photos.map((photo) => [photo.id, photo.contentHash]));
+  for (const id of editChanged) {
+    const hash = hashes.get(id);
+    if (hash !== undefined) restoredHashes.add(hash);
+  }
   return {
     apply: () => {
       options.admit();
@@ -215,7 +222,7 @@ export async function prepareCloudApply(
       if (signal.aborted) return;
       options.admit();
       options.objects.replace(selected);
-      options.changed(ids, [...restoredHashes]);
+      if (canonicalJson(previous) !== canonicalJson(target)) options.changed(ids, [...restoredHashes]);
     },
   };
 }

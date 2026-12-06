@@ -10,6 +10,7 @@ import { ProviderError, raceWithAbort, type StorageProvider } from './provider.j
 export interface CloudRuntimeContext {
   readonly accountId: string;
   readonly objects: CloudObjectStore;
+  readonly ensureWritable?: (signal: AbortSignal) => Promise<void>;
   readonly coordinator: Pick<CloudSyncCoordinator, 'beforeRun' | 'publish'>;
   readonly versioned: () => boolean;
   readonly remove: (logical: string, signal: AbortSignal) => Promise<void>;
@@ -120,7 +121,10 @@ export class CloudSyncRuntime {
           return this.mutate(signal, async () => {
             if (!data(logical))
               throw new ProviderError('Cloud library publication requires its versioned main-process path.', 'corrupt', 'object', true);
-            return (await this.getContext(signal)).objects.put(logical, source);
+            this.currentSignal = signal;
+            const context = await this.getContext(signal);
+            await context.ensureWritable?.(signal);
+            return context.objects.put(logical, source);
           });
         }).finally(() => source.destroy());
       },
