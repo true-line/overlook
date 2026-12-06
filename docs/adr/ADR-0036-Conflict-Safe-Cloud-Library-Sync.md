@@ -132,6 +132,21 @@ no provider API receives plaintext photo data, metadata or keys.
 
 ## Validation and consequences
 
+### Amendment: registration and unsettled uploads
+
+An installed device conditionally publishes its acknowledged recovery frontier
+before uploading new data. Pending local edits remain pending. This prevents an
+unregistered writer from creating new provider copies outside another device's
+retention evidence while an exclusion is being settled.
+
+A writer's bundle also carries its unsettled staged paths and their logical
+objects, separately from verified recovery bindings. Advancing its frontier
+either retains those reservations or records their reconciled removal. Other
+devices preserve them through that writer's retained frontier. A retained
+reservation keeps removal pending for that object while unrelated changes can
+continue synchronizing; it never pretends that an unknown upload stopped or
+advertises an unverified object as a healthy recovery copy.
+
 Qualify same-library write-back and two-device sequential/concurrent changes;
 non-overlapping merge, explicit edit/delete conflicts, stale decisions, nonce/key
 collisions, restart, cancellation and late success/failure, offline/auth/account
