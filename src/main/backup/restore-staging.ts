@@ -1,3 +1,4 @@
+import type { RestoreCandidate, RestoreDiscovery } from './restore-discovery.js';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, readdir, rename, rm, statfs, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
@@ -130,4 +131,24 @@ export async function activateStagedLibrary(paths: RestorePaths, operations: Act
     throw error;
   }
   await operations.rm(paths.previousDir, { recursive: true, force: true });
+}
+
+export function checkpointFor(discovery: RestoreDiscovery, candidate: RestoreCandidate): RestoreCheckpoint {
+  return {
+    version: 1,
+    libraryId: discovery.bootstrap.libraryId,
+    manifestPath: candidate.path,
+    sealedManifestSha256: candidate.sealedSha256,
+    completedBlobIds: [],
+    completedThumbnailIds: [],
+    completedProtectedObjectIds: [],
+  };
+}
+
+export function checkpointMatches(checkpoint: RestoreCheckpoint, discovery: RestoreDiscovery, candidate: RestoreCandidate): boolean {
+  return (
+    checkpoint.libraryId === discovery.bootstrap.libraryId &&
+    checkpoint.manifestPath === candidate.path &&
+    checkpoint.sealedManifestSha256 === candidate.sealedSha256
+  );
 }

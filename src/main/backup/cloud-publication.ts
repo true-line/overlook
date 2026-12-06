@@ -1,4 +1,7 @@
 import { randomBytes } from 'node:crypto';
+import { assertCloudFrontiers, assertCloudObjectReferences } from './cloud-frontiers.js';
+import type { CloudStagingEntry } from './cloud-object-store.js';
+import type { CloudVersionRef } from './cloud-sync-format.js';
 import { addAbortSignal, Readable } from 'node:stream';
 import { z } from 'zod';
 
@@ -48,6 +51,8 @@ export class CloudPublication {
       readonly libraryId: string;
       readonly accountId: string;
       readonly masterKey: () => Buffer;
+      readonly ownedStaging?: () => Readonly<Record<string, CloudStagingEntry>>;
+      readonly checkpoint?: () => CloudVersionRef | null;
       /** Encrypted local journal: save before conditional publication, clear
        * only after the acknowledged slot is reconciled. */
       readonly loadIntent: () => CloudPublicationIntent | null;
@@ -85,7 +90,10 @@ export class CloudPublication {
   async head(signal?: AbortSignal): Promise<CloudHead | null> {
     await this.assertAccount(signal);
     const base = await this.readReceipt(BASE, undefined, signal);
-    if (base === null) return null;
+    if (base === null) {
+      if (this.options.checkpoint?.() != null) throw new ProviderError('Acknowledged cloud receipts are missing.', 'corrupt');
+      return null;
+    }
     let low = base.generation;
     let step = 1;
     let high = low + step;
@@ -104,11 +112,34 @@ export class CloudPublication {
       if (await this.readReceipt(cloudSlot(middle), middle, signal)) low = middle;
       else high = middle;
     }
-    if (low === base.generation) return base;
+    if (low === base.generation) {
+      this.assertCheckpoint(base);
+      return base;
+    }
     const head = await this.readReceipt(cloudSlot(low), low, signal);
     if (head === null) throw new ProviderError('Cloud head disappeared during discovery.', 'transient');
     const previous = low - 1 === base.generation ? base : await this.readReceipt(cloudSlot(low - 1), low - 1, signal);
     if (previous === null || head.parent !== previous.fingerprint) throw new ProviderError('Cloud receipt ancestry is invalid.', 'corrupt');
+    this.assertCheckpoint(head);
+    return head;
+  }
+
+  private assertCheckpoint(head: CloudHead): void {
+    const checkpoint = this.options.checkpoint?.();
+    if (
+      checkpoint != null &&
+      (head.generation < checkpoint.generation ||
+        (head.generation === checkpoint.generation && head.fingerprint !== checkpoint.fingerprint))
+    )
+      throw new ProviderError('Cloud head predates or replaces an acknowledged version.', 'corrupt');
+  }
+
+  async version(ref: CloudVersionRef, signal?: AbortSignal): Promise<CloudHead> {
+    await this.assertAccount(signal);
+    let head = await this.readReceipt(cloudSlot(ref.generation), ref.generation, signal);
+    if (head === null) head = await this.readReceipt(BASE, ref.generation, signal);
+    if (head === null || head.fingerprint !== ref.fingerprint)
+      throw new ProviderError('Retained cloud receipt is missing or changed.', 'corrupt');
     return head;
   }
 
@@ -158,6 +189,9 @@ export class CloudPublication {
       (parent !== null && bundle.generation !== parent.generation + 1)
     )
       throw new ProviderError('Prepared cloud version has a stale parent.', 'corrupt');
+    const previous = parent === null ? null : { head: parent, bundle: await this.bundle(parent, signal) };
+    assertCloudFrontiers(bundle, previous);
+    assertCloudObjectReferences(bundle.objects, previous?.bundle.objects ?? {}, this.options.ownedStaging?.() ?? {});
     const token = randomBytes(16).toString('hex');
     const bundlePath = `cloud-sync/bundles/${token}.ovcb`;
     const source = `cloud-sync/pending/${token}.ovcr`;
@@ -204,7 +238,6 @@ export class CloudPublication {
       throw new ProviderError('Cloud publication intent binding mismatch.', 'corrupt');
     const existing = await this.readReceipt(target, intent.receipt.generation, signal);
     if (existing?.fingerprint === intent.fingerprint) {
-      this.options.saveIntent(null);
       return existing;
     }
     if (existing !== null) throw new CloudHeadConflict(await this.head(signal));
@@ -226,7 +259,8 @@ export class CloudPublication {
     signal?.throwIfAborted();
     const winner = await this.readReceipt(target, intent.receipt.generation, signal);
     if (winner?.fingerprint !== intent.fingerprint) throw new CloudHeadConflict(await this.head(signal));
-    this.options.saveIntent(null);
+    // The caller acknowledges its base/frontier and clears this intent in
+    // one local transaction. Confirmation alone must remain restartable.
     return winner;
   }
 }

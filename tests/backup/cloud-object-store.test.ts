@@ -55,7 +55,7 @@ test('concurrent writers stage different immutable bytes for the same logical or
   assert.notEqual(first['blobs/aa/original']?.path, second['blobs/aa/original']?.path);
   assert.equal((await buffer(await a.getStream('blobs/aa/original'))).toString(), 'first ciphertext');
   assert.equal((await buffer(await b.getStream('blobs/aa/original'))).toString(), 'second ciphertext');
-  assert.deepEqual(a.list('blobs/aa'), [{ path: 'blobs/aa/original', bytes: 16 }]);
+  assert.deepEqual(await a.list('blobs/aa'), [{ path: 'blobs/aa/original', bytes: 16 }]);
   await assert.rejects(a.probe('blobs/aa/absent'), (error) => error instanceof ProviderError && error.kind === 'not-found');
   const physical = first['blobs/aa/original']?.path;
   assert.ok(physical);
@@ -72,6 +72,10 @@ test('cancelled and journal-failed uploads never replace an acknowledged binding
   const gate = new Promise<void>((resolve) => {
     release = resolve;
   });
+  let finished: (() => void) | undefined;
+  const settled = new Promise<void>((resolve) => {
+    finished = resolve;
+  });
   const provider = {
     ...raw,
     id: raw.id,
@@ -80,7 +84,11 @@ test('cancelled and journal-failed uploads never replace an acknowledged binding
     put: async (path: string, source: Readable) => {
       const bytes = await buffer(source);
       await gate;
-      return raw.put(path, Readable.from([bytes]));
+      try {
+        return await raw.put(path, Readable.from([bytes]));
+      } finally {
+        finished?.();
+      }
     },
     verify: raw.verify.bind(raw),
   };
@@ -108,7 +116,7 @@ test('cancelled and journal-failed uploads never replace an acknowledged binding
   controller.abort();
   await assert.rejects(pending, /abort/u);
   release?.();
-  await new Promise((resolve) => setImmediate(resolve));
+  await settled;
   assert.deepEqual(objects.snapshot(), {});
   const failed = new CloudObjectStore({
     provider: raw,
@@ -169,6 +177,7 @@ test('recovery reads the committed matching bootstrap and immutable object map',
     accountId: identity.accountId,
     masterKey: () => Buffer.from(master),
     loadIntent: () => intent,
+    ownedStaging: () => Object.fromEntries(Object.entries(objects).map(([logical, binding]) => [binding.path, { logical, binding }])),
     saveIntent: (value) => {
       intent = value;
     },
@@ -177,6 +186,8 @@ test('recovery reads the committed matching bootstrap and immutable object map',
     await publication.prepare(
       {
         schema: 1,
+        writerId: 'a'.repeat(32),
+        devices: {},
         libraryId: ID,
         accountId: identity.accountId,
         generation: 1,

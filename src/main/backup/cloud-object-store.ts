@@ -1,23 +1,34 @@
 import { randomBytes, createHash } from 'node:crypto';
-import { Transform, type Readable } from 'node:stream';
+import { dirname } from 'node:path/posix';
+import { addAbortSignal, Transform, Writable, type Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 
 import { assertSafeRemotePath, ProviderError, raceWithAbort, type RemoteEntry, type StorageProvider } from './provider.js';
 import type { CloudBundle } from './cloud-sync-format.js';
 
 type Objects = CloudBundle['objects'];
+export type CloudObjectBinding = Objects[string];
+export interface CloudStagingEntry {
+  readonly logical: string;
+  readonly binding: CloudObjectBinding;
+}
 
-/** Immutable ciphertext staging. The authenticated bundle, not a mutable
- * logical pathname, selects the original a committed version promises. */
+/** Immutable ciphertext staging; a publication selects verified bindings.
+ * Runtime persistence writes individual staging rows, never an O(N) catalog
+ * JSON replacement for every uploaded object. */
 export class CloudObjectStore {
   private objects: Objects;
   private readonly writes = new Set<string>();
-
+  private readonly listings = new Map<string, readonly RemoteEntry[]>();
+  private readonly forceUpload = new Set<string>();
   constructor(
     private readonly options: {
       readonly provider: StorageProvider;
       readonly objects: Objects;
-      /** Persist a verified mapping before acknowledging an upload. */
       readonly save: (objects: Objects) => void;
+      readonly saveBinding?: (logical: string, binding: CloudObjectBinding) => void;
+      readonly beginStage?: (logical: string, physical: string) => void;
+      readonly identity?: (logical: string) => Pick<CloudObjectBinding, 'ownerId' | 'keyRef' | 'keyVersion'>;
       readonly signal: () => AbortSignal;
     },
   ) {
@@ -27,20 +38,33 @@ export class CloudObjectStore {
   snapshot(): Objects {
     return { ...this.objects };
   }
-
   replace(objects: Objects): void {
     if (this.writes.size > 0) throw new Error('Cannot change cloud object bindings during an upload.');
     this.options.save(objects);
     this.objects = { ...objects };
+    this.listings.clear();
   }
-
+  private record(logical: string, binding: CloudObjectBinding): void {
+    if (this.options.saveBinding === undefined) this.options.save({ ...this.objects, [logical]: binding });
+    else this.options.saveBinding(logical, binding);
+    this.objects[logical] = binding;
+    this.listings.delete(dirname(binding.path));
+  }
+  private stagePath(logical: string): string {
+    // At most 256 physical fan-out directories, also for per-photo sidecars.
+    // A logical-prefix listing can inspect actual remote bytes in bounded pages.
+    const bucket = createHash('sha256').update(dirname(logical)).digest('hex').slice(0, 2);
+    const path = `cloud-sync/objects/${bucket}/${randomBytes(16).toString('hex')}`;
+    this.options.beginStage?.(logical, path);
+    return path;
+  }
   async put(logical: string, source: Readable): Promise<{ bytes: number }> {
     assertSafeRemotePath(logical);
     if (this.writes.has(logical)) throw new Error('Cloud object upload is already active.');
     const signal = this.options.signal();
     signal.throwIfAborted();
-    const physical = `cloud-sync/objects/${randomBytes(16).toString('hex')}`;
     this.writes.add(logical);
+    const identity = this.options.identity?.(logical) ?? {};
     const digest = createHash('sha256');
     let bytes = 0;
     const counter = new Transform({
@@ -50,6 +74,9 @@ export class CloudObjectStore {
         callback(null, chunk);
       },
     });
+    counter.on('error', () => {
+      /* The awaited provider/pipeline reports failures. */
+    });
     const failSource = (error: Error): void => {
       counter.destroy(error);
     };
@@ -57,13 +84,44 @@ export class CloudObjectStore {
       source.destroy();
       counter.destroy();
     };
-    counter.on('error', () => {
-      /* The provider promise reports stream failures. */
-    });
     source.on('error', failSource);
     signal.addEventListener('abort', abort, { once: true });
     try {
-      signal.throwIfAborted();
+      const previous = this.objects[logical];
+      if (previous !== undefined && !this.forceUpload.has(logical)) {
+        // Metadata edits dirty an original without changing its ciphertext. Hash
+        // it without uploading. A changed original is retried with a fresh stream
+        // by the existing backup engine, then gets its own immutable staging path.
+        await pipeline(
+          source,
+          counter,
+          new Writable({
+            write(_chunk, _encoding, done) {
+              done();
+            },
+          }),
+          { signal },
+        );
+        const sha256 = digest.digest('hex');
+        if (
+          sha256 !== previous.sha256 ||
+          bytes !== previous.bytes ||
+          Object.entries(identity).some(([key, value]) => previous[key as keyof CloudObjectBinding] !== value)
+        ) {
+          this.forceUpload.add(logical);
+          throw new ProviderError('Cloud ciphertext changed; retry with fresh immutable staging.', 'transient', 'object', true);
+        }
+        try {
+          await this.verify(logical);
+        } catch (error) {
+          if (!(error instanceof ProviderError) || !['not-found', 'corrupt'].includes(error.kind)) throw error;
+          this.forceUpload.add(logical);
+          throw new ProviderError('Cloud ciphertext needs fresh immutable staging.', 'transient', 'object', true);
+        }
+        signal.throwIfAborted();
+        return { bytes };
+      }
+      const physical = this.stagePath(logical);
       source.pipe(counter);
       await raceWithAbort(this.options.provider.put(physical, counter), signal);
       signal.throwIfAborted();
@@ -73,9 +131,8 @@ export class CloudObjectStore {
       signal.throwIfAborted();
       if (actual.sha256 !== expected || actual.bytes !== bytes)
         throw new ProviderError('Cloud upload failed verification.', 'corrupt', 'object');
-      const objects = { ...this.objects, [logical]: { path: physical, sha256: expected, bytes } };
-      this.options.save(objects);
-      this.objects = objects;
+      this.record(logical, { path: physical, sha256: expected, bytes, ...identity });
+      this.forceUpload.delete(logical);
       return { bytes };
     } finally {
       this.writes.delete(logical);
@@ -84,30 +141,76 @@ export class CloudObjectStore {
       source.unpipe(counter);
       source.destroy();
       counter.destroy();
-      // Unknown and losing uploads remain unreferenced immutable objects.
-      // A late provider completion cannot replace any committed object.
     }
   }
 
-  private binding(logical: string): Objects[string] {
+  /** Reintroducing a version older than the parent requires a new physical
+   * path so it cannot race cleanup of that older version. */
+  async restage(logical: string, binding: CloudObjectBinding): Promise<void> {
+    assertSafeRemotePath(logical);
+    assertSafeRemotePath(binding.path);
+    const signal = this.options.signal();
+    signal.throwIfAborted();
+    const copy = this.options.provider.copyIfAbsent;
+    if (copy === undefined) throw new ProviderError('Provider cannot restage immutable cloud objects.', 'transient', 'provider', true);
+    const path = this.stagePath(logical);
+    const copied = await raceWithAbort(copy.call(this.options.provider, binding.path, path, signal), signal);
+    signal.throwIfAborted();
+    if (!copied) throw new ProviderError('Immutable cloud staging path already exists.', 'corrupt', 'object');
+    const verified = await raceWithAbort(this.options.provider.verify(path), signal);
+    signal.throwIfAborted();
+    if (verified.sha256 !== binding.sha256 || verified.bytes !== binding.bytes)
+      throw new ProviderError('Restaged cloud object failed verification.', 'corrupt', 'object');
+    this.record(logical, { ...binding, path });
+  }
+  private binding(logical: string): CloudObjectBinding {
     assertSafeRemotePath(logical);
     const result = this.objects[logical];
     if (result === undefined) throw new ProviderError('Cloud object is absent from this version.', 'not-found', 'object');
     assertSafeRemotePath(result.path);
     return result;
   }
-
-  getStream(logical: string, signal?: AbortSignal): Promise<Readable> {
-    return this.options.provider.getStream(this.binding(logical).path, signal);
+  async getStream(logical: string, signal?: AbortSignal): Promise<Readable> {
+    const binding = this.binding(logical);
+    const source = await this.options.provider.getStream(binding.path, signal);
+    const digest = createHash('sha256');
+    let bytes = 0;
+    const checked = new Transform({
+      transform(chunk: Buffer, _encoding, callback) {
+        bytes += chunk.length;
+        if (bytes > binding.bytes) {
+          callback(new ProviderError('Cloud object grew beyond its binding.', 'corrupt', 'object'));
+          return;
+        }
+        digest.update(chunk);
+        callback(null, chunk);
+      },
+      flush(callback) {
+        callback(
+          bytes !== binding.bytes || digest.digest('hex') !== binding.sha256
+            ? new ProviderError('Cloud object changed.', 'corrupt', 'object')
+            : null,
+        );
+      },
+    });
+    const fail = (error: Error): void => {
+      checked.destroy(error);
+    };
+    source.on('error', fail);
+    checked.once('close', () => {
+      source.removeListener('error', fail);
+      source.destroy();
+    });
+    if (signal !== undefined) addAbortSignal(signal, checked);
+    source.pipe(checked);
+    return checked;
   }
-
   async probe(logical: string, signal?: AbortSignal): Promise<{ bytes: number }> {
     const binding = this.binding(logical);
     const result = await this.options.provider.probe(binding.path, signal);
     if (result.bytes !== binding.bytes) throw new ProviderError('Cloud object size changed.', 'corrupt', 'object');
     return result;
   }
-
   async verify(logical: string): Promise<{ sha256: string; bytes: number }> {
     const binding = this.binding(logical);
     const result = await this.options.provider.verify(binding.path);
@@ -115,11 +218,38 @@ export class CloudObjectStore {
       throw new ProviderError('Cloud object changed.', 'corrupt', 'object');
     return result;
   }
-
-  list(prefix: string): readonly RemoteEntry[] {
+  async list(prefix: string, signal?: AbortSignal): Promise<readonly RemoteEntry[]> {
     assertSafeRemotePath(prefix);
-    return Object.entries(this.objects)
-      .filter(([path]) => path.startsWith(`${prefix}/`))
-      .map(([path, value]) => ({ path, bytes: value.bytes }));
+    signal?.throwIfAborted();
+    const groups = new Map<string, Array<[string, CloudObjectBinding]>>();
+    for (const [logical, binding] of Object.entries(this.objects)) {
+      if (prefix !== '.' && !logical.startsWith(`${prefix}/`)) continue;
+      const folder = dirname(binding.path);
+      const entries = groups.get(folder) ?? [];
+      entries.push([logical, binding]);
+      groups.set(folder, entries);
+    }
+    const result: RemoteEntry[] = [];
+    for (const [folder, bindings] of groups) {
+      signal?.throwIfAborted();
+      let entries = this.listings.get(folder);
+      if (entries === undefined) {
+        entries = await this.options.provider.list(folder, signal);
+        if (this.listings.size >= 32) {
+          const oldest = this.listings.keys().next().value;
+          if (oldest !== undefined) this.listings.delete(oldest);
+        }
+        this.listings.set(folder, entries);
+      }
+      const actual = new Map(entries.map((entry) => [entry.path, entry.bytes]));
+      for (const [logical, binding] of bindings) {
+        const bytes = actual.get(binding.path);
+        if (bytes !== undefined) {
+          if (bytes !== binding.bytes) throw new ProviderError('Cloud listed object size changed.', 'corrupt', 'object');
+          result.push({ path: logical, bytes });
+        }
+      }
+    }
+    return result;
   }
 }

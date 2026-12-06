@@ -29,12 +29,14 @@ import { ActivityRepository } from '../activity/activity-repository.js';
 import type { ThumbnailService } from '../import/thumbnail-service.js';
 import { createManifestDebtStore } from './manifest-debt.js';
 import { blobPhotos, coverageTotals } from './backup-manifest-coverage.js';
-import { discoverRestore, type RestoreCandidate, type RestoreDiscovery } from './restore-discovery.js';
+import { discoverRestore, restoreCandidateDiscovery, type RestoreCandidate, type RestoreDiscovery } from './restore-discovery.js';
 import {
   activateStagedLibrary,
   assertRestoreAuthorized,
   defaultAvailableBytes,
   loadCheckpoint,
+  checkpointFor,
+  checkpointMatches,
   recoverInterruptedActivation,
   resetStaging,
   restorePaths,
@@ -152,26 +154,6 @@ function missingRemoteError(path: string): RestoreError {
   return new RestoreError('corrupt', `manifest references missing ${path}`);
 }
 
-function checkpointFor(discovery: RestoreDiscovery, candidate: RestoreCandidate): RestoreCheckpoint {
-  return {
-    version: 1,
-    libraryId: discovery.bootstrap.libraryId,
-    manifestPath: candidate.path,
-    sealedManifestSha256: candidate.sealedSha256,
-    completedBlobIds: [],
-    completedThumbnailIds: [],
-    completedProtectedObjectIds: [],
-  };
-}
-
-function checkpointMatches(checkpoint: RestoreCheckpoint, discovery: RestoreDiscovery, candidate: RestoreCandidate): boolean {
-  return (
-    checkpoint.libraryId === discovery.bootstrap.libraryId &&
-    checkpoint.manifestPath === candidate.path &&
-    checkpoint.sealedManifestSha256 === candidate.sealedSha256
-  );
-}
-
 export class RestoreEngine {
   constructor(private readonly deps: RestoreEngineDeps) {}
 
@@ -189,14 +171,15 @@ export class RestoreEngine {
     // Use newest valid candidate — same ordering as run()
     const candidate = discovery.candidates[0];
     if (candidate === undefined) throw new RestoreError('corrupt', 'no manifest generation could be restored');
+    const context = restoreCandidateDiscovery(discovery, candidate);
     const missing: RestoreMissingObject[] = [];
     const fingerprints: string[] = [];
     const ticker = createScanTicker(verifyObjectCount(candidate), (stage, done, total, photoId) => {
       this.emit(stage, done, total, photoId);
     });
-    await this.scanBlobs(discovery, candidate, missing, fingerprints, request.signal, ticker);
-    await this.scanSidecars(discovery, candidate, missing, fingerprints, request.signal, ticker);
-    await this.scanProtected(discovery, candidate, missing, fingerprints, request.signal, ticker);
+    await this.scanBlobs(context, candidate, missing, fingerprints, request.signal, ticker);
+    await this.scanSidecars(context, candidate, missing, fingerprints, request.signal, ticker);
+    await this.scanProtected(context, candidate, missing, fingerprints, request.signal, ticker);
     const missingCount = missing.filter((o) => o.reason === 'not-found').length;
     const corruptCount = missing.filter((o) => o.reason === 'failed-verification').length;
     const verifiedCount = blobPhotos(candidate.manifest.photos).length - missing.filter((o) => o.kind === 'original').length;
@@ -387,6 +370,7 @@ export class RestoreEngine {
     request: RestoreRequest,
     missing: MissingObjects,
   ): Promise<RestoreRunResult> {
+    discovery = restoreCandidateDiscovery(discovery, candidate);
     const loaded = await loadCheckpoint(paths);
     let checkpoint: RestoreCheckpoint;
     let resumed = false;

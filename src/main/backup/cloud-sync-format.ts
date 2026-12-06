@@ -32,9 +32,14 @@ export const cloudReceiptSchema = z.strictObject({
 });
 export type CloudReceipt = z.output<typeof cloudReceiptSchema>;
 
+export const cloudWriterIdSchema = z.string().regex(/^[a-f0-9]{32}$/u);
+export const cloudVersionRefSchema = z.strictObject({ generation, fingerprint: digest });
+export type CloudVersionRef = z.output<typeof cloudVersionRefSchema>;
 export const cloudBundleSchema = z.strictObject({
   schema: z.literal(1),
   ...binding,
+  writerId: cloudWriterIdSchema,
+  devices: z.record(cloudWriterIdSchema, cloudVersionRefSchema),
   /** Existing encrypted recovery/manifest formats, retained verbatim. */
   bootstrap: z
     .string()

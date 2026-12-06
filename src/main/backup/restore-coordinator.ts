@@ -4,7 +4,7 @@ import { addAbortSignal, Readable } from 'node:stream';
 import { buffer } from 'node:stream/consumers';
 import { openRecoveryKey, RecoveryError } from '../crypto/recovery.js';
 import { createDecryptStream } from '../crypto/envelope.js';
-import { discoverRestore, type RestoreCandidate, type RestoreDiscovery } from './restore-discovery.js';
+import { discoverRestore, restoreCandidateDiscovery, type RestoreCandidate, type RestoreDiscovery } from './restore-discovery.js';
 import type { RestoreRequest, RestoreRunResult, RestoreVerifyResult } from './restore-engine.js';
 import type { StorageProvider } from './provider.js';
 import { healRemoteGaps } from './restore-heal.js';
@@ -500,6 +500,7 @@ export class RestoreCoordinator {
       if (candidate === undefined) {
         return { exported: false, count: 0, unavailable: 0, error: 'Restore verification expired; verify the backup again.' };
       }
+      const selectedDiscovery = restoreCandidateDiscovery(source.discovery, candidate);
       const corrupt = verification.missing.filter((item) => item.reason === 'failed-verification');
       const controller = new AbortController();
       this.controller = controller;
@@ -528,10 +529,10 @@ export class RestoreCoordinator {
             continue;
           }
           try {
-            const remote = addAbortSignal(controller.signal, await source.provider.getStream(item.path));
+            const remote = addAbortSignal(controller.signal, await selectedDiscovery.provider.getStream(item.path));
             const ciphertext = await buffer(remote);
             const plaintext = await buffer(
-              Readable.from([ciphertext]).pipe(createDecryptStream(source.discovery.resolveKey, { photoId: photo.id })),
+              Readable.from([ciphertext]).pipe(createDecryptStream(selectedDiscovery.resolveKey, { photoId: photo.id })),
             );
             if (createHash('sha256').update(plaintext).digest('hex') === photo.contentHash) {
               plaintext.fill(0);

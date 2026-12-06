@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough, Readable } from 'node:stream';
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 
 import { createActiveProvider } from '../../src/main/backup/active-provider.js';
 import {
@@ -28,8 +28,10 @@ const ID = `01J${'0'.repeat(23)}`;
 const ACCOUNT = { accountId: 'synthetic-account', accountLabel: 'Synthetic account' };
 const MASTER = randomBytes(32);
 
-function setup() {
-  const provider = new MockProvider({ rootDir: mkdtempSync(join(tmpdir(), 'overlook-cloud-publication-')), accountIdentity: ACCOUNT });
+function setup(t: TestContext) {
+  const rootDir = mkdtempSync(join(tmpdir(), 'overlook-cloud-publication-'));
+  t.after(() => rmSync(rootDir, { recursive: true, force: true }));
+  const provider = new MockProvider({ rootDir, accountIdentity: ACCOUNT });
   const journal = { pending: null as CloudPublicationIntent | null };
   const options = {
     provider,
@@ -46,6 +48,8 @@ function setup() {
 function snapshot(parent: CloudHead | null, contents: string): CloudBundle {
   return {
     schema: 1,
+    writerId: 'a'.repeat(32),
+    devices: {},
     libraryId: ID,
     accountId: ACCOUNT.accountId,
     generation: parent === null ? 0 : parent.generation + 1,
@@ -56,7 +60,10 @@ function snapshot(parent: CloudHead | null, contents: string): CloudBundle {
   };
 }
 async function base(state: ReturnType<typeof setup>): Promise<CloudHead> {
-  return state.store.commit(await state.store.prepare(snapshot(null, 'base'), null));
+  const head = await state.store.commit(await state.store.prepare(snapshot(null, 'base'), null));
+  assert.ok(state.journal.pending, 'confirmation retains intent until durable acknowledgement');
+  state.journal.pending = null; // Synthetic in-memory acknowledgement; SQLCipher atomicity is tested separately.
+  return head;
 }
 function deferred() {
   let resolve = (): void => {
@@ -68,8 +75,8 @@ function deferred() {
   return { promise, resolve };
 }
 
-test('two devices contend for one generation: one wins and the other preserves a conflict (#1561)', async () => {
-  const first = setup();
+test('two devices contend for one generation: one wins and the other preserves a conflict (#1561)', async (t) => {
+  const first = setup(t);
   const initial = await base(first);
   const secondJournal = { pending: null as CloudPublicationIntent | null };
   const second = new CloudPublication({
@@ -91,12 +98,12 @@ test('two devices contend for one generation: one wins and the other preserves a
   assert.equal(head.parent, initial.fingerprint);
   const bundle = await first.store.bundle(head);
   assert.ok(['device A', 'device B'].includes(Buffer.from(bundle.manifest, 'base64').toString()));
-  assert.equal(first.journal.pending === null || secondJournal.pending === null, true);
+  assert.ok(first.journal.pending !== null && secondJournal.pending !== null);
   assert.equal(await first.store.head().then((value) => value?.fingerprint), head.fingerprint);
 });
 
-test('cancellation returns before a late copy, which cannot overwrite another winner (#1561)', async () => {
-  const state = setup();
+test('cancellation returns before a late copy, which cannot overwrite another winner (#1561)', async (t) => {
+  const state = setup(t);
   const initial = await base(state);
   const entered = deferred();
   const release = deferred();
@@ -131,8 +138,8 @@ test('cancellation returns before a late copy, which cannot overwrite another wi
   assert.equal(Buffer.from((await state.store.bundle(winner)).manifest, 'base64').toString(), 'winning B');
 });
 
-test('restart reconciles a late successful claim without publishing it twice (#1561)', async () => {
-  const state = setup();
+test('restart reconciles a late successful claim without publishing it twice (#1561)', async (t) => {
+  const state = setup(t);
   const initial = await base(state);
   const entered = deferred();
   const release = deferred();
@@ -158,13 +165,14 @@ test('restart reconciles a late successful claim without publishing it twice (#1
   const restarted = new CloudPublication(state.options);
   const head = await restarted.commit(intent);
   assert.equal(head.generation, 1);
-  assert.equal(state.journal.pending, null);
+  assert.equal(state.journal.pending?.fingerprint, head.fingerprint, 'restart confirmation retains the intent until local acknowledgement');
+  state.journal.pending = null;
   assert.equal((await restarted.head())?.fingerprint, head.fingerprint);
   await assert.rejects(state.provider.probe(cloudSlot(2)), ProviderError);
 });
 
-test('unknown publication prevents preparing another snapshot; journal persistence precedes the claim (#1561)', async () => {
-  const state = setup();
+test('unknown publication prevents preparing another snapshot; journal persistence precedes the claim (#1561)', async (t) => {
+  const state = setup(t);
   const initial = await base(state);
   await state.store.prepare(snapshot(initial, 'pending'), initial);
   await assert.rejects(state.store.prepare(snapshot(initial, 'replacement'), initial), /Reconcile/);
@@ -180,8 +188,8 @@ test('unknown publication prevents preparing another snapshot; journal persisten
   assert.equal((await state.store.head())?.fingerprint, initial.fingerprint);
 });
 
-test('account, parent, library and source bindings reject mismatched or corrupted publication (#1561)', async () => {
-  const state = setup();
+test('account, parent, library and source bindings reject mismatched or corrupted publication (#1561)', async (t) => {
+  const state = setup(t);
   const initial = await base(state);
   await assert.rejects(state.store.prepare({ ...snapshot(initial, 'bad'), parent: '0'.repeat(64) }, initial), ProviderError);
   const intent = await state.store.prepare(snapshot(initial, 'prepared'), initial);
@@ -213,8 +221,8 @@ test('cloud records authenticate their kind, library and complete bytes; bounded
   assert.equal(source.destroyed, true);
 });
 
-test('conditional capability survives the active-provider adapter and is never fabricated (#1561)', async () => {
-  const state = setup();
+test('conditional capability survives the active-provider adapter and is never fabricated (#1561)', async (t) => {
+  const state = setup(t);
   const active = createActiveProvider({ registry: { get: () => state.provider }, activeId: () => 'mock', defaultId: () => 'mock' });
   await state.provider.put('prepared/a', Readable.from(['a']));
   assert.equal(await active.copyIfAbsent?.('prepared/a', 'slot/a'), true);

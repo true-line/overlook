@@ -11,6 +11,7 @@ import { PCloudProvider } from '../../src/main/backup/pcloud/pcloud-provider.js'
 import { ProviderError } from '../../src/main/backup/provider.js';
 import { ulid } from '../../src/main/import/ulid.js';
 import { exerciseDisasterRecoveryContract } from './disaster-recovery-contract.js';
+import { exercisePCloudConditionalContract } from './pcloud-conditional-contract.js';
 import { exerciseRestoreProviderContract } from './restore-provider-contract.js';
 
 // The LIVE half of #109's exit criteria (#256): the provider contract from
@@ -44,6 +45,7 @@ test('LIVE pCloud provider and fresh-profile disaster-recovery contracts (#291)'
 
   const PAYLOAD = Buffer.from('OVLK-live-contract-payload');
   const blobPath = 'blobs/ab/abcdef123';
+  await exercisePCloudConditionalContract(provider);
   await exerciseRestoreProviderContract(provider, libraryId);
   const recovered = await exerciseDisasterRecoveryContract(provider, libraryId);
   assert.deepEqual(recovered, { generation: 1, photos: 2 });
