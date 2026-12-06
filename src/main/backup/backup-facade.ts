@@ -7,7 +7,7 @@ export interface BackupFacadeOptions {
   readonly run: () => Promise<{
     uploaded: number;
     failed: number;
-    skipped: 'wifi' | null;
+    skipped: 'wifi' | 'cloud-conflict' | null;
     integrity: { checked: number; repaired: number; unrecoverable: number; recoveryRepaired: boolean; failed: boolean };
   }>;
   readonly offloadService: () => OffloadService;

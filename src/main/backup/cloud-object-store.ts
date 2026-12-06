@@ -18,6 +18,20 @@ export interface CloudStagingEntry {
  * JSON replacement for every uploaded object. */
 export class CloudObjectStore {
   private objects: Objects;
+  private readonly folders = new Map<string, Set<string>>();
+  private indexFolders(): void {
+    this.folders.clear();
+    for (const logical of Object.keys(this.objects)) this.indexBinding(logical);
+  }
+  private indexBinding(logical: string): void {
+    const folder = dirname(logical);
+    const paths = this.folders.get(folder) ?? new Set<string>();
+    paths.add(logical);
+    this.folders.set(folder, paths);
+  }
+  hasBindings(): boolean {
+    return this.folders.size > 0;
+  }
   private readonly writes = new Set<string>();
   private readonly listings = new Map<string, readonly RemoteEntry[]>();
   private readonly forceUpload = new Set<string>();
@@ -33,6 +47,7 @@ export class CloudObjectStore {
     },
   ) {
     this.objects = { ...options.objects };
+    this.indexFolders();
   }
 
   snapshot(): Objects {
@@ -48,12 +63,14 @@ export class CloudObjectStore {
     if (this.writes.size > 0) throw new Error('Cannot change cloud object bindings during an upload.');
     this.options.save(objects);
     this.objects = { ...objects };
+    this.indexFolders();
     this.listings.clear();
   }
   private record(logical: string, binding: CloudObjectBinding): void {
     if (this.options.saveBinding === undefined) this.options.save({ ...this.objects, [logical]: binding });
     else this.options.saveBinding(logical, binding);
     this.objects[logical] = binding;
+    this.indexBinding(logical);
     this.listings.delete(dirname(binding.path));
   }
   private stagePath(logical: string): string {
@@ -228,8 +245,12 @@ export class CloudObjectStore {
     assertSafeRemotePath(prefix);
     signal?.throwIfAborted();
     const groups = new Map<string, Array<[string, CloudObjectBinding]>>();
-    for (const [logical, binding] of Object.entries(this.objects)) {
+    const folder = this.folders.get(prefix);
+    const candidates = folder === undefined ? Object.keys(this.objects) : [...folder];
+    for (const logical of candidates) {
       if (prefix !== '.' && !logical.startsWith(`${prefix}/`)) continue;
+      const binding = this.objects[logical];
+      if (binding === undefined) throw new Error('Cloud folder index lost its binding.');
       const folder = dirname(binding.path);
       const entries = groups.get(folder) ?? [];
       entries.push([logical, binding]);

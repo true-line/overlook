@@ -1,3 +1,4 @@
+import { createTrackedBackupRunner } from './backup/backup-run-lifecycle.js';
 import path from 'node:path';
 import { buffer } from 'node:stream/consumers';
 import { app, dialog, session } from 'electron';
@@ -554,39 +555,13 @@ function getBackupEngine(): BackupEngine {
     // QUIET — an auto-backup's green toast was racing (and replacing) the
     // import-complete toast (#116); failures stay loud for every trigger.
     const engine = backupEngine;
-    const originalRun = engine.run.bind(engine);
-    const runAndReportCore = async (auto: boolean, signal?: AbortSignal): Promise<BackupRunResult> => {
-      const controller = new AbortController();
-      const abort = () => controller.abort();
-      if (signal?.aborted === true) controller.abort();
-      else signal?.addEventListener('abort', abort, { once: true });
-      activeBackupControllers.add(controller);
-      changeProviderWork(1);
-      try {
-        const result = await originalRun(controller.signal);
-        if (result.skipped === null) {
-          emitCompleted({
-            uploaded: result.uploaded,
-            failed: result.failed,
-            manifestUploaded: result.manifestUploaded,
-            auto,
-            integrity: result.integrity,
-          });
-        }
-        return result;
-      } finally {
-        signal?.removeEventListener('abort', abort);
-        activeBackupControllers.delete(controller);
-        changeProviderWork(-1);
-      }
-    };
-    const runAndReport = (auto: boolean, signal?: AbortSignal): Promise<BackupRunResult> => {
-      const run = runAndReportCore(auto, signal);
-      activeBackupRuns.add(run);
-      const remove = () => activeBackupRuns.delete(run);
-      void run.then(remove, remove);
-      return run;
-    };
+    const runAndReport = createTrackedBackupRunner({
+      engine,
+      controllers: activeBackupControllers,
+      runs: activeBackupRuns,
+      workChanged: changeProviderWork,
+      completed: emitCompleted,
+    });
     engine.run = (signal?: AbortSignal) => runAndReport(false, signal);
     // The auto-backup trigger (#105/#111): same single-flight run, marked
     // auto for the quiet-success rule above.

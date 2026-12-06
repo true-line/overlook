@@ -771,7 +771,7 @@ export const channels = {
     z.object({
       uploaded: z.number().int().nonnegative(),
       failed: z.number().int().nonnegative(),
-      skipped: z.enum(['wifi', 'disconnected']).nullable(),
+      skipped: z.enum(['wifi', 'disconnected', 'cloud-conflict']).nullable(),
       integrity: backupIntegritySchema,
     }),
   ),
@@ -1121,6 +1121,7 @@ export const events = {
       uploaded: z.number().int().nonnegative(),
       failed: z.number().int().nonnegative(),
       manifestUploaded: z.boolean(),
+      cloudConflict: z.boolean().optional(),
       auto: z.boolean(),
       integrity: backupIntegritySchema,
     }),

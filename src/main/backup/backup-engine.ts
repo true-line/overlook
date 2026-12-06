@@ -1,10 +1,5 @@
-import {
-  ManifestPublication,
-  nextManifestPublication,
-  staleManifestPaths,
-  type ManifestPublicationJournal,
-  type PendingManifestMutation,
-} from './manifest-publication.js';
+import { publishLegacyManifest } from './legacy-manifest-publication.js';
+import { ManifestPublication, type ManifestPublicationJournal, type PendingManifestMutation } from './manifest-publication.js';
 import type { ManifestDebtStore } from './manifest-debt.js';
 import type { BackupManifestSidecarV16 } from './backup-manifest-sidecars.js';
 import { sidecarOwnerOf } from '../../shared/library/sidecar-files.js';
@@ -18,6 +13,7 @@ import {
   buildBackupManifestV16,
   type BackupManifestBoardV5,
   type BackupManifestSnapshot,
+  type BackupManifestV16,
   type BackupManifestSnapshotV10,
   type BackupManifestSnapshotV15,
   type ProtectedBackupAlbumV3,
@@ -80,7 +76,7 @@ export interface BackupRunResult {
    * next run retries it even with nothing dirty (PR #203 review). */
   readonly manifestUploaded: boolean;
   /** 'wifi' when the gate skipped the run entirely. */
-  readonly skipped: 'wifi' | null;
+  readonly skipped: 'wifi' | 'cloud-conflict' | null;
   readonly integrity: BackupRunIntegrity;
   /** Manifest-referenced remote-only objects the selected provider does not
    * hold and no local original can supply (#741) — claims whose verified
@@ -124,6 +120,13 @@ export interface BackupRunIntegrity {
 }
 
 export interface BackupEngineDeps {
+  /** pCloud's immutable multi-writer protocol. Other providers keep their
+   * existing publication path; no adapter gains a pretend CAS primitive. */
+  readonly cloudSync?: {
+    readonly active: () => boolean;
+    readonly beforeRun: (interactive: boolean, signal?: AbortSignal) => Promise<'ready' | 'conflict'>;
+    readonly publish: (manifest: BackupManifestV16, signal: AbortSignal) => Promise<void>;
+  };
   readonly provider: StorageProvider;
   readonly ledger: SyncLedger;
   /** SQL-selected eligible rows; excludes absent original/companion keys. */
@@ -302,8 +305,8 @@ export class BackupEngine {
 
   /** Single-flight: a trigger during a run joins it (the dirty set is the
    * queue — anything newly dirtied is the NEXT run's work). */
-  run(signal?: AbortSignal): Promise<BackupRunResult> {
-    this.current ??= this.execute(signal).finally(() => {
+  run(signal?: AbortSignal, interactive = true): Promise<BackupRunResult> {
+    this.current ??= this.execute(signal, interactive).finally(() => {
       this.current = null;
       const skips = this.lockedPhotoIds.size;
       const keys = [...this.lockedKeys].sort((a, b) => a - b).join(',');
@@ -335,12 +338,28 @@ export class BackupEngine {
     this.deps.manifestDebt?.save(owed);
   }
 
-  private async execute(signal?: AbortSignal): Promise<BackupRunResult> {
+  private async execute(signal?: AbortSignal, interactive = true): Promise<BackupRunResult> {
     const settings = this.deps.settings();
     if (settings.wifiOnly && this.deps.network() === 'other') {
       // The Wi-Fi gate. 'unknown' (platform can't tell) deliberately does
       // NOT block — the unmetered heuristic recorded by ADR-0007/#105.
       return { uploaded: 0, failed: 0, manifestUploaded: true, skipped: 'wifi', integrity: EMPTY_INTEGRITY, blockedRemoteOnly: 0 };
+    }
+    if (this.deps.cloudSync?.active() === true) {
+      const result = await this.deps.cloudSync.beforeRun(interactive, signal);
+      if (result === 'conflict')
+        return {
+          uploaded: 0,
+          failed: 0,
+          manifestUploaded: false,
+          skipped: 'cloud-conflict',
+          integrity: EMPTY_INTEGRITY,
+          blockedRemoteOnly: 0,
+        };
+      // Incoming remote metadata may be a pure manifest change. Always claim
+      // our admitted frontier before offload or acknowledging synchronization.
+      this.setManifestOwed(true);
+      this.presence = null;
     }
     if (this.deps.manifestDebt?.load() === true) {
       this.manifestOwed = true;
@@ -360,7 +379,7 @@ export class BackupEngine {
       return publication;
     };
     const publicationFailure = (): void => publication?.reportFailure(this.deps.audit, signal);
-    if (this.publicationJournal.load() !== null) {
+    if (this.deps.cloudSync?.active() !== true && this.publicationJournal.load() !== null) {
       this.setManifestOwed(true);
       try {
         await publicationScope().reconcile();
@@ -945,7 +964,7 @@ export class BackupEngine {
 
   /** Seals and uploads the next manifest generation; prunes past N=2. */
   private async uploadManifest(publication: ManifestPublication): Promise<void> {
-    await publication.reconcile();
+    if (this.deps.cloudSync?.active() !== true) await publication.reconcile();
     const generatedAt = new Date(this.deps.now()).toISOString();
     const cleanup = this.deps.purgeCleanup;
     const purgeSnapshot = cleanup === undefined ? undefined : await publication.execute(() => cleanup.snapshot());
@@ -1000,31 +1019,11 @@ export class BackupEngine {
       manifest.sidecars.map((sidecar) => sidecar.blobPath),
       publication,
     );
-    const existing = await publication.execute(() => this.deps.provider.list('manifest', publication.signal));
-    const { generation, previousPath } = nextManifestPublication(existing);
-    const previousManifest =
-      previousPath === null
-        ? null
-        : {
-            generation: generation - 1,
-            sha256: (await publication.execute(() => this.deps.provider.verify(previousPath))).sha256,
-          };
-    const json = JSON.stringify(manifest);
-    const sealed = await publication.execute(() => this.deps.sealManifest(json));
-    const manifestSha256 = createHash('sha256').update(sealed).digest('hex');
-    // The bootstrap is a superset across rotations and lands first: a crash
-    // can leave an old manifest with newer wrapped keys, never a manifest
-    // whose envelope key cannot be resolved on a fresh machine.
-    const bootstrap = this.deps.sealRecoveryBootstrap({
-      generatedAt,
-      manifestGeneration: generation,
-      manifestSha256,
-      previousManifest,
-    });
-    await publication.putVerified('recovery/bootstrap.ovrb', bootstrap);
-    await publication.putVerified(`manifest/gen-${String(generation)}.ovlk`, sealed);
-    const all = await publication.execute(() => this.deps.provider.list('manifest', publication.signal));
-    for (const stale of staleManifestPaths(all, generation)) await publication.remove(stale);
+    if (this.deps.cloudSync?.active() === true) {
+      await this.deps.cloudSync.publish(manifest, publication.signal);
+    } else {
+      await publishLegacyManifest(this.deps, manifest, publication);
+    }
     publication.signal.throwIfAborted();
     if (protectedSnapshot !== undefined) this.deps.protectedBackup?.settleManifest(protectedSnapshot);
     if (purgeSnapshot !== undefined)
