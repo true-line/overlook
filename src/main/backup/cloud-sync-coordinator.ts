@@ -3,7 +3,7 @@ import { canonicalJson } from '../../shared/library/edit-revision.js';
 import { mergeCloudValues, type CloudChoice, type CloudValue } from '../../shared/backup/cloud-sync-merge.js';
 import { acknowledgeCloudPublication } from './cloud-acknowledgement.js';
 import { nextCloudDevices } from './cloud-frontiers.js';
-import { CloudHeadConflict, CloudPublication, type CloudHead } from './cloud-publication.js';
+import { CloudHeadConflict, type CloudPublication, type CloudHead } from './cloud-publication.js';
 import { CloudReconciler, StaleCloudReview } from './cloud-reconciler.js';
 import type { CloudReview, createCloudSyncStateStore } from './cloud-sync-state.js';
 import type { CloudBundle } from './cloud-sync-format.js';
@@ -160,6 +160,7 @@ export class CloudSyncCoordinator {
       parent: this.parent?.head.fingerprint ?? null,
       writerId: state.writerId,
       devices: nextCloudDevices(this.parent, state.writerId),
+      legacy: this.parent?.bundle.legacy ?? null,
       ...sealed,
     };
     // The exact semantic catalog compiled into the bundle is the new base;

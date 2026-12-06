@@ -40,6 +40,7 @@ export const cloudBundleSchema = z.strictObject({
   ...binding,
   writerId: cloudWriterIdSchema,
   devices: z.record(cloudWriterIdSchema, cloudVersionRefSchema),
+  legacy: z.strictObject({ generation, bootstrapSha256: digest, manifestSha256: digest }).nullable().optional(),
   /** Existing encrypted recovery/manifest formats, retained verbatim. */
   bootstrap: z
     .string()

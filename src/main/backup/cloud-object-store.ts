@@ -38,6 +38,12 @@ export class CloudObjectStore {
   snapshot(): Objects {
     return { ...this.objects };
   }
+  lookup(logical: string): CloudObjectBinding | undefined {
+    assertSafeRemotePath(logical);
+    const binding = this.objects[logical];
+    return binding === undefined ? undefined : { ...binding };
+  }
+
   replace(objects: Objects): void {
     if (this.writes.size > 0) throw new Error('Cannot change cloud object bindings during an upload.');
     this.options.save(objects);
