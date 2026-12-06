@@ -495,6 +495,8 @@ test('BackupEngine caller cancellation stops an active immutable upload and pres
     assert.equal(outcome, 'returned', 'batch caller returns before the uninterruptible server acknowledgement');
     const result = await pending;
     assert.equal(result.manifestUploaded, false);
+    assert.equal(result.failed, 0, 'caller cancellation is not a ciphertext failure');
+    assert.equal(a.repo.get('p')?.syncState, 'local');
     assert.equal(a.blobs.hasOriginal(stored.contentHash), true);
     assert.notEqual(a.repo.get('p')?.syncState, 'offloaded');
     assert.equal(createCloudSyncStateStore(a.db, ID, 'account').stageRows().length, 1, 'unknown upload keeps its durable reservation');

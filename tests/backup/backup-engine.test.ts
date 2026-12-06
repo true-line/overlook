@@ -1,5 +1,6 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
+import { EventEmitter, once } from 'node:events';
 
 import { createHash, randomBytes } from 'node:crypto';
 import { mkdtempSync } from 'node:fs';
@@ -137,6 +138,51 @@ async function world(count: number, overrides?: { settings?: Partial<BackupSetti
 }
 
 describe('backup engine (#105)', () => {
+  test('caller cancellation preserves dirty state and skips bandwidth rest', async () => {
+    const w = await world(1, { settings: { throttlePercent: 10 } });
+    const controller = new AbortController();
+    w.faulty.put = (_path, source, signal?: AbortSignal) => {
+      source.destroy();
+      assert.equal(signal, controller.signal);
+      controller.abort();
+      return Promise.reject(new DOMException('canceled', 'AbortError'));
+    };
+    const result = await w.engine.run(controller.signal);
+    assert.deepEqual([result.uploaded, result.failed], [0, 0]);
+    assert.equal(w.ledger.status('P0'), 'local');
+    assert.equal(w.ledger.isDirty('P0'), true);
+    assert.deepEqual(w.sleeps, []);
+  });
+
+  test('cancellation releases a bandwidth rest without waiting for its timer', async () => {
+    const w = await world(2, { settings: { throttlePercent: 10 } });
+    const controller = new AbortController();
+    const throttle = new EventEmitter();
+    const started = once(throttle, 'start');
+    const rest = once(throttle, 'release').then(() => undefined);
+    const engine = new BackupEngine({
+      ...w.deps,
+      sleep: () => {
+        throttle.emit('start');
+        return rest;
+      },
+    });
+    const running = engine.run(controller.signal);
+    await started;
+    controller.abort();
+    try {
+      const result = await Promise.race([
+        running,
+        new Promise<never>((_resolve, reject) => setImmediate(() => reject(new Error('cancellation waited for throttle')))),
+      ]);
+      assert.deepEqual([result.uploaded, result.failed], [1, 0]);
+      assert.equal(w.ledger.isDirty('P1'), true);
+    } finally {
+      throttle.emit('release');
+      await running;
+    }
+  });
+
   test('large locked queues emit one bounded audit record per run (#1134)', async () => {
     const w = await world(0);
     const engine = new BackupEngine({

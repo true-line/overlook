@@ -32,13 +32,16 @@ export class ProtectedBackupService {
   async run(signal?: AbortSignal): Promise<ProtectedBackupRunResult> {
     let uploaded = 0;
     let failed = 0;
+    const aborted = (): boolean => signal?.aborted === true;
     for (const object of this.options.repository.dirtyObjects()) {
-      if (signal?.aborted === true) break;
+      if (aborted()) break;
       try {
         const path = protectedObjectPath(object.blobRef, object.kind);
         await this.options.provider.put(path, this.options.blobs.getEncryptedStream(object.albumId, object.blobRef, object.kind), signal);
+        signal?.throwIfAborted();
         const local = await this.options.blobs.ciphertextInfo(object.albumId, object.blobRef, object.kind);
         const remote = await this.options.provider.verify(path, signal);
+        signal?.throwIfAborted();
         if (remote.sha256 !== local.sha256 || remote.bytes !== local.bytes) {
           throw new ProviderError('protected ciphertext verification failed', 'corrupt');
         }
@@ -46,6 +49,7 @@ export class ProtectedBackupService {
         this.options.audit('PROTECTED-VERIFY-OK');
         uploaded += 1;
       } catch (error) {
+        if (aborted()) break;
         this.options.repository.markError(object);
         this.options.audit('PROTECTED-BACKUP-FAILED');
         failed += 1;

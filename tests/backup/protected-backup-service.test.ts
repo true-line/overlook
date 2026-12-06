@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -72,6 +72,48 @@ async function seed() {
 }
 
 describe('ProtectedBackupService (#328)', () => {
+  for (const seam of ['put', 'verify'] as const) {
+    test(`cancellation during protected ${seam} preserves dirty custody without a failure audit`, async () => {
+      const value = await seed();
+      const controller = new AbortController();
+      let entered = (): void => undefined;
+      const started = new Promise<void>((resolve) => {
+        entered = resolve;
+      });
+      const stall = async (signal?: AbortSignal): Promise<never> => {
+        assert.equal(signal, controller.signal);
+        entered();
+        return new Promise<never>((_resolve, reject) =>
+          signal?.addEventListener('abort', () => reject(new Error('caller canceled')), { once: true }),
+        );
+      };
+      const put = value.provider.put.bind(value.provider);
+      const verify = value.provider.verify.bind(value.provider);
+      if (seam === 'put')
+        value.provider.put = (_path, source, signal?: AbortSignal) => {
+          source.destroy();
+          return stall(signal);
+        };
+      else value.provider.verify = (_path, signal?: AbortSignal) => stall(signal);
+      try {
+        const running = value.service.run(controller.signal);
+        await started;
+        controller.abort();
+        assert.deepEqual(await running, { uploaded: 0, failed: 0 });
+        assert.equal(value.repository.objects(value.photoId)[0]?.dirty, true);
+        assert.notEqual(value.repository.objects(value.photoId)[0]?.status, 'error');
+        assert.deepEqual(value.audits, []);
+        assert.equal(value.blobs.has(value.albumId, value.blobRef, 'original'), true);
+        value.provider.put = put;
+        value.provider.verify = verify;
+        assert.deepEqual(await value.service.run(), { uploaded: 1, failed: 0 });
+      } finally {
+        value.db.close();
+        rmSync(value.root, { recursive: true, force: true });
+      }
+    });
+  }
+
   test('uploads only ciphertext under opaque paths and emits redacted audit records', async () => {
     const value = await seed();
     const result = await value.service.run();

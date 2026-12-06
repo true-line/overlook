@@ -168,6 +168,7 @@ export interface StorageProvider {
 
   /** Verify-after-upload per ADR-0007: the provider-side checksum (sha256
    * hex) and size for `path`. Adapters without a checksum call MUST
-   * implement this by re-download-and-hash — never skip. */
+   * implement this by re-download-and-hash — never skip. Cancellation is
+   * advisory where an adapter cannot interrupt IO; callers must fence late results. */
   verify(path: string, signal?: AbortSignal): Promise<{ sha256: string; bytes: number }>;
 }

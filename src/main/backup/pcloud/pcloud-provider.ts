@@ -519,8 +519,9 @@ export class PCloudProvider implements StorageProvider {
     return { usedBytes, totalBytes };
   }
 
-  async verify(path: string): Promise<{ sha256: string; bytes: number }> {
-    const data = await this.api('checksumfile', { path: this.remotePath(path) });
+  async verify(path: string, signal?: AbortSignal): Promise<{ sha256: string; bytes: number }> {
+    signal?.throwIfAborted();
+    const data = await this.api('checksumfile', { path: this.remotePath(path) }, undefined, signal);
     const metadata = data['metadata'] as PCloudFileMeta | undefined;
     const bytes = typeof metadata?.size === 'number' ? metadata.size : null;
     const sha256 = typeof data['sha256'] === 'string' ? data['sha256'] : null;
@@ -529,10 +530,11 @@ export class PCloudProvider implements StorageProvider {
     }
     // US region reports sha1/md5 only — re-download and hash per the
     // interface contract (never skip verification).
-    const stream = await this.getStream(path);
+    const stream = await this.getStream(path, signal);
     const hash = createHash('sha256');
     let counted = 0;
     for await (const chunk of stream) {
+      signal?.throwIfAborted();
       const piece = chunk as Buffer;
       hash.update(piece);
       counted += piece.length;
