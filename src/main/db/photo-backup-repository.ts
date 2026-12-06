@@ -160,7 +160,8 @@ export function restoreManifest(
           version: entry?.version ?? key?.version ?? 1,
           fingerprint: entry?.fingerprint ?? null,
           label: entry?.label ?? null,
-          origin: entry?.origin ?? key?.origin ?? 'local',
+          origin:
+            key?.origin === 'received' || key?.status === 'held' ? (key.origin ?? 'received') : (entry?.origin ?? key?.origin ?? 'local'),
           present: key === undefined ? 0 : 1,
         },
       );

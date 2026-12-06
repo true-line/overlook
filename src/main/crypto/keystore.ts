@@ -399,6 +399,54 @@ export class KeyStore {
     return this.createKey();
   }
 
+  /** Sync & Open receives decryption custody, never the source's nonce
+   * allocator. Publish the held records and fresh write key atomically. */
+  forkForSync(): EnvelopeKey {
+    const previous = this.records;
+    const priorIds = new Set(previous.map((record) => record.id));
+    const priorNonces = new Map(this.nextNonceByKey);
+    this.records = previous.map(({ nonceHighWater: _nonce, ...record }) => ({
+      ...record,
+      status: 'held' as const,
+      origin: 'received' as const,
+    }));
+    this.nextNonceByKey.clear();
+    try {
+      return this.createKey();
+    } catch (error) {
+      for (const [id, bytes] of this.keys)
+        if (!priorIds.has(id)) {
+          bytes.fill(0);
+          this.keys.delete(id);
+        }
+      this.records = previous;
+      this.nextNonceByKey.clear();
+      for (const [id, nonce] of priorNonces) this.nextNonceByKey.set(id, nonce);
+      throw error;
+    }
+  }
+
+  /** Migrate an older synced copy after main establishes which inactive key
+   * references belonged to its source. The local active key is never demoted. */
+  holdReceivedKeys(references: ReadonlySet<string>): void {
+    const before = this.records;
+    const updated = before.map((record) => {
+      if (record.keyRef === undefined || !references.has(record.keyRef) || record.status === 'active' || !hasSealingAuthority(record))
+        return record;
+      const { nonceHighWater: _nonce, ...facts } = record;
+      return { ...facts, status: 'held' as const, origin: 'received' as const };
+    });
+    if (updated.every((record, index) => record === before[index])) return;
+    this.records = updated;
+    try {
+      this.persist();
+    } catch (error) {
+      this.records = before;
+      throw error;
+    }
+    for (const record of updated) if (!hasSealingAuthority(record)) this.nextNonceByKey.delete(record.id);
+  }
+
   /** Metadata for the Inspector's "KEY #N" row and the keyring registry. */
   listKeys(): readonly KeyDisplay[] {
     return this.records.map(({ wrappedKey: _wrapped, nonceHighWater: _nonce, ...display }) => display);

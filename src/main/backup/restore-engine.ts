@@ -749,7 +749,8 @@ export class RestoreEngine {
         if (recoveredActive === undefined) throw new RestoreError('corrupt', 'recovery bootstrap has no active key');
         const activeId = recovered.currentKey().id;
         if (activeId === recoveredActive.id) {
-          recovered.rotate();
+          if (request.syncLibraryId !== undefined) recovered.forkForSync();
+          else recovered.rotate();
         } else {
           const expectedRotatedId = Math.max(...discovery.bootstrap.keys.map((key) => key.id)) + 1;
           if (activeId !== expectedRotatedId) {
