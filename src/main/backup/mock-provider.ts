@@ -1,6 +1,6 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
-import { mkdir, readdir, rm, stat } from 'node:fs/promises';
+import { copyFile, link, mkdir, readdir, rm, stat } from 'node:fs/promises';
 import { dirname, join, relative, sep } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import type { Readable } from 'node:stream';
@@ -47,7 +47,7 @@ export class MockProvider implements StorageProvider {
   } as const;
   private readonly rootDir: string;
   private readonly totalBytes: number;
-  private readonly libraryId: string;
+  readonly libraryId: string;
   private account: ProviderAccountIdentity | null;
   private connected = true;
 
@@ -125,6 +125,29 @@ export class MockProvider implements StorageProvider {
       throw new ProviderError('quota exceeded', 'quota');
     }
     return { bytes: written };
+  }
+
+  async copyIfAbsent(source: string, destination: string, signal?: AbortSignal): Promise<boolean> {
+    this.assertAuth();
+    signal?.throwIfAborted();
+    const target = this.resolve(destination);
+    const from = this.resolve(source);
+    await mkdir(dirname(target), { recursive: true });
+    const staging = `${target}.copy-${randomUUID()}`;
+    try {
+      // A prepared independent inode prevents readers seeing a partial copy;
+      // link is the atomic no-overwrite boundary, not an existence precheck.
+      await copyFile(from, staging);
+      signal?.throwIfAborted();
+      await link(staging, target);
+      signal?.throwIfAborted();
+      return true;
+    } catch (error) {
+      if (error instanceof Error && 'code' in error && error.code === 'EEXIST') return false;
+      throw error;
+    } finally {
+      await rm(staging, { force: true });
+    }
   }
 
   async getStream(path: string, signal?: AbortSignal): Promise<Readable> {
@@ -218,6 +241,10 @@ export class FaultInjectingProvider implements StorageProvider {
     return this.inner.listLibraries(signal);
   }
 
+  get libraryId(): string | undefined {
+    return this.inner.libraryId;
+  }
+
   forLibrary(libraryId: string): StorageProvider {
     const scoped = new FaultInjectingProvider(this.inner.forLibrary(libraryId));
     for (const fault of this.faults) scoped.arm(fault);
@@ -254,6 +281,16 @@ export class FaultInjectingProvider implements StorageProvider {
       throw new ProviderError('injected upload failure', 'transient', 'provider', true);
     }
     return this.inner.put(path, bytes);
+  }
+
+  get copyIfAbsent(): StorageProvider['copyIfAbsent'] {
+    const copy = this.inner.copyIfAbsent;
+    if (copy === undefined) return undefined;
+    return (source, destination, signal) => {
+      if (this.faults.has('auth-expired')) return Promise.reject(new ProviderError('auth token expired', 'auth', 'provider', true));
+      if (this.faults.has('put')) return Promise.reject(new ProviderError('injected upload failure', 'transient', 'provider', true));
+      return copy.call(this.inner, source, destination, signal);
+    };
   }
 
   async getStream(path: string, signal?: AbortSignal): Promise<Readable> {

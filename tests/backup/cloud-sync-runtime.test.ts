@@ -1,0 +1,179 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Readable } from 'node:stream';
+import { buffer } from 'node:stream/consumers';
+import { test, type TestContext } from 'node:test';
+import { CloudSyncRuntime } from '../../src/main/backup/cloud-sync-runtime.js';
+import { CloudObjectStore } from '../../src/main/backup/cloud-object-store.js';
+import { MockProvider } from '../../src/main/backup/mock-provider.js';
+import { createTrackedBackupRunner } from '../../src/main/backup/backup-run-lifecycle.js';
+import { channels, events } from '../../src/shared/ipc/channels.js';
+import type { BackupRunResult } from '../../src/main/backup/backup-engine.js';
+import { ID } from './cloud-catalog-fixture.js';
+
+function setup(t: TestContext) {
+  const root = mkdtempSync(join(tmpdir(), 'overlook-cloud-runtime-'));
+  const provider = new MockProvider({ rootDir: root, libraryId: ID, accountIdentity: { accountId: 'a', accountLabel: 'Synthetic' } });
+  let account = 'a';
+  const received: Array<{ account: string; logical: string }> = [];
+  const interactive: boolean[] = [];
+  const contexts: string[] = [];
+  let versioned = false;
+  const runtime = new CloudSyncRuntime({
+    libraryId: ID,
+    admit: () => undefined,
+    accountId: () => account,
+    createContext: async (raw, signal, uploadSignal, admit) => {
+      const identity = await raw.accountIdentity(signal);
+      contexts.push(identity.accountId);
+      const objects = new CloudObjectStore({
+        provider: raw,
+        objects: {},
+        signal: uploadSignal,
+        save: () => undefined,
+        saveBinding: (logical) => {
+          admit();
+          received.push({ account: identity.accountId, logical });
+        },
+      });
+      return {
+        accountId: identity.accountId,
+        objects,
+        versioned: () => versioned,
+        remove: () => Promise.resolve(),
+        coordinator: {
+          beforeRun: (manual: boolean) => {
+            interactive.push(manual);
+            return Promise.resolve('conflict' as const);
+          },
+          publish: () => Promise.resolve(),
+        },
+      };
+    },
+  });
+  t.after(async () => {
+    await runtime.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+  return {
+    provider,
+    runtime,
+    view: runtime.wrap(provider),
+    received,
+    contexts,
+    interactive,
+    selectAccount: (value: string) => {
+      account = value;
+      provider.setAccountIdentity({ accountId: value, accountLabel: 'Synthetic' });
+    },
+    versioned: () => {
+      versioned = true;
+    },
+  };
+}
+function gate() {
+  let resolve = (): void => {
+    throw new Error('not ready');
+  };
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+test('cloud runtime stages data without overwriting legacy bytes and does not invent a public copy capability', async (t) => {
+  const w = setup(t);
+  const logical = 'blobs/aa/original';
+  await w.provider.put(logical, Readable.from(['legacy ciphertext']));
+  assert.equal((await buffer(await w.view.getStream(logical))).toString(), 'legacy ciphertext');
+  await w.view.put(logical, Readable.from(['new immutable ciphertext']));
+  assert.equal((await buffer(await w.view.getStream(logical))).toString(), 'new immutable ciphertext');
+  assert.equal((await buffer(await w.provider.getStream(logical))).toString(), 'legacy ciphertext');
+  assert.equal(w.view.copyIfAbsent, undefined);
+  await assert.rejects(w.view.put('recovery/bootstrap.ovrb', Readable.from(['cannot bypass main'])), /versioned/u);
+  assert.equal(await w.runtime.hooks(() => 'mock').beforeRun(false), 'conflict');
+  assert.deepEqual(w.interactive, [false]);
+  w.versioned();
+  await assert.rejects(w.view.getStream('blobs/aa/missing'), /absent/u);
+});
+
+test('closing a cloud runtime cancels callers, ignores late upload acknowledgement, and preserves completed legacy data', async (t) => {
+  const w = setup(t);
+  const logical = 'blobs/aa/original';
+  await w.provider.put(logical, Readable.from(['legacy']));
+  const entered = gate();
+  const release = gate();
+  const settled = gate();
+  const put = w.provider.put.bind(w.provider);
+  w.provider.put = async (path, source) => {
+    const bytes = await buffer(source);
+    entered.resolve();
+    await release.promise;
+    try {
+      return await put(path, Readable.from([bytes]));
+    } finally {
+      settled.resolve();
+    }
+  };
+  const pending = w.view.put(logical, Readable.from(['late upload']));
+  await entered.promise;
+  await w.runtime.close();
+  await assert.rejects(pending, /abort/u);
+  release.resolve();
+  await settled.promise;
+  assert.deepEqual(w.received, []);
+  assert.equal((await buffer(await w.provider.getStream(logical))).toString(), 'legacy');
+  await assert.rejects(w.view.getStream(logical), /abort/u);
+});
+
+test('a deliberate account change constructs isolated context and never reuses the previous account bindings', async (t) => {
+  const w = setup(t);
+  await w.view.put('blobs/aa/first', Readable.from(['account a bytes']));
+  w.selectAccount('b');
+  await w.view.put('blobs/bb/second', Readable.from(['account b bytes']));
+  assert.deepEqual(w.contexts, ['a', 'b']);
+  assert.deepEqual(w.received, [
+    { account: 'a', logical: 'blobs/aa/first' },
+    { account: 'b', logical: 'blobs/bb/second' },
+  ]);
+});
+
+test('tracked automatic backup reports conflict distinctly and keeps the existing typed IPC contract', async () => {
+  const result: BackupRunResult = {
+    uploaded: 0,
+    failed: 0,
+    manifestUploaded: false,
+    skipped: 'cloud-conflict',
+    blockedRemoteOnly: 0,
+    integrity: { checked: 0, repaired: 0, unrecoverable: 0, recoveryRepaired: false, failed: false },
+  };
+  const controllers = new Set<AbortController>();
+  const runs = new Set<Promise<BackupRunResult>>();
+  const work: number[] = [];
+  const manual: Array<boolean | undefined> = [];
+  const completed: unknown[] = [];
+  const run = createTrackedBackupRunner({
+    engine: {
+      run: (_signal, interactive) => {
+        manual.push(interactive);
+        return Promise.resolve(result);
+      },
+    },
+    controllers,
+    runs,
+    workChanged: (delta) => work.push(delta),
+    completed: (payload) => completed.push(events.backupCompleted.payload.parse(payload)),
+  });
+  assert.equal((await run(true)).skipped, 'cloud-conflict');
+  assert.deepEqual(manual, [false]);
+  assert.deepEqual(work, [1, -1]);
+  assert.equal(controllers.size, 0);
+  assert.equal(runs.size, 0);
+  assert.equal(events.backupCompleted.payload.parse(completed[0]).cloudConflict, true);
+  assert.equal(
+    channels.backupRun.response.parse({ uploaded: 0, failed: 0, skipped: 'cloud-conflict', integrity: result.integrity }).skipped,
+    'cloud-conflict',
+  );
+});

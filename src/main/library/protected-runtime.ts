@@ -62,12 +62,14 @@ export class ProtectedRuntime {
   readonly workflow: ProtectedWorkflowService;
   private readonly authorities = new ProtectedAlbumAuthorityRegistry();
   private readonly blobs: ProtectedBlobStore;
+  private readonly blobsReady: Promise<void>;
   private mediaService: ProtectedMediaService | undefined;
   private exportFacade: DrainableProtectedExportFacade | undefined;
 
   constructor(private readonly options: ProtectedRuntimeOptions) {
     this.blobs = new ProtectedBlobStore(options.dataDir);
     const blobsReady = this.blobs.init();
+    this.blobsReady = blobsReady;
     const photos = new ProtectedPhotoMigrationRepository(options.db);
     const ordinaryPhotos = new PhotosRepository(options.db);
     const albumRecords = new ProtectedAlbumRepository(options.db, options.libraryId);
@@ -109,6 +111,23 @@ export class ProtectedRuntime {
       ordinaryChanged: options.ordinaryChanged,
     });
     void blobsReady.then(() => this.migrations.repairStartup()).catch(options.repairFailure);
+  }
+
+  /** Opaque ciphertext custody only; synchronization cannot unlock albums. */
+  cloudSyncBinding(): Pick<ProtectedBlobStore, 'has' | 'restoreEncrypted' | 'ciphertextInfo'> & {
+    readonly ready: Promise<void>;
+    readonly revoke: () => Promise<void>;
+  } {
+    return {
+      ready: this.blobsReady,
+      has: (albumId, blobRef, kind) => this.blobs.has(albumId, blobRef, kind),
+      restoreEncrypted: (input) => this.blobs.restoreEncrypted(input),
+      ciphertextInfo: (albumId, blobRef, kind) => this.blobs.ciphertextInfo(albumId, blobRef, kind),
+      revoke: async () => {
+        this.cancel();
+        await this.drain();
+      },
+    };
   }
 
   backupBinding(provider: StorageProvider, audit: (line: string) => void): NonNullable<BackupEngineDeps['protectedBackup']> {

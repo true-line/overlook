@@ -1,3 +1,4 @@
+import { initializeCloudSourceSettings } from '../backup/cloud-source-migration.js';
 import { renameSync } from 'node:fs';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import path from 'node:path';
@@ -170,6 +171,7 @@ export class CloudLibraryRuntime {
         throw new RestoreError('corrupt', 'The synced library is incomplete or its identity is invalid.');
       }
       recordCloudBackupSource(targetDir, request.providerId);
+      initializeCloudSourceSettings(targetDir, request.providerId);
       installedParent = await mkdtemp(path.join(this.options.root, 'cloud-'));
       this.requireSyncAllowed(job);
       const installedPath = ensureLibraryDocumentPath(path.join(installedParent, name));

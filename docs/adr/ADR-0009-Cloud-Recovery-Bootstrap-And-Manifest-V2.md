@@ -231,3 +231,9 @@ monotonic freshness.
   and retained fallback ordering.
 - `tests/backup/restore-engine.test.ts`: exactly-once v1 staging rotation before
   restored writes and v2 no-rotation behavior.
+
+## Amendment: synchronized pCloud recovery
+
+For cloud-library sync, read [ADR-0036 § Immutable, conditional publication](./ADR-0036-Conflict-Safe-Cloud-Library-Sync.md#immutable-conditional-publication).
+That recovery bundle binds each committed manifest to its own wrapped-key set;
+the legacy bootstrap remains the recovery source for ordinary older backups.

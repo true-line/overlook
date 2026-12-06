@@ -28,6 +28,9 @@ export function createActiveProvider(options: ActiveProviderOptions): StoragePro
     get id() {
       return delegate().id;
     },
+    get libraryId() {
+      return delegate().libraryId;
+    },
     get label() {
       return delegate().label;
     },
@@ -39,6 +42,10 @@ export function createActiveProvider(options: ActiveProviderOptions): StoragePro
     authState: () => delegate().authState(),
     accountIdentity: (signal) => delegate().accountIdentity(signal),
     put: (path, bytes) => delegate().put(path, bytes),
+    get copyIfAbsent() {
+      const provider = delegate();
+      return provider.copyIfAbsent?.bind(provider);
+    },
     getStream: (path, signal) => delegate().getStream(path, signal),
     probe: (path, signal) => delegate().probe(path, signal),
     list: (prefix, signal) => delegate().list(prefix, signal),

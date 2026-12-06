@@ -1,3 +1,4 @@
+import { migrateCloudSyncState } from '../backup/cloud-sync-state.js';
 import { migrateRetainedPhotoKeys } from './retained-photo-keys.js';
 import { migrateRestoredExclusion } from './restored-exclusion-migration.js';
 import { migrateProtectedSidecarCustody } from './protected-sidecar-migration.js';
@@ -78,4 +79,5 @@ export const COLLECTION_MIGRATIONS: readonly {
   { version: 52, name: 'embedding-eligibility-index', up: migrateEmbeddingEligibilityIndex },
   { version: 53, name: 'shared-unprotect-custody', up: migrateSharedUnprotectCustody },
   { version: 54, name: 'command-path-expiry-indexes', up: migrateCommandPathExpiryIndexes },
+  { version: 55, name: 'cloud-sync-state', up: migrateCloudSyncState },
 ];

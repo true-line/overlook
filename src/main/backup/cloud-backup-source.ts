@@ -33,6 +33,7 @@ export function protectCloudBackupSource(provider: StorageProvider, sourceId: st
   return {
     ...forward,
     put: refuse,
+    copyIfAbsent: provider.copyIfAbsent === undefined ? undefined : refuse,
     delete: refuse,
     forLibrary: (id) => {
       const scoped = provider.forLibrary(id);

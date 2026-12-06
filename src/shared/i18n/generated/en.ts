@@ -91,6 +91,8 @@ export const en = {
   "appLock.anchorPolicy.usability.note": "After a valid password or Touch ID, Overlook will repair this Mac’s missing or changed local credential anchor. Malformed credential records still fail closed.",
   "appLock.anchorPolicy.usability.title": "Use automatic anchor repair",
   "appLock.password": "App password",
+  "backup.cloudChangesNeedReview": "Cloud changes need review before syncing",
+  "backup.indexPending": "Backup index pending — will retry",
   "commands.album.delete": "Delete album…",
   "commands.album.disclosure": "Disclosure…",
   "commands.album.duplicate": "Duplicate",

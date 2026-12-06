@@ -43,6 +43,7 @@ decision gets a new ADR that links back to the one it replaces.
 | [ADR-0033](./ADR-0033-Backup-Coverage-Exceptions-And-Local-Only-Custody.md)                  | Backup Coverage & Local-Only Custody | Accepted |
 | [ADR-0034](./ADR-0034-On-Device-Face-Grouping-And-Biometric-Derived-Data.md)                 | On-Device Face Grouping              | Accepted |
 | [ADR-0035](./ADR-0035-Same-Mac-Master-Key-Backup.md)                                         | Same-Mac Master-Key Backup           | Accepted |
+| [ADR-0036](./ADR-0036-Conflict-Safe-Cloud-Library-Sync.md)                                   | Conflict-Safe Cloud Library Sync     | Accepted |
 
 ## Template
 

@@ -225,7 +225,7 @@ export class PCloudProvider implements StorageProvider {
   private readonly spoolThresholdBytes: number;
   /** createfolderifnotexists is one round-trip per ancestor — remember what
    * exists so steady-state puts pay zero extra calls. */
-  private readonly knownFolders = new Set<string>();
+  private readonly knownFolders = new Map<string, Set<string>>();
 
   constructor(options: PCloudProviderOptions) {
     this.options = options;
@@ -235,6 +235,10 @@ export class PCloudProvider implements StorageProvider {
     this.root = `/${rootName}/${options.libraryId}`;
     this.fetchImpl = options.fetchImpl ?? fetch;
     this.spoolThresholdBytes = options.spoolThresholdBytes ?? DEFAULT_SPOOL_THRESHOLD_BYTES;
+  }
+
+  get libraryId(): string {
+    return this.options.libraryId;
   }
 
   async listLibraries(signal?: AbortSignal): Promise<readonly string[]> {
@@ -309,8 +313,9 @@ export class PCloudProvider implements StorageProvider {
     params: Record<string, string>,
     file?: PreparedUpload,
     signal?: AbortSignal,
+    boundAuth?: PCloudAuthRecord,
   ): Promise<Record<string, unknown>> {
-    const record = this.record();
+    const record = boundAuth ?? this.record();
     let init: RequestInit & { duplex?: 'half' };
     if (file === undefined) {
       init = {
@@ -350,6 +355,7 @@ export class PCloudProvider implements StorageProvider {
     }
     const data = (await response.json()) as Record<string, unknown>;
     const result = typeof data['result'] === 'number' ? data['result'] : Number.NaN;
+    if (result === 2004 && method === 'copyfile' && params['noover'] === '1') return data;
     if (result !== 0) {
       const detail = typeof data['error'] === 'string' ? data['error'] : `result ${String(result)}`;
       throw new ProviderError(redactTokens(`pCloud ${method} failed: ${detail}`), kindForResult(result));
@@ -363,8 +369,19 @@ export class PCloudProvider implements StorageProvider {
     return `${this.root}/${path}`;
   }
 
-  private async ensureFolder(remoteFolder: string): Promise<void> {
-    if (this.knownFolders.has(remoteFolder)) {
+  private async ensureFolder(remoteFolder: string, signal?: AbortSignal, boundAuth?: PCloudAuthRecord): Promise<void> {
+    const record = boundAuth ?? this.record();
+    const authority = createHash('sha256').update(record.apiHost).update(record.accessToken).digest('hex');
+    let known = this.knownFolders.get(authority);
+    if (known === undefined) {
+      known = new Set();
+      this.knownFolders.set(authority, known);
+      if (this.knownFolders.size > 4) {
+        const oldest = this.knownFolders.keys().next().value;
+        if (oldest !== undefined) this.knownFolders.delete(oldest);
+      }
+    }
+    if (known.has(remoteFolder)) {
       return;
     }
     // Ancestors first — createfolderifnotexists does not create parents.
@@ -372,24 +389,26 @@ export class PCloudProvider implements StorageProvider {
     let current = '';
     for (const segment of segments) {
       current = `${current}/${segment}`;
-      if (this.knownFolders.has(current)) {
+      if (known.has(current)) {
         continue;
       }
-      await this.api('createfolderifnotexists', { path: current });
-      this.knownFolders.add(current);
+      signal?.throwIfAborted();
+      await this.api('createfolderifnotexists', { path: current }, undefined, signal, record);
+      known.add(current);
     }
   }
 
   async put(path: string, bytes: Readable): Promise<{ bytes: number }> {
-    const { folder, filename, upload } = await prepareProviderMutation(async () => {
+    const { folder, filename, upload, record } = await prepareProviderMutation(async () => {
       try {
+        const record = this.record();
         const remote = this.remotePath(path);
         const lastSlash = remote.lastIndexOf('/');
         const folder = remote.slice(0, lastSlash);
         const filename = remote.slice(lastSlash + 1);
-        await this.ensureFolder(folder);
+        await this.ensureFolder(folder, undefined, record);
         const upload = await prepareBoundedUpload(filename, bytes, this.spoolThresholdBytes, this.options.spoolDir ?? tmpdir());
-        return { folder, filename, upload };
+        return { folder, filename, upload, record };
       } catch (error) {
         bytes.destroy();
         throw error;
@@ -398,7 +417,7 @@ export class PCloudProvider implements StorageProvider {
     try {
       // nopartial: pCloud must never publish a half-received file — the verify
       // step would then fail the whole batch instead of retrying one blob.
-      const data = await this.api('uploadfile', { path: folder, filename, nopartial: '1' }, upload);
+      const data = await this.api('uploadfile', { path: folder, filename, nopartial: '1' }, upload, undefined, record);
       const metadata = Array.isArray(data['metadata']) ? (data['metadata'] as PCloudFileMeta[]) : [];
       const size = metadata[0]?.size;
       if (typeof size !== 'number') {
@@ -408,6 +427,17 @@ export class PCloudProvider implements StorageProvider {
     } finally {
       await upload.cleanup();
     }
+  }
+
+  async copyIfAbsent(source: string, destination: string, signal?: AbortSignal): Promise<boolean> {
+    signal?.throwIfAborted();
+    const from = this.remotePath(source);
+    const to = this.remotePath(destination);
+    const record = this.record();
+    await this.ensureFolder(to.slice(0, to.lastIndexOf('/')), signal, record);
+    signal?.throwIfAborted();
+    const result = await this.api('copyfile', { path: from, topath: to, noover: '1' }, undefined, signal, record);
+    return result['result'] === 0;
   }
 
   async getStream(path: string, signal?: AbortSignal): Promise<Readable> {

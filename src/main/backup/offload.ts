@@ -88,6 +88,7 @@ export class RehydrateError extends Error {
 }
 
 export interface OffloadDeps {
+  readonly beforeOffload?: () => Promise<void>;
   readonly provider: StorageProvider;
   /** Settings/provider-registry truth. The active-provider facade has a
    * fallback target while disconnected, so authState alone is insufficient. */
@@ -149,6 +150,7 @@ export class OffloadService {
   /** Evicts verified-synced originals; anything else is reported with an
    * exact reason, never silently forced. Thumbs stay browsable offline. */
   async offload(photoIds: readonly string[]): Promise<OffloadSummary> {
+    await this.deps.beforeOffload?.();
     const providerState = await this.providerState();
     let offloaded = 0;
     let skipped = 0;

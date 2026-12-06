@@ -120,6 +120,8 @@ export interface StorageProvider {
   readonly id: ProviderId;
   /** Human label for settings and restore surfaces. */
   readonly label: string;
+  /** Scoped remote identity, when the adapter exposes it for versioned recovery. */
+  readonly libraryId?: string | undefined;
   /** UI and policy truth; adapters state limits explicitly. */
   readonly capabilities: ProviderCapabilities;
 
@@ -138,6 +140,11 @@ export interface StorageProvider {
   /** Uploads `plaintext` (already-encrypted envelope bytes) to `path`,
    * replacing any existing entry. Resolves the provider's recorded size. */
   put(path: string, bytes: Readable): Promise<{ bytes: number }>;
+
+  /** Atomic create-if-absent from a prepared provider object. False means the
+   * destination already exists; it MUST NOT replace that object. An exception
+   * or cancellation can have an unknown outcome. Absent = no such capability. */
+  readonly copyIfAbsent?: ((source: string, destination: string, signal?: AbortSignal) => Promise<boolean>) | undefined;
 
   getStream(path: string, signal?: AbortSignal): Promise<Readable>;
 

@@ -158,5 +158,7 @@ test('cloud sync opens only complete copies and keeps failures retryable (#1521)
   const synced = protectCloudBackupSource(world.provider, LIBRARY_ID).forLibrary(LIBRARY_ID);
   await assert.rejects(put(synced, 'manifest/gen-3.ovlk', Buffer.from('older catalog')), /read-only/u);
   await assert.rejects(synced.delete(newerManifest), /read-only/u);
+  assert.ok(synced.copyIfAbsent);
+  await assert.rejects(synced.copyIfAbsent(newerManifest, 'manifest/gen-3.ovlk'), /read-only/u);
   assert.deepEqual(await buffer(await synced.getStream(newerManifest)), newerCatalog);
 });

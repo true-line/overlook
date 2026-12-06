@@ -32,7 +32,13 @@ type Script = Record<string, (params: Map<string, string>, call: ApiCall) => unk
 
 /** A fetch stub speaking pCloud's envelope: routes API methods through the
  * script, serves download hosts from `downloads`. */
-function world(script: Script, downloads: Record<string, string | number> = {}, spoolThresholdBytes?: number, spoolDir?: string) {
+function world(
+  script: Script,
+  downloads: Record<string, string | number> = {},
+  spoolThresholdBytes?: number,
+  spoolDir?: string,
+  auth: () => PCloudAuthRecord | null = () => RECORD,
+) {
   const calls: ApiCall[] = [];
   const route = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
     const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url);
@@ -83,7 +89,7 @@ function world(script: Script, downloads: Record<string, string | number> = {}, 
   };
   const fetchImpl = ((input: string | URL | Request, init?: RequestInit) => route(input, init)) as typeof fetch;
   const provider = new PCloudProvider({
-    auth: () => RECORD,
+    auth,
     libraryId: 'lib1',
     fetchImpl,
     ...(spoolThresholdBytes === undefined ? {} : { spoolThresholdBytes }),
@@ -415,4 +421,68 @@ describe('pCloud provider adapter (#255)', () => {
       assert.deepEqual(readdirSync(spoolDir), []);
     });
   });
+});
+
+for (const result of [0, 2004]) {
+  test(`pCloud conditional copy uses server noover and maps result ${String(result)} without replacement (#1561)`, async () => {
+    const { provider, calls } = world({
+      createfolderifnotexists: () => ok(),
+      copyfile: (params) => {
+        assert.equal(params.get('path'), '/Overlook/lib1/cloud-sync/pending/prepared');
+        assert.equal(params.get('topath'), '/Overlook/lib1/cloud-sync/slots/2');
+        assert.equal(params.get('noover'), '1');
+        return { result };
+      },
+    });
+    assert.equal(await provider.copyIfAbsent('cloud-sync/pending/prepared', 'cloud-sync/slots/2'), result === 0);
+    assert.equal(calls.filter((call) => call.method === 'copyfile').length, 1);
+    assert.equal(
+      calls.some((call) => call.method === 'uploadfile' || call.method === 'deletefile'),
+      false,
+    );
+  });
+}
+
+test('pCloud conditional copy validates both paths and sends no request after cancellation (#1561)', async () => {
+  const { provider, calls } = world({});
+  const controller = new AbortController();
+  controller.abort();
+  await assert.rejects(provider.copyIfAbsent('pending/source', 'slots/2', controller.signal), { name: 'AbortError' });
+  await assert.rejects(provider.copyIfAbsent('../other/source', 'slots/2'), ProviderError);
+  await assert.rejects(provider.copyIfAbsent('pending/source', '../other/2'), ProviderError);
+  assert.equal(calls.length, 0);
+});
+
+test('prepared pCloud writes keep their original credential when a connection changes mid-preparation', async () => {
+  for (const operation of ['upload', 'copy']) {
+    let record = RECORD;
+    let expected = RECORD.accessToken;
+    const w = world(
+      {
+        createfolderifnotexists: (params) => {
+          assert.equal(params.get('access_token'), expected);
+          record = { ...RECORD, accessToken: 'synthetic-second-account' };
+          return { result: 0 };
+        },
+        uploadfile: (params, call) => {
+          assert.equal(params.get('access_token'), expected);
+          return { result: 0, metadata: [{ size: call.fileBytes?.length ?? 0 }] };
+        },
+        copyfile: (params) => {
+          assert.equal(params.get('access_token'), expected);
+          return { result: 0 };
+        },
+      },
+      {},
+      undefined,
+      undefined,
+      () => record,
+    );
+    if (operation === 'upload') await w.provider.put('cloud-sync/prepared', Readable.from(['synthetic ciphertext']));
+    else assert.equal(await w.provider.copyIfAbsent('cloud-sync/source', 'cloud-sync/target'), true);
+    const first = w.calls.length;
+    expected = record.accessToken;
+    await w.provider.put('cloud-sync/second', Readable.from(['another ciphertext']));
+    assert.ok(w.calls.slice(first).some((call) => call.method === 'createfolderifnotexists'));
+  }
 });

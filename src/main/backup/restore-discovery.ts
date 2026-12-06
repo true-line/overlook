@@ -1,3 +1,6 @@
+import type { CloudHead } from './cloud-publication.js';
+import type { CloudBundle } from './cloud-sync-format.js';
+import { cloudRecoveryVersions } from './cloud-recovery-view.js';
 import { createHash } from 'node:crypto';
 import { addAbortSignal, Readable } from 'node:stream';
 
@@ -16,14 +19,25 @@ const MAX_MANIFEST_BYTES = 64 * 1024 * 1024;
 const MANIFEST_PATH = /^manifest\/gen-(\d+)\.ovlk$/u;
 const CURRENT_DATABASE_SCHEMA = Math.max(...MIGRATIONS.map((migration) => migration.version));
 
+export interface RestoreCandidateContext {
+  readonly provider: StorageProvider;
+  readonly bootstrap: RecoveryBootstrap;
+  readonly resolveKey: KeyResolver;
+  readonly cloud?: {
+    readonly head: CloudHead;
+    readonly bundle: CloudBundle;
+  };
+}
 export interface RestoreCandidate {
   readonly path: string;
   readonly generation: number;
   readonly sealedSha256: string;
   readonly manifest: RestorableBackupManifest;
+  readonly context?: RestoreCandidateContext;
 }
 
 export interface RestoreDiscovery {
+  readonly provider: StorageProvider;
   readonly bootstrap: RecoveryBootstrap;
   readonly resolveKey: KeyResolver;
   /** Highest advertised generation, even when its manifest is invalid. */
@@ -157,10 +171,9 @@ async function openCandidate(
   };
 }
 
-export async function discoverRestore(provider: StorageProvider, masterKey: Buffer, signal?: AbortSignal): Promise<RestoreDiscovery> {
+export async function discoverLegacyRestore(provider: StorageProvider, masterKey: Buffer, signal?: AbortSignal): Promise<RestoreDiscovery> {
   try {
     assertNotAborted(signal);
-    if ((await provider.authState()) !== 'connected') throw new RestoreError('auth', 'backup provider is not connected');
     const bootstrapBytes = await readLimited(await provider.getStream('recovery/bootstrap.ovrb', signal), MAX_BOOTSTRAP_BYTES, signal);
     let bootstrap: RecoveryBootstrap;
     try {
@@ -198,7 +211,45 @@ export async function discoverRestore(provider: StorageProvider, masterKey: Buff
       }
     }
     if (candidates.length === 0) throw new RestoreError('corrupt', 'no valid restorable manifest generation was found');
-    return { bootstrap, resolveKey, newestGeneration, candidates };
+    return { provider, bootstrap, resolveKey, newestGeneration, candidates };
+  } catch (error) {
+    throw toRestoreError(error);
+  }
+}
+
+export function restoreCandidateDiscovery(discovery: RestoreDiscovery, candidate: RestoreCandidate): RestoreDiscovery {
+  return candidate.context === undefined ? discovery : { ...discovery, ...candidate.context };
+}
+
+export async function discoverRestore(provider: StorageProvider, masterKey: Buffer, signal?: AbortSignal): Promise<RestoreDiscovery> {
+  try {
+    assertNotAborted(signal);
+    if ((await provider.authState()) !== 'connected') throw new RestoreError('auth', 'backup provider is not connected');
+    const cloud = await cloudRecoveryVersions(provider, masterKey, signal);
+    if (cloud === null) return await discoverLegacyRestore(provider, masterKey, signal);
+    const candidates: RestoreCandidate[] = [];
+    let newest: RestoreDiscovery | undefined;
+    for (const version of cloud.versions) {
+      try {
+        const discovery = await discoverLegacyRestore(version.provider, masterKey, signal);
+        newest ??= discovery;
+        for (const candidate of discovery.candidates)
+          candidates.push({
+            ...candidate,
+            context: {
+              provider: discovery.provider,
+              bootstrap: discovery.bootstrap,
+              resolveKey: discovery.resolveKey,
+              cloud: { head: version.head, bundle: version.bundle },
+            },
+          });
+      } catch (error) {
+        const mapped = toRestoreError(error);
+        if (!['corrupt', 'unsupported'].includes(mapped.reason)) throw mapped;
+      }
+    }
+    if (newest === undefined || candidates.length === 0) throw new RestoreError('corrupt', 'No retained cloud manifest could be opened.');
+    return { ...newest, newestGeneration: cloud.newestGeneration, candidates };
   } catch (error) {
     throw toRestoreError(error);
   }

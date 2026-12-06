@@ -1,3 +1,4 @@
+import { recordRestoredCloudBase } from './restore-cloud-base.js';
 import { keyResolverForId } from '../crypto/envelope-key-resolver.js';
 import * as custody from './restore-key-custody.js';
 import { sidecarOwnerOf } from '../../shared/library/sidecar-files.js';
@@ -29,12 +30,14 @@ import { ActivityRepository } from '../activity/activity-repository.js';
 import type { ThumbnailService } from '../import/thumbnail-service.js';
 import { createManifestDebtStore } from './manifest-debt.js';
 import { blobPhotos, coverageTotals } from './backup-manifest-coverage.js';
-import { discoverRestore, type RestoreCandidate, type RestoreDiscovery } from './restore-discovery.js';
+import { discoverRestore, restoreCandidateDiscovery, type RestoreCandidate, type RestoreDiscovery } from './restore-discovery.js';
 import {
   activateStagedLibrary,
   assertRestoreAuthorized,
   defaultAvailableBytes,
   loadCheckpoint,
+  checkpointFor,
+  checkpointMatches,
   recoverInterruptedActivation,
   resetStaging,
   restorePaths,
@@ -152,26 +155,6 @@ function missingRemoteError(path: string): RestoreError {
   return new RestoreError('corrupt', `manifest references missing ${path}`);
 }
 
-function checkpointFor(discovery: RestoreDiscovery, candidate: RestoreCandidate): RestoreCheckpoint {
-  return {
-    version: 1,
-    libraryId: discovery.bootstrap.libraryId,
-    manifestPath: candidate.path,
-    sealedManifestSha256: candidate.sealedSha256,
-    completedBlobIds: [],
-    completedThumbnailIds: [],
-    completedProtectedObjectIds: [],
-  };
-}
-
-function checkpointMatches(checkpoint: RestoreCheckpoint, discovery: RestoreDiscovery, candidate: RestoreCandidate): boolean {
-  return (
-    checkpoint.libraryId === discovery.bootstrap.libraryId &&
-    checkpoint.manifestPath === candidate.path &&
-    checkpoint.sealedManifestSha256 === candidate.sealedSha256
-  );
-}
-
 export class RestoreEngine {
   constructor(private readonly deps: RestoreEngineDeps) {}
 
@@ -189,14 +172,15 @@ export class RestoreEngine {
     // Use newest valid candidate — same ordering as run()
     const candidate = discovery.candidates[0];
     if (candidate === undefined) throw new RestoreError('corrupt', 'no manifest generation could be restored');
+    const context = restoreCandidateDiscovery(discovery, candidate);
     const missing: RestoreMissingObject[] = [];
     const fingerprints: string[] = [];
     const ticker = createScanTicker(verifyObjectCount(candidate), (stage, done, total, photoId) => {
       this.emit(stage, done, total, photoId);
     });
-    await this.scanBlobs(discovery, candidate, missing, fingerprints, request.signal, ticker);
-    await this.scanSidecars(discovery, candidate, missing, fingerprints, request.signal, ticker);
-    await this.scanProtected(discovery, candidate, missing, fingerprints, request.signal, ticker);
+    await this.scanBlobs(context, candidate, missing, fingerprints, request.signal, ticker);
+    await this.scanSidecars(context, candidate, missing, fingerprints, request.signal, ticker);
+    await this.scanProtected(context, candidate, missing, fingerprints, request.signal, ticker);
     const missingCount = missing.filter((o) => o.reason === 'not-found').length;
     const corruptCount = missing.filter((o) => o.reason === 'failed-verification').length;
     const verifiedCount = blobPhotos(candidate.manifest.photos).length - missing.filter((o) => o.kind === 'original').length;
@@ -217,7 +201,7 @@ export class RestoreEngine {
   }
 
   private async scanBlobs(
-    _discovery: RestoreDiscovery,
+    discovery: RestoreDiscovery,
     candidate: RestoreCandidate,
     missing: RestoreMissingObject[],
     fingerprints: string[],
@@ -229,14 +213,14 @@ export class RestoreEngine {
     // Excluded records (ADR-0033 §4) promise no blob and are not scanned.
     const carried = blobPhotos(candidate.manifest.photos);
     const listed = await listObjectBytes(
-      this.deps.provider,
+      discovery.provider,
       carried.map((photo) => photo.blobPath),
       signal,
     );
     for (const photo of carried) {
       assertNotAborted(signal);
       try {
-        const bytes = await presentBytes(this.deps.provider, listed, photo.blobPath, signal);
+        const bytes = await presentBytes(discovery.provider, listed, photo.blobPath, signal);
         addPresenceFingerprint(fingerprints, photo.blobPath, bytes);
       } catch (error) {
         if (error instanceof ProviderError && error.kind === 'not-found') {
@@ -265,7 +249,7 @@ export class RestoreEngine {
     for (const sidecar of candidate.manifest.sidecars) {
       assertNotAborted(signal);
       try {
-        const stream = await this.deps.provider.getStream(sidecar.blobPath, signal);
+        const stream = await discovery.provider.getStream(sidecar.blobPath, signal);
         const buf = await buffer(signal === undefined ? stream : addAbortSignal(signal, stream));
         addObjectFingerprint(fingerprints, sidecar.blobPath, buf);
         const decrypt = custody.createCompanionDecryptStream(discovery.resolveKey, sidecar);
@@ -288,7 +272,7 @@ export class RestoreEngine {
   }
 
   private async scanProtected(
-    _discovery: RestoreDiscovery,
+    discovery: RestoreDiscovery,
     candidate: RestoreCandidate,
     missing: RestoreMissingObject[],
     fingerprints: string[],
@@ -302,7 +286,7 @@ export class RestoreEngine {
     for (const entry of entries) {
       assertNotAborted(signal);
       try {
-        const stream = await this.deps.provider.getStream(entry.object.path, signal);
+        const stream = await discovery.provider.getStream(entry.object.path, signal);
         const buf = await buffer(signal === undefined ? stream : addAbortSignal(signal, stream));
         addObjectFingerprint(fingerprints, entry.object.path, buf);
         const h = createHash('sha256').update(buf).digest('hex');
@@ -387,6 +371,7 @@ export class RestoreEngine {
     request: RestoreRequest,
     missing: MissingObjects,
   ): Promise<RestoreRunResult> {
+    discovery = restoreCandidateDiscovery(discovery, candidate);
     const loaded = await loadCheckpoint(paths);
     let checkpoint: RestoreCheckpoint;
     let resumed = false;
@@ -405,7 +390,7 @@ export class RestoreEngine {
     await protectedStore.init();
     checkpoint = await this.restoreBlobs(paths, store, discovery, candidate, checkpoint, missing, request.signal);
     checkpoint = await this.restoreSidecars(paths, store, discovery, candidate, checkpoint, missing, request.signal);
-    checkpoint = await this.restoreProtectedBlobs(paths, protectedStore, candidate, checkpoint, missing, request.signal);
+    checkpoint = await this.restoreProtectedBlobs(paths, protectedStore, discovery, candidate, checkpoint, missing, request.signal);
     const restoreCandidate =
       missing === null ? candidate : { ...candidate, manifest: projectVerifiedManifest(candidate.manifest, missing) };
     if (missing !== null) {
@@ -521,7 +506,7 @@ export class RestoreEngine {
     for (const entry of pending) {
       assertNotAborted(signal);
       try {
-        const remoteStream = await this.deps.provider.getStream(entry.sidecar.blobPath, signal);
+        const remoteStream = await discovery.provider.getStream(entry.sidecar.blobPath, signal);
         await store.restoreSidecar(
           sidecarOwnerOf(entry.sidecar),
           entry.sidecar.hash,
@@ -552,6 +537,7 @@ export class RestoreEngine {
   private async restoreProtectedBlobs(
     paths: RestorePaths,
     store: ProtectedBlobStore,
+    discovery: RestoreDiscovery,
     candidate: RestoreCandidate,
     checkpoint: RestoreCheckpoint,
     missing: MissingObjects,
@@ -589,7 +575,7 @@ export class RestoreEngine {
     for (const entry of pending) {
       assertNotAborted(signal);
       try {
-        const remote = await this.deps.provider.getStream(entry.object.path, signal);
+        const remote = await discovery.provider.getStream(entry.object.path, signal);
         await store.restoreEncrypted({
           albumId: entry.photo.albumId,
           blobRef: entry.photo.blobRef,
@@ -639,7 +625,7 @@ export class RestoreEngine {
     await custody.pruneUnverifiedCompletedBlobs(store, discovery.resolveKey, carried, completed);
     checkpoint = { ...checkpoint, completedBlobIds: [...completed] };
     await saveCheckpoint(paths, checkpoint);
-    const remote = new Map((await this.deps.provider.list('blobs', signal)).map((entry) => [entry.path, entry]));
+    const remote = new Map((await discovery.provider.list('blobs', signal)).map((entry) => [entry.path, entry]));
     const skipped = new Set((missing ?? []).map((item) => item.path));
     const pending = carried.filter((photo) => !completed.has(photo.id) && !skipped.has(photo.blobPath));
     // #969: list() is a size hint only. A listing miss is not NOT FOUND —
@@ -667,7 +653,7 @@ export class RestoreEngine {
           store.hasOriginal(photo.contentHash) &&
           (await store.verifyOriginal(photo.contentHash, discovery.resolveKey, assetOwnerOf(photo)));
         if (!shared) {
-          const remoteStream = await this.deps.provider.getStream(photo.blobPath, signal);
+          const remoteStream = await discovery.provider.getStream(photo.blobPath, signal);
           await store.restoreOriginal(
             photo.contentHash,
             signal === undefined ? remoteStream : addAbortSignal(signal, remoteStream),
@@ -764,7 +750,8 @@ export class RestoreEngine {
         if (recoveredActive === undefined) throw new RestoreError('corrupt', 'recovery bootstrap has no active key');
         const activeId = recovered.currentKey().id;
         if (activeId === recoveredActive.id) {
-          recovered.rotate();
+          if (request.syncLibraryId !== undefined) recovered.forkForSync();
+          else recovered.rotate();
         } else {
           const expectedRotatedId = Math.max(...discovery.bootstrap.keys.map((key) => key.id)) + 1;
           if (activeId !== expectedRotatedId) {
@@ -888,6 +875,7 @@ export class RestoreEngine {
       if (!editRevisionsMatch(db, candidate.manifest)) throw new RestoreError('corrupt', 'restored edit revisions mismatch');
       if (!provenanceMatches(db, candidate.manifest)) throw new RestoreError('corrupt', 'restored provenance mismatch');
       if (!variantFamiliesMatch(db, candidate.manifest)) throw new RestoreError('corrupt', 'restored variant families mismatch');
+      await recordRestoredCloudBase(db, candidate, discovery);
     } finally {
       db.close();
     }
