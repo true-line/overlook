@@ -1,3 +1,5 @@
+import { assertCloudPendingObjects } from './cloud-staging.js';
+import { assertCloudCleanupDebt, readCloudCleanupReceipt } from './cloud-cleanup-debt.js';
 import { randomBytes } from 'node:crypto';
 import { assertCloudFrontiers, assertCloudObjectReferences } from './cloud-frontiers.js';
 import type { CloudStagingEntry } from './cloud-object-store.js';
@@ -15,6 +17,7 @@ import {
   readCloudBytes,
   sealCloudRecord,
   type CloudBundle,
+  type CloudPendingObject,
   type CloudReceipt,
 } from './cloud-sync-format.js';
 
@@ -52,6 +55,7 @@ export class CloudPublication {
       readonly accountId: string;
       readonly masterKey: () => Buffer;
       readonly ownedStaging?: () => Readonly<Record<string, CloudStagingEntry>>;
+      readonly pendingStaging?: () => readonly CloudPendingObject[];
       readonly checkpoint?: () => CloudVersionRef | null;
       /** Encrypted local journal: save before conditional publication, clear
        * only after the acknowledged slot is reconciled. */
@@ -191,7 +195,22 @@ export class CloudPublication {
       throw new ProviderError('Prepared cloud version has a stale parent.', 'corrupt');
     const previous = parent === null ? null : { head: parent, bundle: await this.bundle(parent, signal) };
     assertCloudFrontiers(bundle, previous);
+    await assertCloudCleanupDebt(bundle, previous, (ref) => readCloudCleanupReceipt(this.options, ref, 'complete', signal));
     assertCloudObjectReferences(bundle.objects, previous?.bundle.objects ?? {}, this.options.ownedStaging?.() ?? {});
+    const previousOwnRef = previous?.bundle.devices[bundle.writerId];
+    const previousOwn =
+      previous?.bundle.writerId === bundle.writerId
+        ? previous.bundle
+        : previousOwnRef === undefined
+          ? null
+          : await this.bundle(await this.version(previousOwnRef, signal), signal);
+    await assertCloudPendingObjects(
+      { ...this.options, admit: () => signal?.throwIfAborted() },
+      bundle,
+      previousOwn?.pendingObjects ?? [],
+      this.options.pendingStaging?.() ?? [],
+      signal,
+    );
     const token = randomBytes(16).toString('hex');
     const bundlePath = `cloud-sync/bundles/${token}.ovcb`;
     const source = `cloud-sync/pending/${token}.ovcr`;

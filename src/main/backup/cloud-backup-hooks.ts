@@ -1,0 +1,22 @@
+import type { BackupManifestV16 } from './backup-manifest.js';
+
+export interface CloudBackupHooks {
+  readonly active: () => boolean;
+  readonly collect?: (signal?: AbortSignal) => Promise<void>;
+  readonly beforeRun: (interactive: boolean, signal?: AbortSignal) => Promise<'ready' | 'conflict'>;
+  readonly publish: (manifest: BackupManifestV16, signal: AbortSignal) => Promise<void>;
+}
+
+/** Collection failure leaves durable debt; it does not undo a committed catalog. */
+export async function collectCloudBackup(
+  hooks: CloudBackupHooks | undefined,
+  audit: (line: string) => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  if (hooks?.active() !== true) return;
+  try {
+    await hooks.collect?.(signal);
+  } catch {
+    audit('CLOUD-CLEANUP-PENDING');
+  }
+}

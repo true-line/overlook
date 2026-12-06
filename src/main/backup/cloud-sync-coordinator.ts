@@ -1,3 +1,4 @@
+import { nextCloudCleanupDebt } from './cloud-cleanup-debt.js';
 import { randomBytes } from 'node:crypto';
 import { canonicalJson } from '../../shared/library/edit-revision.js';
 import { mergeCloudValues, type CloudChoice, type CloudValue } from '../../shared/backup/cloud-sync-merge.js';
@@ -22,9 +23,15 @@ export interface CloudSyncCoordinatorOptions {
   readonly publication: CloudPublication;
   readonly objects: CloudObjectStore;
   readonly admit: () => void;
+  readonly pendingObjects?: (objects: CloudBundle['objects'], signal: AbortSignal) => Promise<NonNullable<CloudBundle['pendingObjects']>>;
+  readonly filterCleanupDebt?: (
+    versions: NonNullable<CloudBundle['cleanupDebt']>,
+    signal: AbortSignal,
+  ) => Promise<NonNullable<CloudBundle['cleanupDebt']>>;
   readonly acknowledgeStorage: (objects: CloudBundle['objects']) => void;
   readonly epoch: () => number;
   readonly snapshot: () => CloudValue;
+  readonly emptyManifest: () => BackupManifestV16;
   readonly legacy: (signal: AbortSignal) => Promise<CloudRemoteCatalog | null>;
   readonly legacyUnchanged: (remote: CloudRemoteCatalog, signal: AbortSignal) => Promise<boolean>;
   readonly receive: (head: CloudHead, bundle: CloudBundle, signal: AbortSignal) => Promise<CloudRemoteCatalog>;
@@ -41,7 +48,9 @@ export interface CloudSyncCoordinatorOptions {
     objects: CloudBundle['objects'],
     parent: CloudRemoteCatalog | null,
     signal: AbortSignal,
-  ) => Promise<Pick<CloudBundle, 'bootstrap' | 'manifest' | 'objects'> & { readonly contents: CloudValue }>;
+  ) => Promise<
+    Pick<CloudBundle, 'bootstrap' | 'manifest' | 'objects'> & { readonly contents: CloudValue; readonly compiled: BackupManifestV16 }
+  >;
 }
 
 /** Orchestrates versions, admission and durable decisions. All IO completes
@@ -96,7 +105,7 @@ export class CloudSyncCoordinator {
         ? await this.options.legacy(signal)
         : await this.options.receive(head, await this.options.publication.bundle(head, signal), signal);
     if (remote === null) {
-      this.parent = null;
+      this.parent = await this.publishVersion(this.options.emptyManifest(), {}, null, signal);
       return 'ready';
     }
     this.options.admit();
@@ -131,46 +140,66 @@ export class CloudSyncCoordinator {
         // edits. Its matching keys/manifest and copied originals stay usable
         // as fallback even if the first subsequent local publication fails.
         const objects = remote.bundle.objects;
+        const adoptedBundle = { ...remote.bundle, pendingObjects: (await this.options.pendingObjects?.(objects, signal)) ?? [] };
         this.options.store.update((value) => ({ ...value, publicationPlan: { contents: remote.contents, objects } }));
-        const intent = await this.options.publication.prepare(remote.bundle, null, signal);
+        const intent = await this.options.publication.prepare(adoptedBundle, null, signal);
         const adopted = await this.options.publication.commit(intent, signal);
         signal.throwIfAborted();
         this.options.admit();
         acknowledgeCloudPublication(this.options.store, adopted, remote.contents, () => this.options.acknowledgeStorage(objects));
-        this.parent = { ...remote, head: adopted };
-      } else this.parent = remote;
+        this.parent = { ...remote, bundle: adoptedBundle, head: adopted };
+      } else {
+        this.parent = remote;
+        const writer = this.options.store.load().writerId;
+        if (remote.bundle.writerId !== writer && remote.bundle.devices[writer] === undefined)
+          this.parent = await this.publishVersion(remote.manifest, remote.bundle.objects, remote, signal);
+      }
       return 'ready';
     } finally {
       this.apply = undefined;
     }
   }
   async publish(manifest: BackupManifestV16, signal: AbortSignal): Promise<void> {
+    this.parent = await this.publishVersion(manifest, this.options.objects.snapshot(), this.parent, signal);
+  }
+  private async publishVersion(
+    manifest: BackupManifestV16,
+    objects: CloudBundle['objects'],
+    parent: CloudRemoteCatalog | null,
+    signal: AbortSignal,
+  ): Promise<CloudRemoteCatalog> {
     signal.throwIfAborted();
     this.options.admit();
     const state = this.options.store.load();
     const current = await this.options.publication.head(signal);
-    if ((current?.fingerprint ?? null) !== (this.parent?.head.fingerprint ?? null)) throw new CloudHeadConflict(current);
-    const { contents, ...sealed } = await this.options.seal(manifest, this.options.objects.snapshot(), this.parent, signal);
-    const generation = (this.parent?.head.generation ?? 0) + 1;
+    if ((current?.fingerprint ?? null) !== (parent?.head.fingerprint ?? null)) throw new CloudHeadConflict(current);
+    const { contents, compiled, ...sealed } = await this.options.seal(manifest, objects, parent, signal);
+    const generation = (parent?.head.generation ?? 0) + 1;
     const bundle: CloudBundle = {
       schema: 1,
       libraryId: state.libraryId,
       accountId: state.accountId,
       generation,
-      parent: this.parent?.head.fingerprint ?? null,
+      parent: parent?.head.fingerprint ?? null,
       writerId: state.writerId,
-      devices: nextCloudDevices(this.parent, state.writerId),
-      legacy: this.parent?.bundle.legacy ?? null,
+      devices: nextCloudDevices(parent, state.writerId),
+      cleanupDebt:
+        this.options.filterCleanupDebt === undefined
+          ? nextCloudCleanupDebt(parent, state.writerId)
+          : await this.options.filterCleanupDebt(nextCloudCleanupDebt(parent, state.writerId), signal),
+      legacy: parent?.bundle.legacy ?? null,
+      pendingObjects: (await this.options.pendingObjects?.(sealed.objects, signal)) ?? [],
       ...sealed,
     };
     // The exact semantic catalog compiled into the bundle is the new base;
     // later local edits remain pending, rather than being acknowledged away.
     this.options.store.update((value) => ({ ...value, publicationPlan: { contents, objects: sealed.objects } }));
-    const intent = await this.options.publication.prepare(bundle, this.parent?.head ?? null, signal);
+    const intent = await this.options.publication.prepare(bundle, parent?.head ?? null, signal);
     const head = await this.options.publication.commit(intent, signal);
     signal.throwIfAborted();
     this.options.admit();
     acknowledgeCloudPublication(this.options.store, head, contents, () => this.options.acknowledgeStorage(sealed.objects));
     if (canonicalJson(sealed.objects) !== canonicalJson(this.options.objects.snapshot())) this.options.objects.replace(sealed.objects);
+    return { head, bundle, contents, manifest: compiled };
   }
 }

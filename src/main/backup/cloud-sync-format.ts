@@ -35,11 +35,34 @@ export type CloudReceipt = z.output<typeof cloudReceiptSchema>;
 export const cloudWriterIdSchema = z.string().regex(/^[a-f0-9]{32}$/u);
 export const cloudVersionRefSchema = z.strictObject({ generation, fingerprint: digest });
 export type CloudVersionRef = z.output<typeof cloudVersionRefSchema>;
+export const cloudPendingObjectSchema = z.strictObject({
+  logical: remotePath,
+  path: remotePath.refine((path) => path.startsWith('cloud-sync/objects/')),
+});
+export type CloudPendingObject = z.output<typeof cloudPendingObjectSchema>;
+export const cloudStagingReceiptSchema = cloudPendingObjectSchema.extend({
+  schema: z.literal(1),
+  libraryId: libraryIdSchema,
+  accountId: z.string().min(1),
+  writerId: cloudWriterIdSchema,
+  outcome: z.enum(['removed', 'completed', 'not-started']),
+});
+export type CloudStagingReceipt = z.output<typeof cloudStagingReceiptSchema>;
+export const cloudCleanupReceiptSchema = z.strictObject({
+  schema: z.literal(1),
+  libraryId: libraryIdSchema,
+  accountId: z.string().min(1),
+  retiredVersion: cloudVersionRefSchema,
+  phase: z.enum(['objects', 'complete']),
+});
+export type CloudCleanupReceipt = z.output<typeof cloudCleanupReceiptSchema>;
 export const cloudBundleSchema = z.strictObject({
   schema: z.literal(1),
   ...binding,
   writerId: cloudWriterIdSchema,
   devices: z.record(cloudWriterIdSchema, cloudVersionRefSchema),
+  cleanupDebt: z.array(cloudVersionRefSchema).optional(),
+  pendingObjects: z.array(cloudPendingObjectSchema).optional(),
   legacy: z.strictObject({ generation, bootstrapSha256: digest, manifestSha256: digest }).nullable().optional(),
   /** Existing encrypted recovery/manifest formats, retained verbatim. */
   bootstrap: z
@@ -77,15 +100,26 @@ export function cloudDigest(bytes: Uint8Array): string {
 
 /** Separate domains from original envelopes and recovery bootstrap. Random
  * GCM nonces follow the existing master-sealed recovery-file contract. */
-export function sealCloudRecord(value: CloudReceipt | CloudBundle, master: Buffer, kind: 'receipt' | 'bundle'): Buffer {
+export function sealCloudRecord(
+  value: CloudReceipt | CloudBundle | CloudCleanupReceipt | CloudStagingReceipt,
+  master: Buffer,
+  kind: 'receipt' | 'bundle' | 'cleanup' | 'staging',
+): Buffer {
   if (master.length !== 32) throw new Error('cloud record requires a 32-byte master');
-  const parsed = kind === 'receipt' ? cloudReceiptSchema.parse(value) : cloudBundleSchema.parse(value);
+  const parsed =
+    kind === 'receipt'
+      ? cloudReceiptSchema.parse(value)
+      : kind === 'bundle'
+        ? cloudBundleSchema.parse(value)
+        : kind === 'cleanup'
+          ? cloudCleanupReceiptSchema.parse(value)
+          : cloudStagingReceiptSchema.parse(value);
   const plaintext = Buffer.from(JSON.stringify(parsed));
-  const limit = kind === 'receipt' ? CLOUD_RECEIPT_LIMIT : CLOUD_BUNDLE_LIMIT;
+  const limit = kind === 'bundle' ? CLOUD_BUNDLE_LIMIT : CLOUD_RECEIPT_LIMIT;
   if (plaintext.length + HEADER > limit) throw new ProviderError('cloud sync record exceeds its budget', 'corrupt');
   const key = Buffer.from(hkdfSync('sha256', master, parsed.libraryId, `overlook cloud sync ${kind} v1`, 32));
   const nonce = randomBytes(12);
-  const magic = Buffer.from(kind === 'receipt' ? 'OVC1' : 'OVB1');
+  const magic = Buffer.from(kind === 'receipt' ? 'OVC1' : kind === 'bundle' ? 'OVB1' : kind === 'cleanup' ? 'OVG1' : 'OVS1');
   try {
     const cipher = createCipheriv('aes-256-gcm', key, nonce);
     cipher.setAAD(Buffer.from(`${magic.toString()}:${parsed.libraryId}`));
@@ -99,13 +133,20 @@ export function sealCloudRecord(value: CloudReceipt | CloudBundle, master: Buffe
 
 export function openCloudRecord(bytes: Buffer, master: Buffer, libraryId: string, kind: 'receipt'): CloudReceipt;
 export function openCloudRecord(bytes: Buffer, master: Buffer, libraryId: string, kind: 'bundle'): CloudBundle;
-export function openCloudRecord(bytes: Buffer, master: Buffer, libraryId: string, kind: 'receipt' | 'bundle'): CloudReceipt | CloudBundle {
-  const magic = kind === 'receipt' ? 'OVC1' : 'OVB1';
+export function openCloudRecord(bytes: Buffer, master: Buffer, libraryId: string, kind: 'cleanup'): CloudCleanupReceipt;
+export function openCloudRecord(bytes: Buffer, master: Buffer, libraryId: string, kind: 'staging'): CloudStagingReceipt;
+export function openCloudRecord(
+  bytes: Buffer,
+  master: Buffer,
+  libraryId: string,
+  kind: 'receipt' | 'bundle' | 'cleanup' | 'staging',
+): CloudReceipt | CloudBundle | CloudCleanupReceipt | CloudStagingReceipt {
+  const magic = kind === 'receipt' ? 'OVC1' : kind === 'bundle' ? 'OVB1' : kind === 'cleanup' ? 'OVG1' : 'OVS1';
   if (
     master.length !== 32 ||
     bytes.length < HEADER ||
     bytes.toString('ascii', 0, 4) !== magic ||
-    bytes.length > (kind === 'receipt' ? CLOUD_RECEIPT_LIMIT : CLOUD_BUNDLE_LIMIT)
+    bytes.length > (kind === 'bundle' ? CLOUD_BUNDLE_LIMIT : CLOUD_RECEIPT_LIMIT)
   )
     throw new ProviderError('invalid cloud sync record', 'corrupt');
   const key = Buffer.from(hkdfSync('sha256', master, libraryId, `overlook cloud sync ${kind} v1`, 32));
@@ -116,7 +157,14 @@ export function openCloudRecord(bytes: Buffer, master: Buffer, libraryId: string
     decipher.setAuthTag(bytes.subarray(16, HEADER));
     plain = Buffer.concat([decipher.update(bytes.subarray(HEADER)), decipher.final()]);
     const json: unknown = JSON.parse(plain.toString('utf8'));
-    const value = kind === 'receipt' ? cloudReceiptSchema.parse(json) : cloudBundleSchema.parse(json);
+    const value =
+      kind === 'receipt'
+        ? cloudReceiptSchema.parse(json)
+        : kind === 'bundle'
+          ? cloudBundleSchema.parse(json)
+          : kind === 'cleanup'
+            ? cloudCleanupReceiptSchema.parse(json)
+            : cloudStagingReceiptSchema.parse(json);
     if (value.libraryId !== libraryId) throw new Error('wrong library');
     return value;
   } catch {

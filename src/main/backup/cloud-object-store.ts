@@ -42,6 +42,8 @@ export class CloudObjectStore {
       readonly save: (objects: Objects) => void;
       readonly saveBinding?: (logical: string, binding: CloudObjectBinding) => void;
       readonly beginStage?: (logical: string, physical: string) => void;
+      readonly settled?: (logical: string, physical: string) => void;
+      readonly notStarted?: (logical: string, physical: string) => void;
       readonly identity?: (logical: string) => Pick<CloudObjectBinding, 'ownerId' | 'keyRef' | 'keyVersion'>;
       readonly signal: () => AbortSignal;
     },
@@ -148,6 +150,7 @@ export class CloudObjectStore {
       source.pipe(counter);
       await raceWithAbort(this.options.provider.put(physical, counter), signal);
       signal.throwIfAborted();
+      this.options.settled?.(logical, physical);
       if (!counter.writableFinished) throw new ProviderError('Provider acknowledged an incomplete cloud upload.', 'corrupt', 'object');
       const expected = digest.digest('hex');
       const actual = await raceWithAbort(this.options.provider.verify(physical), signal);
@@ -179,7 +182,11 @@ export class CloudObjectStore {
     const path = this.stagePath(logical);
     const copied = await raceWithAbort(copy.call(this.options.provider, binding.path, path, signal), signal);
     signal.throwIfAborted();
-    if (!copied) throw new ProviderError('Immutable cloud staging path already exists.', 'corrupt', 'object');
+    if (!copied) {
+      this.options.notStarted?.(logical, path);
+      throw new ProviderError('Immutable cloud staging path already exists.', 'corrupt', 'object');
+    }
+    this.options.settled?.(logical, path);
     const verified = await raceWithAbort(this.options.provider.verify(path), signal);
     signal.throwIfAborted();
     if (verified.sha256 !== binding.sha256 || verified.bytes !== binding.bytes)

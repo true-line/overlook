@@ -1,3 +1,4 @@
+import { collectCloudBackup, type CloudBackupHooks } from './cloud-backup-hooks.js';
 import { publishLegacyManifest } from './legacy-manifest-publication.js';
 import { ManifestPublication, type ManifestPublicationJournal, type PendingManifestMutation } from './manifest-publication.js';
 import type { ManifestDebtStore } from './manifest-debt.js';
@@ -13,7 +14,6 @@ import {
   buildBackupManifestV16,
   type BackupManifestBoardV5,
   type BackupManifestSnapshot,
-  type BackupManifestV16,
   type BackupManifestSnapshotV10,
   type BackupManifestSnapshotV15,
   type ProtectedBackupAlbumV3,
@@ -122,11 +122,7 @@ export interface BackupRunIntegrity {
 export interface BackupEngineDeps {
   /** pCloud's immutable multi-writer protocol. Other providers keep their
    * existing publication path; no adapter gains a pretend CAS primitive. */
-  readonly cloudSync?: {
-    readonly active: () => boolean;
-    readonly beforeRun: (interactive: boolean, signal?: AbortSignal) => Promise<'ready' | 'conflict'>;
-    readonly publish: (manifest: BackupManifestV16, signal: AbortSignal) => Promise<void>;
-  };
+  readonly cloudSync?: CloudBackupHooks;
   readonly provider: StorageProvider;
   readonly ledger: SyncLedger;
   /** SQL-selected eligible rows; excludes absent original/companion keys. */
@@ -577,6 +573,7 @@ export class BackupEngine {
     // generation that records the exclusion has landed — i.e. with no
     // manifest debt outstanding. A removal that fails stays pending and is
     // retried by later runs, dirty or not.
+    if (signal?.aborted !== true && !this.manifestOwed) await collectCloudBackup(this.deps.cloudSync, this.deps.audit, signal);
     if (signal?.aborted !== true && !this.manifestOwed && this.deps.settleExclusions !== undefined) {
       await this.deps.settleExclusions();
     }

@@ -13,6 +13,7 @@ export interface CloudRuntimeContext {
   readonly coordinator: Pick<CloudSyncCoordinator, 'beforeRun' | 'publish'>;
   readonly versioned: () => boolean;
   readonly remove: (logical: string, signal: AbortSignal) => Promise<void>;
+  readonly collect?: (signal: AbortSignal) => Promise<void>;
 }
 
 /** Library-scoped IO and lifecycle owner. Its facade reads the device's pinned
@@ -22,6 +23,19 @@ export class CloudSyncRuntime {
   private readonly lifecycle = new AbortController();
   private readonly pending = new Set<Promise<unknown>>();
   private currentSignal: AbortSignal = this.lifecycle.signal;
+  private mutations: Promise<void> = Promise.resolve();
+  private mutate<T>(signal: AbortSignal, work: () => Promise<T>): Promise<T> {
+    const operation = this.mutations.then(() => {
+      signal.throwIfAborted();
+      this.admit();
+      return work();
+    });
+    this.mutations = operation.then(
+      () => undefined,
+      () => undefined,
+    );
+    return raceWithAbort(operation, signal);
+  }
   private raw: StorageProvider | undefined;
   private context: CloudRuntimeContext | undefined;
   private initializing: Promise<CloudRuntimeContext> | undefined;
@@ -97,13 +111,19 @@ export class CloudSyncRuntime {
       ...forward,
       copyIfAbsent: undefined,
       forLibrary: (id) => (id === this.options.libraryId ? facade : provider.forLibrary(id)),
-      put: (logical: string, source: Readable) =>
-        this.track(async (signal) => {
-          if (!data(logical))
-            throw new ProviderError('Cloud library publication requires its versioned main-process path.', 'corrupt', 'object', true);
-          const context = await this.getContext(signal);
-          return context.objects.put(logical, source);
-        }),
+      put: (logical: string, source: Readable) => {
+        const ignore = (): void => undefined;
+        source.on('error', ignore);
+        source.once('close', () => source.removeListener('error', ignore));
+        return this.track((signal) => {
+          addAbortSignal(signal, source);
+          return this.mutate(signal, async () => {
+            if (!data(logical))
+              throw new ProviderError('Cloud library publication requires its versioned main-process path.', 'corrupt', 'object', true);
+            return (await this.getContext(signal)).objects.put(logical, source);
+          });
+        }).finally(() => source.destroy());
+      },
       getStream: (logical, signal) =>
         this.track(async (scope) => {
           if (!data(logical)) return addAbortSignal(scope, await provider.getStream(logical, scope));
@@ -139,11 +159,13 @@ export class CloudSyncRuntime {
             : context.objects.verify(logical);
         }),
       delete: (logical) =>
-        this.track(async (scope) => {
-          if (!data(logical))
-            throw new ProviderError('Cloud version fencing records cannot be removed by an object cleanup.', 'corrupt', 'object', true);
-          await (await this.getContext(scope)).remove(logical, scope);
-        }),
+        this.track((scope) =>
+          this.mutate(scope, async () => {
+            if (!data(logical))
+              throw new ProviderError('Cloud version fencing records cannot be removed by an object cleanup.', 'corrupt', 'object', true);
+            await (await this.getContext(scope)).remove(logical, scope);
+          }),
+        ),
     };
     return facade;
   }
@@ -151,25 +173,41 @@ export class CloudSyncRuntime {
     return {
       active: () => this.raw !== undefined && activeProviderId() === this.raw.id,
       beforeRun: (interactive, signal) =>
-        this.track(async (scope) => {
-          this.currentSignal = scope;
-          try {
-            return await (await this.getContext(scope)).coordinator.beforeRun(interactive, scope);
-          } catch (error) {
-            if (error instanceof CloudHeadConflict || error instanceof StaleCloudReview) return 'conflict';
-            throw error;
-          }
-        }, signal),
+        this.track(
+          (scope) =>
+            this.mutate(scope, async () => {
+              this.currentSignal = scope;
+              try {
+                return await (await this.getContext(scope)).coordinator.beforeRun(interactive, scope);
+              } catch (error) {
+                if (error instanceof CloudHeadConflict || error instanceof StaleCloudReview) return 'conflict';
+                throw error;
+              }
+            }),
+          signal,
+        ),
       publish: (manifest, signal) =>
-        this.track(async (scope) => {
-          this.currentSignal = scope;
-          await (await this.getContext(scope)).coordinator.publish(manifest, scope);
-        }, signal),
+        this.track(
+          (scope) =>
+            this.mutate(scope, async () => {
+              this.currentSignal = scope;
+              await (await this.getContext(scope)).coordinator.publish(manifest, scope);
+            }),
+          signal,
+        ),
+      collect: (signal) =>
+        this.track(
+          (scope) =>
+            this.mutate(scope, async () => {
+              await (await this.getContext(scope)).collect?.(scope);
+            }),
+          signal,
+        ),
     };
   }
   async close(): Promise<void> {
     this.lifecycle.abort();
-    await Promise.allSettled([...this.pending]);
+    await Promise.allSettled([...this.pending, this.mutations]);
     this.context = undefined;
   }
 }

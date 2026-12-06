@@ -44,9 +44,17 @@ export function migrateCloudSyncState(db: BetterSqlite3.Database): void {
       path TEXT NOT NULL,
       logical TEXT NOT NULL,
       binding TEXT CHECK (binding IS NULL OR json_valid(binding)),
+      settled INTEGER NOT NULL DEFAULT 0 CHECK (settled IN (0, 1)),
+      retiring INTEGER NOT NULL DEFAULT 0 CHECK (retiring IN (0, 1)),
       UNIQUE(account_id, path)
     );
     CREATE INDEX cloud_sync_staging_account ON cloud_sync_staging(account_id, sequence);
+    CREATE TABLE cloud_sync_collection (
+      account_id TEXT NOT NULL,
+      fingerprint TEXT NOT NULL,
+      after_key TEXT,
+      PRIMARY KEY(account_id, fingerprint)
+    ) WITHOUT ROWID;
     CREATE TABLE cloud_sync_rejections (
       account_id TEXT NOT NULL,
       fingerprint TEXT NOT NULL,
@@ -76,6 +84,9 @@ export function createCloudSyncStateStore(
   verifyStage(logical: string, binding: CloudSyncState['objects'][string]): void;
   staging(): Readonly<Record<string, { logical: string; binding: CloudSyncState['objects'][string] }>>;
   clearStaging(paths: readonly string[]): void;
+  stageRows(): readonly { logical: string; path: string; settled: boolean; retiring: boolean }[];
+  markStageSettled(logical: string, path: string): void;
+  retireStage(logical: string, path: string): void;
   rejectIntent(): void;
 } {
   const load = (): CloudSyncState => {
@@ -103,14 +114,14 @@ export function createCloudSyncStateStore(
       cloudBundleSchema.shape.objects.parse({ [logical]: binding });
       const row = queryGet<{ logical: string }>(
         db,
-        'SELECT logical FROM cloud_sync_staging WHERE account_id = ? AND path = ?',
+        'SELECT logical FROM cloud_sync_staging WHERE account_id = ? AND path = ? AND retiring = 0',
         accountId,
         binding.path,
       );
       if (row?.logical !== logical) throw new Error('Cloud staging was not journaled before mutation.');
       run(
         db,
-        'UPDATE cloud_sync_staging SET binding = ? WHERE account_id = ? AND path = ?',
+        'UPDATE cloud_sync_staging SET binding = ?, settled = 1 WHERE account_id = ? AND path = ? AND retiring = 0',
         JSON.stringify(binding),
         accountId,
         binding.path,
@@ -119,7 +130,7 @@ export function createCloudSyncStateStore(
     staging: () => {
       const entries = queryAll<{ logical: string; path: string; binding: string }>(
         db,
-        'SELECT logical, path, binding FROM cloud_sync_staging WHERE account_id = @accountId AND binding IS NOT NULL ORDER BY sequence',
+        'SELECT logical, path, binding FROM cloud_sync_staging WHERE account_id = @accountId AND binding IS NOT NULL AND retiring = 0 ORDER BY sequence',
         { accountId },
       );
       return Object.fromEntries(
@@ -130,6 +141,25 @@ export function createCloudSyncStateStore(
           return [row.path, { logical: row.logical, binding }];
         }),
       );
+    },
+    stageRows: () =>
+      queryAll<{ logical: string; path: string; settled: number; retiring: number }>(
+        db,
+        'SELECT logical, path, settled, retiring FROM cloud_sync_staging WHERE account_id = @accountId ORDER BY sequence',
+        { accountId },
+      ).map((row) => ({ ...row, settled: row.settled === 1, retiring: row.retiring === 1 })),
+    markStageSettled: (logical, path) =>
+      run(db, 'UPDATE cloud_sync_staging SET settled = 1 WHERE account_id = ? AND logical = ? AND path = ?', accountId, logical, path),
+    retireStage: (logical, path) => {
+      const row = queryGet<{ settled: number }>(
+        db,
+        'SELECT settled FROM cloud_sync_staging WHERE account_id = ? AND logical = ? AND path = ?',
+        accountId,
+        logical,
+        path,
+      );
+      if (row?.settled !== 1) throw new Error('Unknown cloud upload must remain reserved.');
+      run(db, 'UPDATE cloud_sync_staging SET retiring = 1 WHERE account_id = ? AND logical = ? AND path = ?', accountId, logical, path);
     },
     clearStaging: (paths) =>
       run(
