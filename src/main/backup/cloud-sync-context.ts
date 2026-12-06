@@ -1,3 +1,4 @@
+import { queryAll } from '../db/sql.js';
 import { archiveLegacyCloudMutation } from './cloud-legacy-journal.js';
 import { createActiveProvider } from './active-provider.js';
 import { Readable } from 'node:stream';
@@ -63,6 +64,14 @@ export async function createCloudSyncContext(
   signal.throwIfAborted();
   admit();
   const { db, keyStore: keys, blobStore: blobs } = options.parts;
+  if (options.receivedSource === true) {
+    const known = queryAll<{ accountId: string }>(
+      db,
+      `SELECT account_id AS accountId FROM cloud_sync_state WHERE json_type(state, '$.base') != 'null' OR json_type(state, '$.observed') != 'null'`,
+    );
+    if (known.length > 0 && !known.some((row) => row.accountId === identity.accountId))
+      throw new ProviderError('Reconnect the original pCloud account for this synced library.', 'auth', 'provider', true);
+  }
   const store = createCloudSyncStateStore(db, options.libraryId, identity.accountId);
   const masterKey = (): Buffer => {
     admit();
@@ -172,11 +181,20 @@ export async function createCloudSyncContext(
         },
       );
     },
-    legacy: (scope) =>
-      prepareLegacyCloudCatalog(
+    legacy: async (scope) => {
+      const remote = await prepareLegacyCloudCatalog(
         { provider, db, keys, blobs, store, objects, admit, receivedSource: options.receivedSource === true, progress: options.progress },
         scope,
-      ),
+      );
+      if (remote === null && options.receivedSource === true)
+        throw new ProviderError(
+          'The original cloud library is unavailable in this pCloud account. Reconnect its original account and retry.',
+          'auth',
+          'provider',
+          true,
+        );
+      return remote;
+    },
     legacyUnchanged: (remote, scope) => legacyCatalogUnchanged(provider, remote, scope),
     receive: async (head, bundle, scope) => {
       const master = masterKey();

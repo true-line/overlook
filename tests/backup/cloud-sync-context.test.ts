@@ -34,7 +34,13 @@ const safeStorage = {
   encryptString: (s: string) => Buffer.from(s),
   decryptString: (b: Buffer) => b.toString(),
 };
-async function device(t: TestContext, dir: string, provider: MockProvider, existing = false) {
+async function device(
+  t: TestContext,
+  dir: string,
+  provider: MockProvider,
+  existing = false,
+  source: { readonly receivedSource?: boolean; readonly accountId?: string } = {},
+) {
   const keys = KeyStore.open({ safeStorage, dataDir: dir });
   const dbKey = keys.keyBytes(1);
   assert.ok(dbKey);
@@ -75,13 +81,14 @@ async function device(t: TestContext, dir: string, provider: MockProvider, exist
   const reviewPaths: string[][] = [];
   const runtime = new CloudSyncRuntime({
     libraryId: ID,
-    accountId: () => 'account',
+    accountId: () => source.accountId ?? 'account',
     admit: () => undefined,
     createContext: (raw, scope, uploadSignal, admit) =>
       createCloudSyncContext(
         {
           parts,
           libraryId: ID,
+          receivedSource: source.receivedSource === true,
           epoch: () => 0,
           admit,
           changed: () => undefined,
@@ -332,8 +339,7 @@ test('a catalog edit during publication keeps debt and coalesces an automatic fo
   });
   const a = await device(t, join(root, 'a'), provider);
   let changed = false;
-  let engine: BackupEngine;
-  engine = engineFor(a, {
+  const engine: BackupEngine = engineFor(a, {
     ...a.hooks,
     publish: async (manifest, signal) => {
       if (!changed) {
@@ -372,4 +378,44 @@ test('a catalog edit during publication keeps debt and coalesces an automatic fo
     master.fill(0);
   }
   assert.equal(a.repo.galleryPolicy().showUnavailable, false);
+});
+
+test('a synced source cannot initialize a missing home or publish to a different remembered account', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'overlook-cloud-source-account-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const provider = new MockProvider({
+    rootDir: join(root, 'remote'),
+    libraryId: ID,
+    accountIdentity: { accountId: 'account', accountLabel: 'Synthetic' },
+  });
+  const source = await device(t, join(root, 'a'), provider);
+  await source.publish();
+  const master = source.keys.masterKeyBytes();
+  try {
+    await new RestoreEngine({
+      provider,
+      targetDir: join(root, 'b'),
+      safeStorage,
+      thumbnails: () => ({ generateFor: () => Promise.reject(new Error('Empty initial library')) }),
+      events: { progress: () => undefined },
+    }).run({ masterKey: master, allowReplace: false, syncLibraryId: ID });
+  } finally {
+    master.fill(0);
+  }
+  const other = new MockProvider({
+    rootDir: join(root, 'other'),
+    libraryId: ID,
+    accountIdentity: { accountId: 'other', accountLabel: 'Other synthetic account' },
+  });
+  const copied = await device(t, join(root, 'b'), other, true, { receivedSource: true, accountId: 'other' });
+  await assert.rejects(copied.hooks.beforeRun(true, copied.signal), /original pCloud account/u);
+  assert.deepEqual(await other.list('cloud-sync'), [], 'wrong-account rejection performs no cloud mutations');
+  const missingProvider = new MockProvider({
+    rootDir: join(root, 'missing'),
+    libraryId: ID,
+    accountIdentity: { accountId: 'account', accountLabel: 'Synthetic' },
+  });
+  const oldCopy = await device(t, join(root, 'old-copy'), missingProvider, false, { receivedSource: true });
+  await assert.rejects(oldCopy.hooks.beforeRun(true, oldCopy.signal), /original cloud library is unavailable/u);
+  assert.deepEqual(await missingProvider.list('cloud-sync'), [], 'a legacy marker never authorizes initializing a replacement home');
 });

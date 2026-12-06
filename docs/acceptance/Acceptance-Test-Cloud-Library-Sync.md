@@ -27,7 +27,8 @@ without account identifiers, paths, media, key material or metadata values.
    authorization epoch/session. Private review/decision evidence remains encrypted.
 5. Interrupt uploads/publication, disconnect the network, expire authorization,
    and change the connected account. Retrying the original account reconciles
-   the pending immutable claim before advancing. Completed local/cloud work stays
+   the pending immutable claim before advancing. A synced source must not initialize
+   a missing home or upload into a different remembered account. Completed local/cloud work stays
    intact. A late provider operation cannot replace another committed winner;
    cancellation does not claim that the underlying server operation stopped.
 6. Before offloading, confirm main publishes the device's current frontier. On
