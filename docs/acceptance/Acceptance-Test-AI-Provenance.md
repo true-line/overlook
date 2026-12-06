@@ -38,7 +38,7 @@ renders **Content Credentials invalid for these bytes**. The fixture authority
 is excluded from production anchors; production reports that signed fixture
 unverifiable. See the fixture README for reproduction and certificate limits.
 
-The maintained `c2pa-web/0.17.2` WASM validator checks the manifest, COSE
+The maintained `c2pa-web/0.17.3` WASM validator checks the manifest, COSE
 signature, exact-subject hard binding and certificate chain locally. Production
 pins official signer/TSA snapshots from 2026-12-02, with full hashes, attribution
 and CC-BY-4.0 license in the shipped `C2PA-TRUST-NOTICE.txt`. Its evaluator names

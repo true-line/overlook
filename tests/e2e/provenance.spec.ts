@@ -66,7 +66,7 @@ test('AI provenance: signed-valid, tampered, unverifiable and unknown — honest
   await expect(section).toHaveAttribute('data-tier', 'verified');
   await expect(tier).toHaveText('Verified provenance');
   await expect(section).toContainText('Content Credentials valid for these bytes');
-  await expect(section).toContainText('c2pa-web/0.17.2');
+  await expect(section).toContainText('c2pa-web/0.17.3');
   await expect(section).toContainText('no network');
   await inspector.getByRole('button', { name: 'Re-check' }).click();
   await expect(inspector.getByRole('button', { name: 'Re-check', exact: true })).toBeEnabled();
