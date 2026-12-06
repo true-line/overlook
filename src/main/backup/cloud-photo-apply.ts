@@ -20,6 +20,8 @@ export function applyCloudPhotos(options: {
   readonly manifest: BackupManifestV16;
   readonly hasLocalOriginal: (hash: string) => boolean;
   readonly authorityId: number;
+  /** Only produced after authenticated no-replace local materialization. */
+  readonly verifiedLocal?: ReadonlyMap<string, { readonly ownerId: string; readonly keyId: number }>;
   readonly now: string;
   readonly changes: { readonly updated: ReadonlySet<string>; readonly removed: ReadonlySet<string> };
 }): void {
@@ -45,18 +47,25 @@ export function applyCloudPhotos(options: {
     if (row.status !== 'offloaded' && !custody.has(row.hash) && options.hasLocalOriginal(row.hash)) custody.set(row.hash, row);
   const targets = new Set(manifest.photos.map((photo) => photo.id));
   for (const row of rows)
-    if (options.changes.removed.has(row.id) && !targets.has(row.id))
+    if (options.changes.removed.has(row.id) && !targets.has(row.id)) {
+      if (row.status === 'offloaded') {
+        if (!options.verifiedLocal?.has(row.hash) || !options.hasLocalOriginal(row.hash))
+          throw new Error('Retrieve the original before accepting a cloud deletion.');
+        run(db, "UPDATE sync_ledger SET status = 'local', custody_authority_id = NULL, dirty = 1 WHERE photo_id = ?", row.id);
+      }
       run(db, 'UPDATE photos SET deleted_at = COALESCE(deleted_at, ?) WHERE id = ?', options.now, row.id);
+    }
   for (const photo of desired) {
     const previous = local.get(photo.id);
     if (previous !== undefined && previous.hash !== photo.contentHash)
       throw new Error('Original replacement requires the existing recovery ceremony.');
     const source = custody.get(photo.contentHash);
+    const verified = options.verifiedLocal?.get(photo.contentHash);
     const excluded = isExcludedManifestPhoto(photo);
-    if (excluded && previous?.status === 'offloaded' && source === undefined)
+    if (excluded && previous?.status === 'offloaded' && source === undefined && verified === undefined)
       throw new Error('Retrieve the local-only original before accepting this cloud exclusion.');
-    const keyId = source?.keyId ?? photo.keyId;
-    const owner = source === undefined ? (photo.assetOwnerId ?? photo.id) : (source.owner ?? source.id);
+    const keyId = source?.keyId ?? verified?.keyId ?? photo.keyId;
+    const owner = source === undefined ? (verified?.ownerId ?? photo.assetOwnerId ?? photo.id) : (source.owner ?? source.id);
     const importedKeywords = photo.importedKeywords ?? [];
     const userTags = photo.userTags ?? [];
     const suppressed = new Set((photo.suppressedKeywords ?? []).map((value) => value.toLowerCase()));
@@ -95,8 +104,8 @@ export function applyCloudPhotos(options: {
       derivative_key: previous?.derivative ?? photo.derivativeKey ?? photo.contentHash,
       variant_source_id: photo.variantSourceId ?? null,
       asset_owner_id: owner,
-      original_failure: excluded && source === undefined ? 'missing-original' : null,
-      restored_exclusion_at: excluded && source === undefined ? options.now : null,
+      original_failure: excluded && source === undefined && verified === undefined ? 'missing-original' : null,
+      restored_exclusion_at: excluded && source === undefined && verified === undefined ? options.now : null,
       preview_repair_pending: previous === undefined ? 1 : 0,
       preview_missing: previous === undefined ? 1 : 0,
     };
@@ -120,7 +129,7 @@ export function applyCloudPhotos(options: {
       values,
     );
     if (previous === undefined) {
-      const status = source !== undefined ? 'local' : excluded ? 'error' : 'offloaded';
+      const status = source !== undefined || verified !== undefined ? 'local' : excluded ? 'error' : 'offloaded';
       run(
         db,
         `INSERT INTO sync_ledger (photo_id, status, last_backup_at, dirty, coverage, coverage_origin, coverage_since, custody_authority_id)
@@ -128,7 +137,7 @@ export function applyCloudPhotos(options: {
         photo.id,
         status,
         excluded ? null : manifest.generatedAt,
-        source !== undefined && !excluded ? 1 : 0,
+        (source !== undefined || verified !== undefined) && !excluded ? 1 : 0,
         excluded ? 'excluded' : 'included',
         excluded ? 'user' : null,
         excluded ? options.now : null,

@@ -111,6 +111,19 @@ export class ProtectedRuntime {
     void blobsReady.then(() => this.migrations.repairStartup()).catch(options.repairFailure);
   }
 
+  /** Opaque ciphertext custody only; synchronization cannot unlock albums. */
+  cloudSyncBinding(): Pick<ProtectedBlobStore, 'has' | 'restoreEncrypted' | 'ciphertextInfo'> & { readonly revoke: () => Promise<void> } {
+    return {
+      has: (albumId, blobRef, kind) => this.blobs.has(albumId, blobRef, kind),
+      restoreEncrypted: (input) => this.blobs.restoreEncrypted(input),
+      ciphertextInfo: (albumId, blobRef, kind) => this.blobs.ciphertextInfo(albumId, blobRef, kind),
+      revoke: async () => {
+        this.cancel();
+        await this.drain();
+      },
+    };
+  }
+
   backupBinding(provider: StorageProvider, audit: (line: string) => void): NonNullable<BackupEngineDeps['protectedBackup']> {
     const service = new ProtectedBackupService({
       provider,

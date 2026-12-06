@@ -8,7 +8,7 @@ type Store = ReturnType<typeof createCloudSyncStateStore>;
 /** One SQLCipher transaction is the local completion point. A crash before it
  * leaves the intent, complete prepared snapshot and staging ownership intact;
  * restart confirms the same immutable slot rather than publishing twice. */
-export function acknowledgeCloudPublication(store: Store, head: CloudHead, contents: CloudValue): void {
+export function acknowledgeCloudPublication(store: Store, head: CloudHead, contents: CloudValue, applyStorage?: () => void): void {
   store.transaction(() => {
     const state = store.load();
     const intent = state.intent;
@@ -21,6 +21,7 @@ export function acknowledgeCloudPublication(store: Store, head: CloudHead, conte
     )
       throw new Error('Cloud acknowledgement does not match its durable publication.');
     const objects = plan.objects;
+    applyStorage?.();
     store.update((current) => ({
       ...current,
       base: { version: head.fingerprint, contents },

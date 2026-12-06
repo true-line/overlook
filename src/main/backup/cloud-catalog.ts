@@ -83,18 +83,16 @@ export function projectCloudCatalog(
       photos: byId(manifest.photos).map((photo) => {
         const key = keys.get(photo.keyId);
         if (key === undefined) throw new Error('Cloud photo key is missing.');
-        return photoSchema
-          .strip()
-          .parse({
-            ...photo,
-            mediaInfo: photo.mediaInfo ?? null,
-            title: photo.title ?? null,
-            description: photo.description ?? null,
-            userTags: photo.userTags ?? [],
-            importedKeywords: photo.importedKeywords ?? [],
-            suppressedKeywords: photo.suppressedKeywords ?? [],
-            encryptionDomain: key.kind === 'library' ? 'library' : `${key.keyRef}:${String(key.version)}`,
-          });
+        return photoSchema.strip().parse({
+          ...photo,
+          mediaInfo: photo.mediaInfo ?? null,
+          title: photo.title ?? null,
+          description: photo.description ?? null,
+          userTags: photo.userTags ?? [],
+          importedKeywords: photo.importedKeywords ?? [],
+          suppressedKeywords: photo.suppressedKeywords ?? [],
+          encryptionDomain: key.kind === 'library' ? 'library' : `${key.keyRef}:${String(key.version)}`,
+        });
       }),
       sidecars: manifest.sidecars.map((sidecar) => {
         const key = keys.get(sidecar.keyId);
@@ -118,6 +116,9 @@ export function materializeCloudCatalog(
     readonly template: Pick<BackupManifestV16, 'databaseSchema' | 'keyring' | 'photos'>;
     readonly objects: CloudBundle['objects'];
     readonly generatedAt: string;
+    /** Apply may preserve an existing local original before it is uploaded. */
+    readonly localApply?: boolean;
+    readonly localSidecars?: ReadonlyMap<string, { readonly sha256: string; readonly bytes: number }>;
   },
 ): BackupManifestV16 {
   const catalog = cloudCatalogSchema.parse(value);
@@ -130,15 +131,16 @@ export function materializeCloudCatalog(
     const original = local.get(photo.id);
     const logical = `blobs/${photo.contentHash.slice(0, 2)}/${photo.contentHash}`;
     const binding = options.objects[logical];
+    const localOnly = options.localApply === true && original?.contentHash === photo.contentHash && binding === undefined;
     const reference = binding?.keyRef === undefined ? undefined : `${binding.keyRef}:${String(binding.keyVersion ?? 1)}`;
     const keyId =
       reference === undefined ? (original?.keyId ?? keys.get(encryptionDomain)?.keyId ?? defaultKey) : keys.get(reference)?.keyId;
     if (
       keyId === undefined ||
-      (photo.coverage !== 'excluded' && (binding === undefined || binding.ownerId === undefined || reference === undefined))
+      (photo.coverage !== 'excluded' && !localOnly && (binding === undefined || binding.ownerId === undefined || reference === undefined))
     )
       throw new Error('Cloud original has no verified custody binding.');
-    if (photo.coverage !== 'excluded' && encryptionDomain !== 'library' && reference !== encryptionDomain)
+    if (photo.coverage !== 'excluded' && !localOnly && encryptionDomain !== 'library' && reference !== encryptionDomain)
       throw new Error('Cloud original encryption domain requires conflict review.');
     const derivativeKey =
       original?.contentHash === photo.contentHash && original.derivativeKey !== undefined
@@ -156,7 +158,7 @@ export function materializeCloudCatalog(
     const { keyRef, version, ...metadata } = sidecar;
     const key = keys.get(`${keyRef}:${String(version)}`);
     const blobPath = `sidecars/${sidecar.ownerId}/${sidecar.hash}`;
-    const binding = options.objects[blobPath];
+    const binding = options.objects[blobPath] ?? (options.localApply === true ? options.localSidecars?.get(blobPath) : undefined);
     if (key === undefined || binding === undefined) throw new Error('Cloud companion binding is unavailable.');
     return { ...metadata, keyId: key.keyId, blobPath, ciphertext: { sha256: binding.sha256, bytes: binding.bytes } };
   });

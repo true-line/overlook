@@ -68,6 +68,7 @@ export function receiveCloudKeys(options: {
               present: true,
             },
           ]);
+        if (local === undefined) repo.setLabel(id, facts?.label ?? null);
         mapping.set(record.id, id);
       } finally {
         bytes.fill(0);
@@ -91,6 +92,7 @@ export function receiveCloudKeys(options: {
             present: false,
           },
         ]);
+      if (local === undefined) repo.setLabel(id, entry.label);
       mapping.set(entry.keyId, id);
     }
     return mapping;
