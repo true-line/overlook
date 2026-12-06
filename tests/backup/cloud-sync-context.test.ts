@@ -34,6 +34,18 @@ const safeStorage = {
   encryptString: (s: string) => Buffer.from(s),
   decryptString: (b: Buffer) => b.toString(),
 };
+const deviceClosers = new WeakMap<TestContext, Array<() => Promise<void>>>();
+function testRoot(t: TestContext, prefix: string): string {
+  const root = mkdtempSync(join(tmpdir(), prefix));
+  const closers: Array<() => Promise<void>> = [];
+  deviceClosers.set(t, closers);
+  t.after(async () => {
+    const results = await Promise.allSettled(closers.map((close) => close()));
+    rmSync(root, { recursive: true, force: true });
+    if (results.some((result) => result.status === 'rejected')) throw new Error('Test device cleanup failed.', { cause: results });
+  });
+  return root;
+}
 async function device(
   t: TestContext,
   dir: string,
@@ -41,10 +53,25 @@ async function device(
   existing = false,
   source: { readonly receivedSource?: boolean; readonly accountId?: string } = {},
 ) {
+  const closers = deviceClosers.get(t);
+  if (closers === undefined) throw new Error('Test root must own device cleanup.');
   const keys = KeyStore.open({ safeStorage, dataDir: dir });
+  const owner: { runtime?: CloudSyncRuntime; db?: ReturnType<typeof openLibraryDatabase> } = {};
+  closers.push(async () => {
+    try {
+      await owner.runtime?.close();
+    } finally {
+      try {
+        owner.db?.close();
+      } finally {
+        keys.close();
+      }
+    }
+  });
   const dbKey = keys.keyBytes(1);
   assert.ok(dbKey);
   const db = openLibraryDatabase({ path: join(dir, 'library.db'), dbKey });
+  owner.db = db;
   dbKey.fill(0);
   const repo = new PhotosRepository(db);
   if (!existing) {
@@ -108,11 +135,7 @@ async function device(
   const facade = runtime.wrap(provider);
   const hooks = runtime.hooks(() => provider.id);
   const signal = new AbortController().signal;
-  t.after(async () => {
-    await runtime.close();
-    db.close();
-    keys.close();
-  });
+  owner.runtime = runtime;
   const publish = async () => {
     assert.equal(await hooks.beforeRun(true, signal), 'ready');
     const value = snapshotCloudCatalog(db, ID);
@@ -128,8 +151,7 @@ async function device(
 }
 
 test('two real contexts preserve Sync & Open identity and combine changes through the same cloud library', async (t) => {
-  const root = mkdtempSync(join(tmpdir(), 'overlook-cloud-context-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const root = testRoot(t, 'overlook-cloud-context-');
   const provider = new MockProvider({
     rootDir: join(root, 'remote'),
     libraryId: ID,
@@ -192,8 +214,7 @@ test('two real contexts preserve Sync & Open identity and combine changes throug
 });
 
 test('a later legacy-writer change is reviewed against the actual cloud head rather than ignored', async (t) => {
-  const root = mkdtempSync(join(tmpdir(), 'overlook-legacy-context-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const root = testRoot(t, 'overlook-legacy-context-');
   const provider = new MockProvider({
     rootDir: join(root, 'remote'),
     libraryId: ID,
@@ -286,8 +307,7 @@ function engineFor(current: Awaited<ReturnType<typeof device>>, hooks = current.
 }
 
 test('BackupEngine publishes and recovers original-source changes through concrete cloud contexts', async (t) => {
-  const root = mkdtempSync(join(tmpdir(), 'overlook-cloud-engine-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const root = testRoot(t, 'overlook-cloud-engine-');
   const provider = new MockProvider({
     rootDir: join(root, 'remote'),
     libraryId: ID,
@@ -330,8 +350,7 @@ test('BackupEngine publishes and recovers original-source changes through concre
 });
 
 test('a catalog edit during publication keeps debt and coalesces an automatic follow-up snapshot', { timeout: 15_000 }, async (t) => {
-  const root = mkdtempSync(join(tmpdir(), 'overlook-cloud-debt-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const root = testRoot(t, 'overlook-cloud-debt-');
   const provider = new MockProvider({
     rootDir: join(root, 'remote'),
     libraryId: ID,
@@ -381,8 +400,7 @@ test('a catalog edit during publication keeps debt and coalesces an automatic fo
 });
 
 test('a synced source cannot initialize a missing home or publish to a different remembered account', async (t) => {
-  const root = mkdtempSync(join(tmpdir(), 'overlook-cloud-source-account-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const root = testRoot(t, 'overlook-cloud-source-account-');
   const provider = new MockProvider({
     rootDir: join(root, 'remote'),
     libraryId: ID,

@@ -24,24 +24,31 @@ const safeStorage = {
 
 test('two devices receive colliding numeric ids without sharing write authority or replacing held keys', async (t) => {
   const root = mkdtempSync(join(tmpdir(), 'overlook-cloud-keys-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const closers: Array<() => void> = [];
+  t.after(async () => {
+    const results = await Promise.allSettled(closers.reverse().map((close) => Promise.resolve().then(close)));
+    rmSync(root, { recursive: true, force: true });
+    if (results.some((result) => result.status === 'rejected')) throw new Error('Test key custody cleanup failed.', { cause: results });
+  });
   const a = KeyStore.open({ safeStorage, dataDir: join(root, 'a') });
-  t.after(() => a.close());
+  closers.push(() => a.close());
   const master = a.masterKeyBytes();
-  t.after(() => master.fill(0));
+  closers.push(() => {
+    master.fill(0);
+  });
   const bRoot = join(root, 'b');
   mkdirSync(bRoot);
   writeFileSync(join(bRoot, 'keys.json'), JSON.stringify({ version: 1, keys: a.exportWrappedKeys() }));
   assert.equal(installRecoveredMaster(bRoot, safeStorage, master), 'installed');
   const b = KeyStore.open({ safeStorage, dataDir: bRoot, recordMasterBackup: false });
-  t.after(() => b.close());
+  closers.push(() => b.close());
   a.rotate();
   b.rotate();
   const before = b.currentKey();
   assert.equal(a.currentKey().id, before.id);
   assert.notEqual(a.currentKey().reference?.keyRef, before.reference?.keyRef);
   const db = openLibraryDatabase({ path: join(root, 'registry.db'), dbKey: randomBytes(32) });
-  t.after(() => db.close());
+  closers.push(() => db.close());
   const repo = new KeyringRepository(db);
   for (const key of b.listKeys()) {
     const bytes = b.keyBytes(key.id);

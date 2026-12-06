@@ -35,15 +35,13 @@ test('pCloud source stays active only with the production wrapper; migration pre
   });
   const id = runtime.libraryId();
   recordCloudBackupSource(dataDir, 'pcloud');
-  runtime
-    .tokenStore()
-    .save({
-      accessToken: 'synthetic',
-      apiHost: 'api.pcloud.com',
-      connectedAt: '2026-12-05T12:00:00.000Z',
-      accountId: 'account',
-      accountLabel: 'Synthetic',
-    });
+  runtime.tokenStore().save({
+    accessToken: 'synthetic',
+    apiHost: 'api.pcloud.com',
+    connectedAt: '2026-12-05T12:00:00.000Z',
+    accountId: 'account',
+    accountLabel: 'Synthetic',
+  });
   const build = { mockRootDir: join(dataDir, 'mock'), fault: undefined };
   runtime.buildProvider(build);
   assert.equal(runtime.activeId(), null);
