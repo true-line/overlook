@@ -1,5 +1,12 @@
 # photos
 
+## 0.80.2
+
+### Patch Changes
+
+- f5f7850: Restore dragging photos from Overlook to the desktop and Finder on macOS. When Privacy settings withhold metadata, Overlook delivers a Baked JPEG and names the settings that caused the substitution.
+- 098529f: Keep Sync & Open connected to its original pCloud library. Main reconciles device changes, reviews conflicts and publishes immutable recovery versions so stale or late writers cannot overwrite another device's work. Synced copies use fresh write keys, preserve custody and exclusions, and retain uncertain operations for retry.
+
 ## 0.80.1
 
 ### Patch Changes
