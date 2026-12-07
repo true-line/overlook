@@ -17,40 +17,40 @@ components; their full license texts ship inside the Electron distribution at
 
 | Package | Version | License |
 | ------- | ------- | ------- |
-| `@anthropic-ai/sdk` | 1.14.0 | Apache-2.0 |
+| `@anthropic-ai/sdk` | 1.17.0 | Apache-2.0 |
 | `@babel/runtime` | 7.29.7 | MIT |
 | `@contentauth/c2pa-types` | 0.8.0 | UNKNOWN |
-| `@contentauth/c2pa-utilities` | 0.5.2 | MIT |
-| `@contentauth/c2pa-wasm` | 0.15.2 | MIT |
-| `@contentauth/c2pa-web` | 0.17.2 | MIT |
+| `@contentauth/c2pa-utilities` | 0.5.3 | MIT |
+| `@contentauth/c2pa-wasm` | 0.15.3 | MIT |
+| `@contentauth/c2pa-web` | 0.17.3 | MIT |
 | `@emnapi/runtime` | 1.11.3 | MIT |
 | `@img/colour` | 1.1.0 | MIT |
-| `@img/sharp-darwin-arm64` | 0.35.5 | Apache-2.0 |
-| `@img/sharp-darwin-x64` | 0.35.5 | Apache-2.0 |
-| `@img/sharp-freebsd-wasm32` | 0.35.5 | Apache-2.0 |
-| `@img/sharp-libvips-darwin-arm64` | 1.3.4 | LGPL-3.0-or-later |
-| `@img/sharp-libvips-darwin-x64` | 1.3.4 | LGPL-3.0-or-later |
-| `@img/sharp-libvips-linux-arm` | 1.3.4 | LGPL-3.0-or-later |
-| `@img/sharp-libvips-linux-arm64` | 1.3.4 | LGPL-3.0-or-later |
-| `@img/sharp-libvips-linux-ppc64` | 1.3.4 | LGPL-3.0-or-later |
-| `@img/sharp-libvips-linux-riscv64` | 1.3.4 | LGPL-3.0-or-later |
-| `@img/sharp-libvips-linux-s390x` | 1.3.4 | LGPL-3.0-or-later |
-| `@img/sharp-libvips-linux-x64` | 1.3.4 | LGPL-3.0-or-later |
-| `@img/sharp-libvips-linuxmusl-arm64` | 1.3.4 | LGPL-3.0-or-later |
-| `@img/sharp-libvips-linuxmusl-x64` | 1.3.4 | LGPL-3.0-or-later |
-| `@img/sharp-linux-arm` | 0.35.5 | Apache-2.0 |
-| `@img/sharp-linux-arm64` | 0.35.5 | Apache-2.0 |
-| `@img/sharp-linux-ppc64` | 0.35.5 | Apache-2.0 |
-| `@img/sharp-linux-riscv64` | 0.35.5 | Apache-2.0 |
-| `@img/sharp-linux-s390x` | 0.35.5 | Apache-2.0 |
-| `@img/sharp-linux-x64` | 0.35.5 | Apache-2.0 |
-| `@img/sharp-linuxmusl-arm64` | 0.35.5 | Apache-2.0 |
-| `@img/sharp-linuxmusl-x64` | 0.35.5 | Apache-2.0 |
-| `@img/sharp-wasm32` | 0.35.5 | Apache-2.0 AND LGPL-3.0-or-later AND MIT |
-| `@img/sharp-webcontainers-wasm32` | 0.35.5 | Apache-2.0 |
-| `@img/sharp-win32-arm64` | 0.35.5 | Apache-2.0 AND LGPL-3.0-or-later |
-| `@img/sharp-win32-ia32` | 0.35.5 | Apache-2.0 AND LGPL-3.0-or-later |
-| `@img/sharp-win32-x64` | 0.35.5 | Apache-2.0 AND LGPL-3.0-or-later |
+| `@img/sharp-darwin-arm64` | 0.35.6 | Apache-2.0 |
+| `@img/sharp-darwin-x64` | 0.35.6 | Apache-2.0 |
+| `@img/sharp-freebsd-wasm32` | 0.35.6 | Apache-2.0 |
+| `@img/sharp-libvips-darwin-arm64` | 1.3.5 | LGPL-3.0-or-later |
+| `@img/sharp-libvips-darwin-x64` | 1.3.5 | LGPL-3.0-or-later |
+| `@img/sharp-libvips-linux-arm` | 1.3.5 | LGPL-3.0-or-later |
+| `@img/sharp-libvips-linux-arm64` | 1.3.5 | LGPL-3.0-or-later |
+| `@img/sharp-libvips-linux-ppc64` | 1.3.5 | LGPL-3.0-or-later |
+| `@img/sharp-libvips-linux-riscv64` | 1.3.5 | LGPL-3.0-or-later |
+| `@img/sharp-libvips-linux-s390x` | 1.3.5 | LGPL-3.0-or-later |
+| `@img/sharp-libvips-linux-x64` | 1.3.5 | LGPL-3.0-or-later |
+| `@img/sharp-libvips-linuxmusl-arm64` | 1.3.5 | LGPL-3.0-or-later |
+| `@img/sharp-libvips-linuxmusl-x64` | 1.3.5 | LGPL-3.0-or-later |
+| `@img/sharp-linux-arm` | 0.35.6 | Apache-2.0 |
+| `@img/sharp-linux-arm64` | 0.35.6 | Apache-2.0 |
+| `@img/sharp-linux-ppc64` | 0.35.6 | Apache-2.0 |
+| `@img/sharp-linux-riscv64` | 0.35.6 | Apache-2.0 |
+| `@img/sharp-linux-s390x` | 0.35.6 | Apache-2.0 |
+| `@img/sharp-linux-x64` | 0.35.6 | Apache-2.0 |
+| `@img/sharp-linuxmusl-arm64` | 0.35.6 | Apache-2.0 |
+| `@img/sharp-linuxmusl-x64` | 0.35.6 | Apache-2.0 |
+| `@img/sharp-wasm32` | 0.35.6 | Apache-2.0 AND LGPL-3.0-or-later AND MIT |
+| `@img/sharp-webcontainers-wasm32` | 0.35.6 | Apache-2.0 |
+| `@img/sharp-win32-arm64` | 0.35.6 | Apache-2.0 AND LGPL-3.0-or-later |
+| `@img/sharp-win32-ia32` | 0.35.6 | Apache-2.0 AND LGPL-3.0-or-later |
+| `@img/sharp-win32-x64` | 0.35.6 | Apache-2.0 AND LGPL-3.0-or-later |
 | `@opentelemetry/api` | 1.9.1 | Apache-2.0 |
 | `@stablelib/base64` | 1.0.1 | MIT |
 | `adm-zip` | 0.6.1 | MIT |
@@ -78,11 +78,11 @@ components; their full license texts ship inside the Electron distribution at
 | `object-keys` | 1.1.1 | MIT |
 | `onnxruntime-common` | 1.31.1 | MIT |
 | `onnxruntime-node` | 1.31.1 | MIT |
-| `openai` | 7.64.0 | Apache-2.0 |
+| `openai` | 7.69.0 | Apache-2.0 |
 | `saxes` | 6.0.0 | ISC |
-| `semver` | 7.8.5 | ISC |
+| `semver` | 7.8.6 | ISC |
 | `serialize-error` | 8.1.0 | MIT |
-| `sharp` | 0.35.5 | Apache-2.0 |
+| `sharp` | 0.35.6 | Apache-2.0 |
 | `sqlite-vec` | 0.1.9 | MIT OR Apache |
 | `sqlite-vec-darwin-arm64` | 0.1.9 | MIT OR Apache |
 | `sqlite-vec-darwin-x64` | 0.1.9 | MIT OR Apache |
@@ -101,7 +101,7 @@ components; their full license texts ship inside the Electron distribution at
 
 ---
 
-## @anthropic-ai/sdk 1.14.0
+## @anthropic-ai/sdk 1.17.0
 
 License: Apache-2.0
 
@@ -388,7 +388,7 @@ SOFTWARE.
 
 ---
 
-## @contentauth/c2pa-utilities 0.5.2
+## @contentauth/c2pa-utilities 0.5.3
 
 License: MIT
 
@@ -418,7 +418,7 @@ SOFTWARE.
 
 ---
 
-## @contentauth/c2pa-wasm 0.15.2
+## @contentauth/c2pa-wasm 0.15.3
 
 License: MIT
 
@@ -448,7 +448,7 @@ SOFTWARE.
 
 ---
 
-## @contentauth/c2pa-web 0.17.2
+## @contentauth/c2pa-web 0.17.3
 
 License: MIT
 
@@ -577,7 +577,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 ---
 
-## @img/sharp-darwin-arm64 0.35.5
+## @img/sharp-darwin-arm64 0.35.6
 
 License: Apache-2.0
 
@@ -585,7 +585,7 @@ _Optional/platform-specific package; its full license text ships alongside the b
 
 ---
 
-## @img/sharp-darwin-x64 0.35.5
+## @img/sharp-darwin-x64 0.35.6
 
 License: Apache-2.0
 
@@ -593,7 +593,7 @@ _Optional/platform-specific package; its full license text ships alongside the b
 
 ---
 
-## @img/sharp-freebsd-wasm32 0.35.5
+## @img/sharp-freebsd-wasm32 0.35.6
 
 License: Apache-2.0
 
@@ -601,7 +601,7 @@ _Optional/platform-specific package; its full license text ships alongside the b
 
 ---
 
-## @img/sharp-libvips-darwin-arm64 1.3.4
+## @img/sharp-libvips-darwin-arm64 1.3.5
 
 License: LGPL-3.0-or-later
 
@@ -609,7 +609,7 @@ _Optional/platform-specific package; its full license text ships alongside the b
 
 ---
 
-## @img/sharp-libvips-darwin-x64 1.3.4
+## @img/sharp-libvips-darwin-x64 1.3.5
 
 License: LGPL-3.0-or-later
 
@@ -617,7 +617,7 @@ _Optional/platform-specific package; its full license text ships alongside the b
 
 ---
 
-## @img/sharp-libvips-linux-arm 1.3.4
+## @img/sharp-libvips-linux-arm 1.3.5
 
 License: LGPL-3.0-or-later
 
@@ -625,7 +625,7 @@ _Optional/platform-specific package; its full license text ships alongside the b
 
 ---
 
-## @img/sharp-libvips-linux-arm64 1.3.4
+## @img/sharp-libvips-linux-arm64 1.3.5
 
 License: LGPL-3.0-or-later
 
@@ -633,7 +633,7 @@ _Optional/platform-specific package; its full license text ships alongside the b
 
 ---
 
-## @img/sharp-libvips-linux-ppc64 1.3.4
+## @img/sharp-libvips-linux-ppc64 1.3.5
 
 License: LGPL-3.0-or-later
 
@@ -641,7 +641,7 @@ _Optional/platform-specific package; its full license text ships alongside the b
 
 ---
 
-## @img/sharp-libvips-linux-riscv64 1.3.4
+## @img/sharp-libvips-linux-riscv64 1.3.5
 
 License: LGPL-3.0-or-later
 
@@ -649,7 +649,7 @@ _Optional/platform-specific package; its full license text ships alongside the b
 
 ---
 
-## @img/sharp-libvips-linux-s390x 1.3.4
+## @img/sharp-libvips-linux-s390x 1.3.5
 
 License: LGPL-3.0-or-later
 
@@ -657,7 +657,7 @@ _Optional/platform-specific package; its full license text ships alongside the b
 
 ---
 
-## @img/sharp-libvips-linux-x64 1.3.4
+## @img/sharp-libvips-linux-x64 1.3.5
 
 License: LGPL-3.0-or-later
 
@@ -665,7 +665,7 @@ _Optional/platform-specific package; its full license text ships alongside the b
 
 ---
 
-## @img/sharp-libvips-linuxmusl-arm64 1.3.4
+## @img/sharp-libvips-linuxmusl-arm64 1.3.5
 
 License: LGPL-3.0-or-later
 
@@ -673,7 +673,7 @@ _Optional/platform-specific package; its full license text ships alongside the b
 
 ---
 
-## @img/sharp-libvips-linuxmusl-x64 1.3.4
+## @img/sharp-libvips-linuxmusl-x64 1.3.5
 
 License: LGPL-3.0-or-later
 
@@ -681,7 +681,7 @@ _Optional/platform-specific package; its full license text ships alongside the b
 
 ---
 
-## @img/sharp-linux-arm 0.35.5
+## @img/sharp-linux-arm 0.35.6
 
 License: Apache-2.0
 
@@ -689,7 +689,7 @@ _Optional/platform-specific package; its full license text ships alongside the b
 
 ---
 
-## @img/sharp-linux-arm64 0.35.5
+## @img/sharp-linux-arm64 0.35.6
 
 License: Apache-2.0
 
@@ -697,7 +697,7 @@ _Optional/platform-specific package; its full license text ships alongside the b
 
 ---
 
-## @img/sharp-linux-ppc64 0.35.5
+## @img/sharp-linux-ppc64 0.35.6
 
 License: Apache-2.0
 
@@ -705,7 +705,7 @@ _Optional/platform-specific package; its full license text ships alongside the b
 
 ---
 
-## @img/sharp-linux-riscv64 0.35.5
+## @img/sharp-linux-riscv64 0.35.6
 
 License: Apache-2.0
 
@@ -713,7 +713,7 @@ _Optional/platform-specific package; its full license text ships alongside the b
 
 ---
 
-## @img/sharp-linux-s390x 0.35.5
+## @img/sharp-linux-s390x 0.35.6
 
 License: Apache-2.0
 
@@ -721,7 +721,7 @@ _Optional/platform-specific package; its full license text ships alongside the b
 
 ---
 
-## @img/sharp-linux-x64 0.35.5
+## @img/sharp-linux-x64 0.35.6
 
 License: Apache-2.0
 
@@ -729,7 +729,7 @@ _Optional/platform-specific package; its full license text ships alongside the b
 
 ---
 
-## @img/sharp-linuxmusl-arm64 0.35.5
+## @img/sharp-linuxmusl-arm64 0.35.6
 
 License: Apache-2.0
 
@@ -737,7 +737,7 @@ _Optional/platform-specific package; its full license text ships alongside the b
 
 ---
 
-## @img/sharp-linuxmusl-x64 0.35.5
+## @img/sharp-linuxmusl-x64 0.35.6
 
 License: Apache-2.0
 
@@ -745,7 +745,7 @@ _Optional/platform-specific package; its full license text ships alongside the b
 
 ---
 
-## @img/sharp-wasm32 0.35.5
+## @img/sharp-wasm32 0.35.6
 
 License: Apache-2.0 AND LGPL-3.0-or-later AND MIT
 
@@ -753,7 +753,7 @@ _Optional/platform-specific package; its full license text ships alongside the b
 
 ---
 
-## @img/sharp-webcontainers-wasm32 0.35.5
+## @img/sharp-webcontainers-wasm32 0.35.6
 
 License: Apache-2.0
 
@@ -761,7 +761,7 @@ _Optional/platform-specific package; its full license text ships alongside the b
 
 ---
 
-## @img/sharp-win32-arm64 0.35.5
+## @img/sharp-win32-arm64 0.35.6
 
 License: Apache-2.0 AND LGPL-3.0-or-later
 
@@ -769,7 +769,7 @@ _Optional/platform-specific package; its full license text ships alongside the b
 
 ---
 
-## @img/sharp-win32-ia32 0.35.5
+## @img/sharp-win32-ia32 0.35.6
 
 License: Apache-2.0 AND LGPL-3.0-or-later
 
@@ -777,7 +777,7 @@ _Optional/platform-specific package; its full license text ships alongside the b
 
 ---
 
-## @img/sharp-win32-x64 0.35.5
+## @img/sharp-win32-x64 0.35.6
 
 License: Apache-2.0 AND LGPL-3.0-or-later
 
@@ -2040,7 +2040,7 @@ _Optional/platform-specific package; its full license text ships alongside the b
 
 ---
 
-## openai 7.64.0
+## openai 7.69.0
 
 License: Apache-2.0
 
@@ -2258,7 +2258,7 @@ _No license text file was found in the published package._
 
 ---
 
-## semver 7.8.5
+## semver 7.8.6
 
 License: ISC
 
@@ -2300,7 +2300,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 ---
 
-## sharp 0.35.5
+## sharp 0.35.6
 
 License: Apache-2.0
 

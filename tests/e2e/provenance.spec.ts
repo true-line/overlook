@@ -1,5 +1,6 @@
 import { copyFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { C2PA_VALIDATOR_VERSION } from '../../src/shared/library/provenance-validator.js';
 
 import { test, expect } from './support/app.js';
 import { mkE2eTmpDir } from './support/tmp-dir.js';
@@ -66,7 +67,7 @@ test('AI provenance: signed-valid, tampered, unverifiable and unknown — honest
   await expect(section).toHaveAttribute('data-tier', 'verified');
   await expect(tier).toHaveText('Verified provenance');
   await expect(section).toContainText('Content Credentials valid for these bytes');
-  await expect(section).toContainText('c2pa-web/0.17.2');
+  await expect(section).toContainText(C2PA_VALIDATOR_VERSION);
   await expect(section).toContainText('no network');
   await inspector.getByRole('button', { name: 'Re-check' }).click();
   await expect(inspector.getByRole('button', { name: 'Re-check', exact: true })).toBeEnabled();

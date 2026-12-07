@@ -33,6 +33,21 @@ function clientReturning(message: unknown): { client: AnthropicClientLike; lastB
 }
 
 describe('anthropic provider adapter', () => {
+  test('a dropped successful response does not replay a billed image request', async (t) => {
+    let requests = 0;
+    t.mock.method(globalThis, 'fetch', () => {
+      requests += 1;
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.error(new TypeError('terminated'));
+        },
+      });
+      return Promise.resolve(new Response(body, { status: 200, headers: { 'content-type': 'application/json' } }));
+    });
+    await assert.rejects(new AnthropicProvider().qa(CALL, 'test-key'), LlmRequestError);
+    assert.equal(requests, 1, 'one user action must not replay a POST whose successful body was interrupted');
+  });
+
   test('installed SDK exposes the client surface used by the adapter', () => {
     const client = new Anthropic({ apiKey: 'test-key' });
 
