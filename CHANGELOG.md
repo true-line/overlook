@@ -1,5 +1,12 @@
 # photos
 
+## 0.80.3
+
+### Patch Changes
+
+- 3fcc9d7: Update the bundled Electron runtime to 45.6.0, lucide-react, and the Vite build toolchain.
+- 3a6a983: Update react-intl to 12.2.3.
+
 ## 0.80.2
 
 ### Patch Changes
