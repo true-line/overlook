@@ -1,5 +1,14 @@
 # photos
 
+## 0.80.3
+
+### Patch Changes
+
+- b4202c5: Update Electron and Storybook, keeping the Electron install-script approval and packaged third-party notices synchronized with the dependency versions.
+- 3fcc9d7: Update the bundled Electron runtime to 45.6.0, lucide-react, and the Vite build toolchain.
+- 3a6a983: Update react-intl to 12.2.3.
+- b469c71: Update runtime SDKs and development tools. Disable automatic Anthropic request retries so an interrupted successful response cannot silently replay a billed image request.
+
 ## 0.80.2
 
 ### Patch Changes
