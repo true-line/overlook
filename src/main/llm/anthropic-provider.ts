@@ -35,7 +35,8 @@ export interface AnthropicClientLike {
 }
 export type AnthropicClientFactory = (apiKey: string) => AnthropicClientLike;
 
-const defaultFactory: AnthropicClientFactory = (apiKey) => new Anthropic({ apiKey }) as unknown as AnthropicClientLike;
+// A lost successful response may already be billed; never replay its image POST.
+const defaultFactory: AnthropicClientFactory = (apiKey) => new Anthropic({ apiKey, maxRetries: 0 }) as unknown as AnthropicClientLike;
 
 function normaliseUsage(usage: AnthropicUsage): TokenUsage {
   const cached = usage.cache_read_input_tokens ?? 0;
