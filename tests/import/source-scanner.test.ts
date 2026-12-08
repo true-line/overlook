@@ -314,3 +314,15 @@ test('#1539: PNG/MP4 scan counts exclude duplicates and snapshots retain their o
   assert.equal(rechecked.summary.newCount, 1);
   assert.deepEqual(rechecked.summary.newKinds, { video: 1 });
 });
+
+test('#1539 review: still-image suffixes cannot override recognized media signatures in preview', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'overlook-scan-signatures-'));
+  const fixture = join(import.meta.dirname, '../../../tests/fixtures');
+  writeFileSync(join(dir, 'clip.jpg'), readFileSync(join(fixture, 'video/playable-vp9-opus.mp4')));
+  writeFileSync(join(dir, 'picture.jpg'), readFileSync(join(fixture, 'provenance/png-parameters.png')));
+  writeFileSync(join(dir, 'photo.png'), readFileSync(join(fixture, 'exif/exif-full.jpg')));
+  writeFileSync(join(dir, 'unknown.raf'), Buffer.from('unrecognized RAW header'));
+  const { summary } = await scanSource(dir, { hasContentHash: () => false });
+  assert.equal(summary.newCount, 4);
+  assert.deepEqual(summary.newKinds, { video: 1, png: 1, jpeg: 1, raw: 1 });
+});

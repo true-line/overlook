@@ -96,13 +96,21 @@ function isPackageDirectory(name: string): boolean {
   return PACKAGE_DIRECTORY_SUFFIXES.some((suffix) => lower.endsWith(suffix));
 }
 
-async function hashFile(path: string): Promise<string> {
+async function hashFile(path: string): Promise<{ readonly contentHash: string; readonly kind: FileKind | null }> {
   const hasher = createHash('sha256');
   const stream = createReadStream(path);
+  const header = Buffer.alloc(SNIFF_HEADER_BYTES);
+  let headerLength = 0;
   for await (const chunk of stream) {
-    hasher.update(chunk as Buffer);
+    const bytes = chunk as Buffer;
+    // Reuse the required hash read: at most 64 KiB is retained for classification.
+    if (headerLength < SNIFF_HEADER_BYTES) {
+      headerLength += bytes.copy(header, headerLength, 0, Math.min(bytes.length, SNIFF_HEADER_BYTES - headerLength));
+    }
+    hasher.update(bytes);
   }
-  return hasher.digest('hex');
+  const prefix = header.subarray(0, headerLength);
+  return { contentHash: hasher.digest('hex'), kind: sniffImageKind(prefix) ?? sniffVideoKind(prefix) };
 }
 
 // A container header large enough for every signature the import engine checks:
@@ -338,7 +346,9 @@ export async function scanCandidates(
         if (sniffed === null) continue;
         kind = sniffed;
       }
-      contentHash = await hashFile(candidate.path);
+      const hashed = await hashFile(candidate.path);
+      contentHash = hashed.contentHash;
+      kind = hashed.kind ?? kind;
     } catch {
       continue;
     }

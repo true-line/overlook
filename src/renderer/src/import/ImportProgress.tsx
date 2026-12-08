@@ -3,7 +3,7 @@ import { defineMessages, useIntl } from 'react-intl';
 
 import type { OverlookApi } from '../../../shared/ipc/api.js';
 import type { ImportStage } from '../../../shared/ipc/channels.js';
-import { formatImportMedia } from './import-labels.js';
+import { formatImportMedia, formatImportOutcome } from './import-labels.js';
 import { Icon } from '../components/Icon.js';
 import { ProgressBar } from '../components/ProgressBar.js';
 import { useFormats } from '../i18n/use-formats.js';
@@ -171,20 +171,13 @@ export function ImportResult({ result, moving }: { readonly result: ImportRunRes
     );
   }
 
-  const { imported, moved, retained, sidecars, duplicates, cancelled, failed } = result;
+  const { imported, moved, retained, cancelled, failed } = result;
   if (failed > 0 || cancelled > 0 || (moving && retained > 0)) {
-    const counts = [
-      `${formatImportMedia(intl, result.importedKinds, imported)} imported`,
-      ...(sidecars > 0 ? [`${formatCount(sidecars)} sidecar${sidecars === 1 ? '' : 's'}`] : []),
-      ...(moving ? [`${formatCount(moved)} moved`, `${formatCount(retained)} retained`] : []),
-      ...(duplicates > 0 ? [`${formatCount(duplicates)} duplicate${duplicates === 1 ? '' : 's'}`] : []),
-      ...(failed > 0 ? [`${formatCount(failed)} failed`] : []),
-      ...(cancelled > 0 ? [`${formatCount(cancelled)} cancelled`] : []),
-    ];
+    const counts = formatImportOutcome(intl, result, moving);
     return (
       <div className="ovl-import__failed" role="alert">
         <Icon name="triangle-alert" size={15} />
-        {intl.formatMessage(messages.partialResult, { counts: counts.join(' · ') })}
+        {intl.formatMessage(messages.partialResult, { counts })}
       </div>
     );
   }

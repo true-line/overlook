@@ -55,7 +55,8 @@ Video and Audio); zero RAW/JPG buckets must not masquerade as another format.
 Photo/video/audio counts in the import button and completion messages reflect
 that inventory. Completion uses successful imported outcomes, independently of
 preview totals, duplicates, failures, and cancellation. Byte-confirmed kinds
-win over video-container suffix hints. Resumed results retain the committed kind
+win over suffix hints for every candidate; classification reuses the bounded
+header retained during the required hash read. Resumed results retain the committed kind
 even if source bytes change before a retry, including older journals. Move
 retains its verified-custody counts.
 
@@ -69,7 +70,8 @@ Acceptance:
    imported kinds in the result; keep failure/cancellation/retained counts.
 4. Repeat with folder, drop, and Google Drive sources. Apple Photos uses the
    selected assets' media types, then the shared engine's successful result.
-   Check singular/plural copy and the completion announcement. Move still
+   Check singular/plural copy and the completion announcement, including successful
+   media and all failure/cancellation counts in a partial result. Move still
    requires explicit consent and verified custody before source deletion.
 
 Automated evidence: `tests/import/source-scanner.test.ts`,

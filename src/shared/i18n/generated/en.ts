@@ -440,12 +440,18 @@ export const en = {
   "import.media.audio": "{count, plural, one {# audio file} other {# audio files}}",
   "import.media.audioFormat": "Audio",
   "import.media.button": "Import {media}",
-  "import.media.cancelled": "Import cancelled after {media}",
+  "import.media.cancelledCount": "{count, number} cancelled",
   "import.media.complete": "Import complete: {media} imported and encrypted",
+  "import.media.duplicates": "{count, plural, one {# duplicate} other {# duplicates}}",
+  "import.media.failed": "{count, number} failed",
   "import.media.files": "{count, plural, one {# file} other {# files}}",
+  "import.media.finished": "Import finished: {counts}",
+  "import.media.imported": "{media} imported",
+  "import.media.moved": "{count, number} moved",
   "import.media.otherFormat": "Other",
   "import.media.photos": "{count, plural, one {# photo} other {# photos}}",
   "import.media.ready": "{media} ready to import",
+  "import.media.retained": "{count, number} retained",
   "import.media.selected": "{count, plural, one {# file} other {# files}} selected from Google Drive",
   "import.media.sidecars": "{count, plural, one {# sidecar} other {# sidecars}}",
   "import.media.summary": "{count} new · {bytes} · {formats}",
@@ -1483,11 +1489,17 @@ interface InterpolatedMessageArguments {
   "feed.select": { "photo": MessageValue };
   "import.media.audio": { "count": number };
   "import.media.button": { "media": MessageValue };
-  "import.media.cancelled": { "media": MessageValue };
+  "import.media.cancelledCount": { "count": number | bigint };
   "import.media.complete": { "media": MessageValue };
+  "import.media.duplicates": { "count": number };
+  "import.media.failed": { "count": number | bigint };
   "import.media.files": { "count": number };
+  "import.media.finished": { "counts": MessageValue };
+  "import.media.imported": { "media": MessageValue };
+  "import.media.moved": { "count": number | bigint };
   "import.media.photos": { "count": number };
   "import.media.ready": { "media": MessageValue };
+  "import.media.retained": { "count": number | bigint };
   "import.media.selected": { "count": number };
   "import.media.sidecars": { "count": number };
   "import.media.summary": { "bytes": MessageValue; "count": MessageValue; "formats": MessageValue };

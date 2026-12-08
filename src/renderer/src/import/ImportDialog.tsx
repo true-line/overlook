@@ -23,6 +23,7 @@ import {
 
 import {
   formatImportMedia,
+  formatImportOutcome,
   formatMediaCounts,
   importLabels,
   summaryDetail,
@@ -487,12 +488,11 @@ export function ImportDialog({ open, dropped, onClose, onDone, onRejectedDrop, o
         setResult(summary);
         setPhase('done');
         if ('cancelledDuringScan' in summary && summary.cancelledDuringScan === true) return;
-        if (summary.failed > 0) {
-          announce(`Import finished with ${formatCount(summary.failed)} ${summary.failed === 1 ? 'failure' : 'failures'}`, 'assertive');
-        } else if (summary.cancelled > 0) {
-          announce(intl.formatMessage(importLabels.cancelled, { media: formatImportMedia(intl, summary.importedKinds, summary.imported) }));
-        } else if (importMode === 'move' && summary.retained > 0) {
-          announce(`${formatCount(summary.retained)} source ${summary.retained === 1 ? 'file was' : 'files were'} retained`, 'assertive');
+        if (summary.failed > 0 || summary.cancelled > 0 || (importMode === 'move' && summary.retained > 0)) {
+          announce(
+            intl.formatMessage(importLabels.finished, { counts: formatImportOutcome(intl, summary, importMode === 'move') }),
+            summary.failed > 0 || (summary.cancelled === 0 && importMode === 'move' && summary.retained > 0) ? 'assertive' : 'polite',
+          );
         } else {
           announce(intl.formatMessage(importLabels.complete, { media: formatImportMedia(intl, summary.importedKinds, summary.imported) }));
         }

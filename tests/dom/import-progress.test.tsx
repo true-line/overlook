@@ -288,6 +288,10 @@ test('partial mixed import reports successful kinds, failures and cancellation i
     }),
   );
   assert.match(container.querySelector('[role="alert"]')?.textContent ?? '', /1 video imported · 1 duplicate · 1 failed · 1 cancelled/u);
+  assert.equal(
+    document.querySelector('[data-testid="screen-reader-announcer-assertive"]')?.textContent,
+    'Import finished: 1 video imported · 1 duplicate · 1 failed · 1 cancelled',
+  );
   await update(() => button(container, 'Show in library').click());
   assert.equal(completed, false, 'partial results do not emit a clean-completion toast');
 });

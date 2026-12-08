@@ -18,7 +18,13 @@ export const importLabels = defineMessages({
   ready: { id: 'import.media.ready', defaultMessage: '{media} ready to import' },
   selected: { id: 'import.media.selected', defaultMessage: '{count, plural, one {# file} other {# files}} selected from Google Drive' },
   complete: { id: 'import.media.complete', defaultMessage: 'Import complete: {media} imported and encrypted' },
-  cancelled: { id: 'import.media.cancelled', defaultMessage: 'Import cancelled after {media}' },
+  finished: { id: 'import.media.finished', defaultMessage: 'Import finished: {counts}' },
+  imported: { id: 'import.media.imported', defaultMessage: '{media} imported' },
+  moved: { id: 'import.media.moved', defaultMessage: '{count, number} moved' },
+  retained: { id: 'import.media.retained', defaultMessage: '{count, number} retained' },
+  duplicates: { id: 'import.media.duplicates', defaultMessage: '{count, plural, one {# duplicate} other {# duplicates}}' },
+  failed: { id: 'import.media.failed', defaultMessage: '{count, number} failed' },
+  cancelledCount: { id: 'import.media.cancelledCount', defaultMessage: '{count, number} cancelled' },
   toast: { id: 'import.media.toast', defaultMessage: 'Imported {media}' },
   summary: { id: 'import.media.summary', defaultMessage: '{count} new · {bytes} · {formats}' },
   sidecars: { id: 'import.media.sidecars', defaultMessage: '{count, plural, one {# sidecar} other {# sidecars}}' },
@@ -91,4 +97,23 @@ export function unmatchedCompanionNote(summary: ScanSummary, intl: IntlShape): s
 
 export function formatImportToast(intl: IntlShape, result: { readonly imported: number; readonly importedKinds: MediaKindCounts }): string {
   return intl.formatMessage(importLabels.toast, { media: formatImportMedia(intl, result.importedKinds, result.imported) });
+}
+
+type ImportOutcome = Awaited<ReturnType<OverlookApi['import']['run']>>;
+
+/** Visible and announced partial results share the same outcome inventory. */
+export function formatImportOutcome(intl: IntlShape, result: ImportOutcome, moving: boolean): string {
+  return [
+    intl.formatMessage(importLabels.imported, { media: formatImportMedia(intl, result.importedKinds, result.imported) }),
+    ...(result.sidecars > 0 ? [intl.formatMessage(importLabels.sidecars, { count: result.sidecars })] : []),
+    ...(moving
+      ? [
+          intl.formatMessage(importLabels.moved, { count: result.moved }),
+          intl.formatMessage(importLabels.retained, { count: result.retained }),
+        ]
+      : []),
+    ...(result.duplicates > 0 ? [intl.formatMessage(importLabels.duplicates, { count: result.duplicates })] : []),
+    ...(result.failed > 0 ? [intl.formatMessage(importLabels.failed, { count: result.failed })] : []),
+    ...(result.cancelled > 0 ? [intl.formatMessage(importLabels.cancelledCount, { count: result.cancelled })] : []),
+  ].join(' · ');
 }

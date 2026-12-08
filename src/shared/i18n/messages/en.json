@@ -1301,14 +1301,29 @@
   "import.media.button": {
     "defaultMessage": "Import {media}"
   },
-  "import.media.cancelled": {
-    "defaultMessage": "Import cancelled after {media}"
+  "import.media.cancelledCount": {
+    "defaultMessage": "{count, number} cancelled"
   },
   "import.media.complete": {
     "defaultMessage": "Import complete: {media} imported and encrypted"
   },
+  "import.media.duplicates": {
+    "defaultMessage": "{count, plural, one {# duplicate} other {# duplicates}}"
+  },
+  "import.media.failed": {
+    "defaultMessage": "{count, number} failed"
+  },
   "import.media.files": {
     "defaultMessage": "{count, plural, one {# file} other {# files}}"
+  },
+  "import.media.finished": {
+    "defaultMessage": "Import finished: {counts}"
+  },
+  "import.media.imported": {
+    "defaultMessage": "{media} imported"
+  },
+  "import.media.moved": {
+    "defaultMessage": "{count, number} moved"
   },
   "import.media.otherFormat": {
     "defaultMessage": "Other"
@@ -1318,6 +1333,9 @@
   },
   "import.media.ready": {
     "defaultMessage": "{media} ready to import"
+  },
+  "import.media.retained": {
+    "defaultMessage": "{count, number} retained"
   },
   "import.media.selected": {
     "defaultMessage": "{count, plural, one {# file} other {# files}} selected from Google Drive"
