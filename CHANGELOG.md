@@ -1,5 +1,11 @@
 # photos
 
+## 0.80.4
+
+### Patch Changes
+
+- 97997ae: Show actual PNG and other media formats in import summaries and count successfully imported photos, videos, and audio accurately in completion messages and toasts.
+
 ## 0.80.3
 
 ### Patch Changes
