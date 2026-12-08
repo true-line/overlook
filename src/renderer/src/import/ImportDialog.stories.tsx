@@ -252,7 +252,7 @@ export const GoogleDriveFiles: Story = {
   play: async ({ canvasElement }) => {
     const body = within(canvasElement.ownerDocument.body);
     await userEvent.click(body.getByRole('radio', { name: 'Google Drive' }));
-    await userEvent.click(body.getByText('Choose photos from Google Drive'));
+    await userEvent.click(body.getByText('Choose files from Google Drive'));
     await waitFor(async () => {
       await expect(body.getByText('3 files selected from Google Drive')).toBeVisible();
     });

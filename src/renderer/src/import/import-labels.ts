@@ -88,3 +88,7 @@ export function summaryDetail(summary: ScanSummary, intl: IntlShape, formatBytes
 export function unmatchedCompanionNote(summary: ScanSummary, intl: IntlShape): string | null {
   return summary.unmatchedCompanions === 0 ? null : intl.formatMessage(importLabels.unmatched, { count: summary.unmatchedCompanions });
 }
+
+export function formatImportToast(intl: IntlShape, result: { readonly imported: number; readonly importedKinds: MediaKindCounts }): string {
+  return intl.formatMessage(importLabels.toast, { media: formatImportMedia(intl, result.importedKinds, result.imported) });
+}

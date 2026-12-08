@@ -10,7 +10,7 @@ import { defaultSettings } from '../../src/shared/settings/settings.js';
 import { AnnouncerProvider } from '../../src/renderer/src/components/LiveAnnouncer.js';
 import { loadCatalog } from '../../src/renderer/src/i18n/catalog.js';
 import { createIntl } from 'react-intl';
-import { formatImportMedia, importLabels } from '../../src/renderer/src/import/import-labels.js';
+import { formatImportToast } from '../../src/renderer/src/import/import-labels.js';
 import { ImportDialog } from '../../src/renderer/src/import/ImportDialog.js';
 
 type ImportApi = OverlookApi['import'];
@@ -112,7 +112,11 @@ async function renderImport(
   const previous = Object.getOwnPropertyDescriptor(window, 'overlook');
   Object.defineProperty(window, 'overlook', {
     configurable: true,
-    value: { import: mock.api, settings: { get: () => Promise.resolve({ settings: defaultSettings }) } },
+    value: {
+      import: mock.api,
+      photoKit: { cancel: () => Promise.resolve({}) },
+      settings: { get: () => Promise.resolve({ settings: defaultSettings }) },
+    },
   });
   const container = document.createElement('div');
   document.body.append(container);
@@ -254,10 +258,7 @@ for (const scenario of [
     await update(() => button(container, 'Show in library').click());
     assert.deepEqual(completions, [result]);
     const intl = createIntl({ locale: 'en-US', messages: loadCatalog('en-US') });
-    assert.equal(
-      intl.formatMessage(importLabels.toast, { media: formatImportMedia(intl, result.importedKinds, result.imported) }),
-      `Imported ${scenario.media}`,
-    );
+    assert.equal(formatImportToast(intl, result), `Imported ${scenario.media}`);
   });
 }
 

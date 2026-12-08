@@ -302,7 +302,7 @@ test('Google Drive import (#465): selected cloud files use the copy-only encrypt
     await page.getByRole('button', { name: 'Start a new library' }).click();
     await page.getByRole('button', { name: 'Import', exact: true }).click();
     await page.getByRole('radio', { name: 'Google Drive' }).click();
-    await page.getByText('Choose photos from Google Drive').click();
+    await page.getByText('Choose files from Google Drive').click();
 
     await expect(page.getByText('3 files selected from Google Drive')).toBeVisible();
     await expect(page.getByText('3 new ·')).toBeVisible();

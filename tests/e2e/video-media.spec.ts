@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { test, expect, _electron as electron } from '@playwright/test';
@@ -91,6 +91,7 @@ test('ACCEPTANCE (#549): an MP4 classifies by content, imports transactionally, 
   const card = join(mkE2eTmpDir('overlook-e2e-video-card-'), 'SDCARD');
   mkdirSync(card);
   writeFileSync(join(card, 'clip.mp4'), buildMp4());
+  copyFileSync(join(import.meta.dirname, '../fixtures/provenance/png-parameters.png'), join(card, 'image.png'));
   // A spoofed suffix: JPEG magic under .mov must never import as video —
   // it classifies by content as a JPEG (signature wins, ADR-0026 §2).
   writeFileSync(join(card, 'spoof.mov'), Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x00, 0xff, 0xd9]));
@@ -104,10 +105,12 @@ test('ACCEPTANCE (#549): an MP4 classifies by content, imports transactionally, 
     const page = await app.firstWindow();
     await page.getByRole('button', { name: 'Start a new library' }).click();
     await page.getByRole('button', { name: 'Import', exact: true }).click();
-    await expect(page.getByText('2 new ·')).toBeVisible();
-    await page.getByRole('button', { name: 'Import 1 photo and 1 video' }).click();
-    await expect(page.getByText('All 1 photo and 1 video imported and encrypted.')).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByText('3 new ·')).toBeVisible();
+    await expect(page.getByTestId('import-source-card')).toContainText('1 JPG / 1 PNG / 1 Video');
+    await page.getByRole('button', { name: 'Import 2 photos and 1 video' }).click();
+    await expect(page.getByText('All 2 photos and 1 video imported and encrypted.')).toBeVisible({ timeout: 30_000 });
     await page.getByRole('button', { name: 'Show in library' }).click();
+    await expect(page.getByRole('group', { name: 'Notification' })).toContainText('Imported 2 photos and 1 video');
 
     // Rows classify by CONTENT: the MP4 records container facts, the spoofed
     // .mov records jpeg.
@@ -119,9 +122,9 @@ test('ACCEPTANCE (#549): an MP4 classifies by content, imports transactionally, 
     expect(clip).toMatchObject({ fileKind: 'video', container: 'MP4' });
     expect(spoof).toMatchObject({ fileKind: 'jpeg', container: null });
 
-    // The grid renders both tiles; no <video> element exists in the grid
+    // The grid renders all three tiles; no <video> element exists in the grid
     // (intentional playback only — never autoplay, ADR-0026 §5).
-    await expect(page.getByTestId('virtual-grid').locator('.ovl-grid__cell')).toHaveCount(2);
+    await expect(page.getByTestId('virtual-grid').locator('.ovl-grid__cell')).toHaveCount(3);
     expect(await page.getByTestId('virtual-grid').locator('video').count()).toBe(0);
   } finally {
     await app.close();
