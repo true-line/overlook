@@ -588,11 +588,7 @@ export function Shell({
             // Green completion toast with exact counts + Show action (#89).
             dispatch({
               type: 'toast/shown',
-              toast: {
-                title: formatImportToast(intl, result),
-                tone: 'green',
-                action: 'show-recent',
-              },
+              toast: { title: formatImportToast(intl, result), tone: 'green', action: 'show-recent' },
             });
           }}
         />

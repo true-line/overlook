@@ -243,6 +243,7 @@ for (const scenario of [
   { name: 'mixed PNG and MP4', kinds: { png: 1, video: 1 }, count: 2, media: '1 photo and 1 video', formats: '1 PNG / 1 Video' },
 ]) {
   test(`${scenario.name}: preview, result, announcement and completion callback use media kinds`, async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
     const mock = mockImport();
     const completions: Awaited<ReturnType<ImportApi['run']>>[] = [];
     const container = await renderImport(t, mock, (result) => completions.push(result));
@@ -253,7 +254,11 @@ for (const scenario of [
     const result = { ...completed, imported: scenario.count, importedKinds: scenario.kinds, retained: scenario.count };
     await update(() => mock.run.resolve(result));
     assert.ok(container.textContent?.includes(`All ${scenario.media} imported and encrypted.`));
-    assert.ok(document.body.textContent?.includes(`Import complete: ${scenario.media} imported and encrypted`));
+    const announcement = `Import complete: ${scenario.media} imported and encrypted`;
+    const liveRegion = () => document.querySelector('[data-testid="screen-reader-announcer-polite"]')?.textContent;
+    // Discovery's existing SD-card announcement precedes completion in the queue.
+    if (liveRegion() !== announcement) await update(() => t.mock.timers.tick(1000));
+    assert.equal(liveRegion(), announcement);
     assert.equal(completions.length, 0, 'completion toast waits until dialog close');
     await update(() => button(container, 'Show in library').click());
     assert.deepEqual(completions, [result]);
