@@ -183,6 +183,17 @@ export class ImportEngine {
     if (manifest === null) {
       return null;
     }
+    // The insert can commit before its recorded checkpoint. Recover that fact
+    // before cancellation or fallible source I/O, without skipping the remaining
+    // thumbnail/source checks or Move custody verification.
+    for (const file of manifest.files) {
+      if (file.stage !== 'pending' || file.photoId === undefined) continue;
+      const recorded = this.deps.repo.get(file.photoId);
+      if (recorded === undefined) continue;
+      file.importedKind = recorded.fileKind;
+      file.status = 'imported';
+      file.stage = 'recorded';
+    }
     // Re-begin = compaction: one fresh snapshot, so the replay log can never
     // grow without bound across repeated crash/resume cycles.
     await this.deps.journal.begin(manifest);
@@ -356,15 +367,7 @@ export class ImportEngine {
       const mediaInfo = probeMediaInfo(bytes, kind);
 
       if (file.stage === 'pending') {
-        // A resumed file whose row already committed under OUR photoId (crash
-        // in the insert→journal window) is ours to finish, not a duplicate.
-        const recorded = file.photoId === undefined ? undefined : this.deps.repo.get(file.photoId);
-        if (recorded !== undefined) {
-          file.importedKind = recorded.fileKind;
-          file.status = 'imported';
-          setStage(file, 'recorded');
-          await persist();
-        } else if (this.deps.repo.hasContentHash(contentHash)) {
+        if (this.deps.repo.hasContentHash(contentHash)) {
           file.status = 'duplicate';
           setStage(file, 'done');
           await persist();

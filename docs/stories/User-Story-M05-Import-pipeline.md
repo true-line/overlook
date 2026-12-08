@@ -57,7 +57,10 @@ that inventory. Completion uses successful imported outcomes, independently of
 preview totals, duplicates, failures, and cancellation. Byte-confirmed kinds
 win over suffix hints for every candidate; classification reuses the bounded
 header retained during the required hash read. Resumed results retain the committed kind
-even if source bytes change before a retry, including older journals. Move
+even if source bytes change before a retry, including older journals. Recovery
+recognizes a committed row before fallible source reads or cancellation when the
+insert preceded its journal checkpoint; remaining Move cleanup still requires
+verified custody. Move
 retains its verified-custody counts.
 
 Acceptance:
