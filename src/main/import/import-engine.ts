@@ -41,9 +41,11 @@ export interface ManifestSidecar {
 export interface ManifestFile {
   readonly path: string;
   readonly fileName: string;
-  kind: FileKind;
+  readonly kind: FileKind;
   stage: ImportFileStage;
   status?: 'imported' | 'duplicate' | 'failed' | 'cancelled' | undefined;
+  /** Committed row kind; absent in journals written before #1539. */
+  importedKind?: FileKind | undefined;
   contentHash?: string | undefined;
   photoId?: string | undefined;
   error?: string | undefined;
@@ -165,7 +167,7 @@ export interface ImportEngineDeps {
 export interface ImportFileInput {
   readonly path: string;
   readonly fileName: string;
-  kind: FileKind;
+  readonly kind: FileKind;
   /** Companions discovered beside the file (#484); absent for sources
    * without filesystem adjacency. */
   readonly sidecars?: readonly { readonly path: string; readonly fileName: string; readonly role: SidecarRole }[];
@@ -294,7 +296,11 @@ export class ImportEngine {
       manifest.mode === 'move' ? manifest.files.filter((file) => file.status === 'imported' && file.stage === 'done').length : 0;
     return {
       imported,
-      importedKinds: countMediaKinds(manifest.files.filter((file) => file.status === 'imported').map((file) => file.kind)),
+      importedKinds: countMediaKinds(
+        manifest.files
+          .filter((file) => file.status === 'imported')
+          .map((file) => file.importedKind ?? this.deps.repo.get(file.photoId ?? '')?.fileKind ?? 'other'),
+      ),
       moved,
       retained: manifest.files.length - moved,
       duplicates: manifest.files.filter((file) => file.status === 'duplicate').length,
@@ -347,14 +353,14 @@ export class ImportEngine {
         throw new Error(`${file.fileName}: content is not a recognized media signature`);
       }
       const kind = sniffed ?? file.kind;
-      // Persist the byte-confirmed kind, including for resumed imports (#1539).
-      file.kind = kind;
       const mediaInfo = probeMediaInfo(bytes, kind);
 
       if (file.stage === 'pending') {
         // A resumed file whose row already committed under OUR photoId (crash
         // in the insert→journal window) is ours to finish, not a duplicate.
-        if (file.photoId !== undefined && this.deps.repo.get(file.photoId) !== undefined) {
+        const recorded = file.photoId === undefined ? undefined : this.deps.repo.get(file.photoId);
+        if (recorded !== undefined) {
+          file.importedKind = recorded.fileKind;
           file.status = 'imported';
           setStage(file, 'recorded');
           await persist();
@@ -375,6 +381,7 @@ export class ImportEngine {
           // sync-ledger entry commit together or not at all — partial records
           // are never visible to queries.
           this.deps.repo.insert(this.toRecord(file, kind, mediaInfo, manifest.source, meta, ref.bytes, ref.keyId));
+          file.importedKind = kind;
           file.status = 'imported';
           setStage(file, 'recorded');
           await persist();

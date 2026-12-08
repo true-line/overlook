@@ -55,7 +55,9 @@ Video and Audio); zero RAW/JPG buckets must not masquerade as another format.
 Photo/video/audio counts in the import button and completion messages reflect
 that inventory. Completion uses successful imported outcomes, independently of
 preview totals, duplicates, failures, and cancellation. Byte-confirmed kinds
-win over video-container suffix hints. Move retains its verified-custody counts.
+win over video-container suffix hints. Resumed results retain the committed kind
+even if source bytes change before a retry, including older journals. Move
+retains its verified-custody counts.
 
 Acceptance:
 

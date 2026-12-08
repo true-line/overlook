@@ -356,7 +356,7 @@ export async function scanCandidates(
         newOther += 1;
       }
     }
-    files.push({ ...candidate, kind, bytes: size, contentHash, isNew, sidecars: candidate.sidecars ?? [] });
+    files.push({ ...candidate, bytes: size, contentHash, isNew, sidecars: candidate.sidecars ?? [] });
   }
 
   const final = snapshot(scanned, true);

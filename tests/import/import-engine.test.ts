@@ -576,3 +576,26 @@ test('#1539: successful kind counts exclude duplicate, failed and cancelled medi
   const resumed = await interrupted.engine().resume();
   assert.deepEqual(resumed?.importedKinds, { png: 1 });
 });
+
+for (const legacy of [false, true]) {
+  test(`#1539: resumed ${legacy ? 'legacy' : 'current'} journal counts keep the committed kind after source bytes change`, async () => {
+    let retry = false;
+    const world = harness({
+      generateThumbs: () =>
+        retry ? Promise.resolve({ generated: true, width: 1, height: 1 }) : Promise.reject(new Error('thumbnail failure after commit')),
+    });
+    const source = addSource(world, 'image.png', readFileSync(join(FIXTURES, '../provenance/png-parameters.png')));
+    const first = await world.engine().importFiles([source], 'copy', 'card');
+    assert.deepEqual(first.importedKinds, { png: 1 });
+    if (legacy) {
+      const pending = world.journalRaw();
+      assert.ok(pending);
+      Object.assign(pending.files[0]!, { importedKind: undefined });
+      world.setJournal(pending);
+    }
+    world.sources.set(source.path, readFileSync(join(FIXTURES, 'exif-full.jpg')));
+    retry = true;
+    const resumed = await world.engine().resume();
+    assert.deepEqual(resumed?.importedKinds, { png: 1 }, 'the committed original is PNG even though the source is now JPEG');
+  });
+}

@@ -230,7 +230,7 @@ describe('dropped-file scan (#237)', () => {
     assert.equal(summary.newCount, 2);
     assert.equal(summary.total, 2);
     assert.deepEqual(summary.newKinds, { video: 1, jpeg: 1 });
-    assert.equal(files.find((file) => file.fileName === 'spoofed-jpeg.ts')?.kind, 'jpeg');
+    assert.equal(files.find((file) => file.fileName === 'spoofed-jpeg.ts')?.kind, 'video', 'preserve the engine admission hint');
   });
 
   test('#548: a drop of only unimportable containers reports total 0 — the no-supported-files path (#745 review)', async () => {
