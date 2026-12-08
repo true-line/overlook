@@ -101,8 +101,8 @@ for (const [fileName, container, videoCodec, audioCodec, repair] of [
       const page = await app.firstWindow();
       await page.getByRole('button', { name: 'Start a new library' }).click();
       await page.getByRole('button', { name: 'Import', exact: true }).click();
-      await page.getByRole('button', { name: 'Import 1 photos', exact: true }).click();
-      await expect(page.getByText('All 1 photos imported and encrypted.')).toBeVisible({ timeout: 30_000 });
+      await page.getByRole('button', { name: 'Import 1 video', exact: true }).click();
+      await expect(page.getByText('All 1 video imported and encrypted.')).toBeVisible({ timeout: 30_000 });
       await page.getByRole('button', { name: 'Show in library' }).click();
       const rows = await page.evaluate<PhotoRecord[]>(`window.overlook.library.page({ source: 'all', limit: 10 }).then(r => r.photos)`);
       expect(rows).toHaveLength(1);

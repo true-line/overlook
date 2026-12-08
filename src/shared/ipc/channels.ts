@@ -1,3 +1,4 @@
+import { mediaKindCountsSchema } from '../library/media-counts.js';
 import { photoRepairChannels } from './photo-repair-channels.js';
 /* eslint-disable max-lines -- central channel registry is intentionally large */
 import { z } from 'zod';
@@ -150,6 +151,7 @@ const importSourceSchema = z.object({
 const scanSummarySchema = z.object({
   total: z.number().int().nonnegative(),
   newCount: z.number().int().nonnegative(),
+  newKinds: mediaKindCountsSchema,
   newBytes: z.number().int().nonnegative(),
   newRaw: z.number().int().nonnegative(),
   newJpg: z.number().int().nonnegative(),
@@ -179,6 +181,7 @@ const googleDrivePickFailureSchema = z.enum([
 
 const importRunSummarySchema = z.object({
   imported: z.number().int().nonnegative(),
+  importedKinds: mediaKindCountsSchema,
   moved: z.number().int().nonnegative(),
   retained: z.number().int().nonnegative(),
   duplicates: z.number().int().nonnegative(),

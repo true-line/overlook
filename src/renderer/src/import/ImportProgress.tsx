@@ -3,6 +3,7 @@ import { defineMessages, useIntl } from 'react-intl';
 
 import type { OverlookApi } from '../../../shared/ipc/api.js';
 import type { ImportStage } from '../../../shared/ipc/channels.js';
+import { formatImportMedia } from './import-labels.js';
 import { Icon } from '../components/Icon.js';
 import { ProgressBar } from '../components/ProgressBar.js';
 import { useFormats } from '../i18n/use-formats.js';
@@ -28,11 +29,11 @@ const messages = defineMessages({
     defaultMessage: 'Import did not finish. Check the library and source before trying again.',
   },
   partialResult: { id: 'import.progress.partialResult', defaultMessage: '{counts} — every retained source remains untouched.' },
-  copyComplete: { id: 'import.progress.copyComplete', defaultMessage: 'All {imported} photos imported and encrypted.' },
+  copyComplete: { id: 'import.progress.copyComplete', defaultMessage: 'All {media} imported and encrypted.' },
   noNewFiles: { id: 'import.progress.noNewFiles', defaultMessage: 'No new files imported.' },
   moveComplete: {
     id: 'import.move.complete',
-    defaultMessage: '{moved} moved · {retained} retained after encrypted custody verification.',
+    defaultMessage: '{media} imported · {moved} moved · {retained} retained after encrypted custody verification.',
   },
 });
 
@@ -173,7 +174,7 @@ export function ImportResult({ result, moving }: { readonly result: ImportRunRes
   const { imported, moved, retained, sidecars, duplicates, cancelled, failed } = result;
   if (failed > 0 || cancelled > 0 || (moving && retained > 0)) {
     const counts = [
-      `${formatCount(imported)} imported`,
+      `${formatImportMedia(intl, result.importedKinds, imported)} imported`,
       ...(sidecars > 0 ? [`${formatCount(sidecars)} sidecar${sidecars === 1 ? '' : 's'}`] : []),
       ...(moving ? [`${formatCount(moved)} moved`, `${formatCount(retained)} retained`] : []),
       ...(duplicates > 0 ? [`${formatCount(duplicates)} duplicate${duplicates === 1 ? '' : 's'}`] : []),
@@ -192,10 +193,14 @@ export function ImportResult({ result, moving }: { readonly result: ImportRunRes
     <div className="ovl-import__done">
       <Icon name="shield-check" size={15} />
       {moving
-        ? intl.formatMessage(messages.moveComplete, { moved: formatCount(moved), retained: formatCount(retained) })
+        ? intl.formatMessage(messages.moveComplete, {
+            media: formatImportMedia(intl, result.importedKinds, imported),
+            moved: formatCount(moved),
+            retained: formatCount(retained),
+          })
         : imported === 0
           ? intl.formatMessage(messages.noNewFiles)
-          : intl.formatMessage(messages.copyComplete, { imported: formatCount(imported) })}
+          : intl.formatMessage(messages.copyComplete, { media: formatImportMedia(intl, result.importedKinds, imported) })}
     </div>
   );
 }

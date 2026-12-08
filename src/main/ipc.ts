@@ -782,6 +782,7 @@ export function registerImportHandlers(
         },
       });
       return {
+        importedKinds: summary.importedKinds,
         imported: summary.imported,
         moved: summary.moved,
         retained: summary.retained,
@@ -814,6 +815,7 @@ export function registerImportHandlers(
       if (!(await requireMoveImportConfirmation(mode, { path, files }, confirmForSender, contentAdmission))) {
         return {
           imported: 0,
+          importedKinds: {},
           moved: 0,
           retained: 0,
           duplicates: 0,
@@ -849,6 +851,7 @@ export function registerImportHandlers(
         summary.moveCompensations.map(moveCompensationCommand),
       );
       return {
+        importedKinds: summary.importedKinds,
         imported: summary.imported,
         moved: summary.moved,
         retained: summary.retained,

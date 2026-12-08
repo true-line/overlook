@@ -32,6 +32,7 @@ const EMPTY_SCAN: SourceScanSummary = {
   newBytes: 0,
   newRaw: 0,
   newJpg: 0,
+  newKinds: { raw: 0, jpeg: 0 },
   newOther: 0,
   newSidecars: 0,
   unmatchedCompanions: 0,
@@ -52,6 +53,7 @@ test('drop preview and import report scoped checking, journal readiness and fina
       progress?.onFinalizing();
       return Promise.resolve({
         imported: 1,
+        importedKinds: { jpeg: 1 },
         moved: 0,
         retained: 1,
         duplicates: 0,
@@ -103,6 +105,7 @@ test('cancelling a queued request leaves the active import running and prevents 
       assert.equal(signal?.aborted, progress?.requestId === 'queued');
       return Promise.resolve({
         imported: 0,
+        importedKinds: { jpeg: 0 },
         moved: 0,
         retained: 0,
         duplicates: 0,
@@ -153,6 +156,7 @@ describe('import service serialization (#87)', () => {
       active -= 1;
       return {
         imported: 0,
+        importedKinds: { jpeg: 0 },
         moved: 0,
         retained: 0,
         duplicates: 0,
@@ -183,7 +187,16 @@ describe('import service serialization (#87)', () => {
         if (calls === 1) {
           return Promise.reject(new Error('first batch dies'));
         }
-        return Promise.resolve({ imported: 0, moved: 0, retained: 0, duplicates: 0, failed: 0, cancelled: 0, photoIds: [] });
+        return Promise.resolve({
+          imported: 0,
+          importedKinds: { jpeg: 0 },
+          moved: 0,
+          retained: 0,
+          duplicates: 0,
+          failed: 0,
+          cancelled: 0,
+          photoIds: [],
+        });
       },
       resume: () => Promise.resolve(null),
     } as unknown as ImportEngine;
@@ -315,7 +328,17 @@ describe('local folder and dropped Move policy (#489)', () => {
     isNew: false,
   };
   const scan = {
-    summary: { total: 2, newCount: 1, newBytes: 4, newRaw: 0, newJpg: 1, newOther: 0, newSidecars: 0, unmatchedCompanions: 0 },
+    summary: {
+      total: 2,
+      newCount: 1,
+      newBytes: 4,
+      newRaw: 0,
+      newJpg: 1,
+      newKinds: { raw: 0, jpeg: 1 },
+      newOther: 0,
+      newSidecars: 0,
+      unmatchedCompanions: 0,
+    },
     files: [fresh, existing],
   };
 
@@ -324,7 +347,16 @@ describe('local folder and dropped Move policy (#489)', () => {
     const engine = {
       importFiles: (files: readonly { path: string }[], mode: string, source: string) => {
         calls.push({ mode, source, paths: files.map((file) => file.path) });
-        return Promise.resolve({ imported: 1, moved: 1, retained: 0, duplicates: 0, failed: 0, cancelled: 0, photoIds: ['P1'] });
+        return Promise.resolve({
+          imported: 1,
+          importedKinds: { jpeg: 1 },
+          moved: 1,
+          retained: 0,
+          duplicates: 0,
+          failed: 0,
+          cancelled: 0,
+          photoIds: ['P1'],
+        });
       },
     } as unknown as ImportEngine;
     const service = new ImportService(fakeRepo(), IDLE_EVENTS, engine, () => undefined, {
@@ -336,8 +368,14 @@ describe('local folder and dropped Move policy (#489)', () => {
 
     assert.deepEqual(calls, [{ mode: 'move', source: '/source', paths: ['/source/a.jpg'] }]);
     assert.deepEqual(
-      { imported: summary.imported, moved: summary.moved, retained: summary.retained, duplicates: summary.duplicates },
-      { imported: 1, moved: 1, retained: 1, duplicates: 1 },
+      {
+        imported: summary.imported,
+        importedKinds: summary.importedKinds,
+        moved: summary.moved,
+        retained: summary.retained,
+        duplicates: summary.duplicates,
+      },
+      { imported: 1, importedKinds: { jpeg: 1 }, moved: 1, retained: 1, duplicates: 1 },
     );
   });
 
@@ -346,7 +384,16 @@ describe('local folder and dropped Move policy (#489)', () => {
     const engine = {
       importFiles: (files: readonly { path: string }[], mode: string, source: string) => {
         calls.push({ mode, source, paths: files.map((file) => file.path) });
-        return Promise.resolve({ imported: 1, moved: 1, retained: 0, duplicates: 0, failed: 0, cancelled: 0, photoIds: ['P1'] });
+        return Promise.resolve({
+          imported: 1,
+          importedKinds: { jpeg: 1 },
+          moved: 1,
+          retained: 0,
+          duplicates: 0,
+          failed: 0,
+          cancelled: 0,
+          photoIds: ['P1'],
+        });
       },
     } as unknown as ImportEngine;
     const service = new ImportService(fakeRepo(), IDLE_EVENTS, engine, () => undefined, {
@@ -377,6 +424,7 @@ describe('local folder and dropped Move policy (#489)', () => {
         onJournaled();
         return Promise.resolve({
           imported: 1,
+          importedKinds: { jpeg: 1 },
           moved: 0,
           retained: 1,
           duplicates: 0,
@@ -417,7 +465,16 @@ describe('local folder and dropped Move policy (#489)', () => {
     const engine = {
       importFiles: () => {
         calls += 1;
-        return Promise.resolve({ imported: 0, moved: 0, retained: 0, duplicates: 0, failed: 0, cancelled: 0, photoIds: [] });
+        return Promise.resolve({
+          imported: 0,
+          importedKinds: { jpeg: 0 },
+          moved: 0,
+          retained: 0,
+          duplicates: 0,
+          failed: 0,
+          cancelled: 0,
+          photoIds: [],
+        });
       },
     } as unknown as ImportEngine;
     const inside = { ...scan, files: [{ ...fresh, path: '/library/exports/a.jpg' }] };
@@ -509,7 +566,16 @@ describe('Google Drive import service (#465)', () => {
     const engine = {
       importFiles: (files: readonly { fileName: string }[], mode: string, source: string, _signal: AbortSignal, cleanupPath?: string) => {
         calls.push({ source, mode, names: files.map((file) => file.fileName), cleanupPath });
-        return Promise.resolve({ imported: 1, moved: 0, retained: 1, duplicates: 0, failed: 0, cancelled: 0, photoIds: ['P1'] });
+        return Promise.resolve({
+          imported: 1,
+          importedKinds: { jpeg: 1 },
+          moved: 0,
+          retained: 1,
+          duplicates: 0,
+          failed: 0,
+          cancelled: 0,
+          photoIds: ['P1'],
+        });
       },
       resume: () => Promise.resolve(null),
     } as unknown as ImportEngine;

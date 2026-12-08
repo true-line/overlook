@@ -6,6 +6,7 @@ import type { ThumbnailOutcome, ThumbnailRequest } from './thumbnail-service.js'
 import type { EnvelopeKey, KeyResolver } from '../crypto/envelope.js';
 import type { SidecarRecord } from '../db/sidecar-repository.js';
 import { probeMediaInfo, sniffImageKind, sniffVideoKind } from '../../shared/library/media-signatures.js';
+import { countMediaKinds, type MediaKindCounts } from '../../shared/library/media-counts.js';
 import type { MediaInfo } from '../../shared/library/media-info.js';
 import type { SidecarRole } from '../../shared/library/sidecar-files.js';
 import type { FileKind, PhotoInsert, PhotoRecord } from '../../shared/library/types.js';
@@ -40,7 +41,7 @@ export interface ManifestSidecar {
 export interface ManifestFile {
   readonly path: string;
   readonly fileName: string;
-  readonly kind: FileKind;
+  kind: FileKind;
   stage: ImportFileStage;
   status?: 'imported' | 'duplicate' | 'failed' | 'cancelled' | undefined;
   contentHash?: string | undefined;
@@ -76,6 +77,7 @@ export interface ImportManifest {
 
 export interface ImportSummary {
   readonly imported: number;
+  readonly importedKinds: MediaKindCounts;
   /** Imported sources deleted after verified encrypted custody. */
   readonly moved: number;
   /** Sources intentionally left in place (Copy, duplicate, failed, or cancelled). */
@@ -163,7 +165,7 @@ export interface ImportEngineDeps {
 export interface ImportFileInput {
   readonly path: string;
   readonly fileName: string;
-  readonly kind: FileKind;
+  kind: FileKind;
   /** Companions discovered beside the file (#484); absent for sources
    * without filesystem adjacency. */
   readonly sidecars?: readonly { readonly path: string; readonly fileName: string; readonly role: SidecarRole }[];
@@ -292,6 +294,7 @@ export class ImportEngine {
       manifest.mode === 'move' ? manifest.files.filter((file) => file.status === 'imported' && file.stage === 'done').length : 0;
     return {
       imported,
+      importedKinds: countMediaKinds(manifest.files.filter((file) => file.status === 'imported').map((file) => file.kind)),
       moved,
       retained: manifest.files.length - moved,
       duplicates: manifest.files.filter((file) => file.status === 'duplicate').length,
@@ -344,6 +347,8 @@ export class ImportEngine {
         throw new Error(`${file.fileName}: content is not a recognized media signature`);
       }
       const kind = sniffed ?? file.kind;
+      // Persist the byte-confirmed kind, including for resumed imports (#1539).
+      file.kind = kind;
       const mediaInfo = probeMediaInfo(bytes, kind);
 
       if (file.stage === 'pending') {

@@ -534,3 +534,45 @@ describe('signature-first classification and probed media info (ADR-0026, #547)'
     assert.deepEqual(failures, [{ id: [...world.rows.keys()][0], failure: 'decode-failed' }]);
   });
 });
+
+test('#1539: successful kind counts exclude duplicate, failed and cancelled media and survive resume', async () => {
+  const world = harness();
+  const jpeg = readFileSync(join(FIXTURES, 'exif-full.jpg'));
+  const png = readFileSync(join(FIXTURES, '../provenance/png-parameters.png'));
+  const mp4 = readFileSync(join(FIXTURES, '../video/playable-vp9-opus.mp4'));
+  const image = addSource(world, 'image.png', png);
+  const video = addSource(world, 'clip.mp4', mp4);
+  const duplicate = addSource(world, 'duplicate.jpg', jpeg);
+  world.hashes.add(createHash('sha256').update(jpeg).digest('hex'));
+  const failed = { path: '/missing.png', fileName: 'missing.png', kind: 'png' as const };
+  const result = await world.engine().importFiles([image, video, duplicate, failed], 'copy', 'card');
+  assert.equal(result.imported, 2);
+  assert.deepEqual(result.importedKinds, { png: 1, video: 1 }, 'byte-confirmed kinds, not candidate suffix hints');
+  assert.equal(result.duplicates, 1);
+  assert.equal(result.failed, 1);
+
+  const controller = new AbortController();
+  const cancelled = harness({
+    generateThumbs: () => {
+      controller.abort();
+      return Promise.resolve({ generated: true, width: 1, height: 1 });
+    },
+  });
+  const first = addSource(cancelled, 'image.png', png);
+  const second = addSource(cancelled, 'clip.mp4', mp4);
+  const partial = await cancelled.engine().importFiles([first, second], 'copy', 'card', controller.signal);
+  assert.deepEqual(partial.importedKinds, { png: 1 });
+  assert.equal(partial.cancelled, 1);
+  assert.equal(await cancelled.engine().resume(), null, 'user cancellation finalizes rather than resuming the batch');
+
+  let retry = false;
+  const interrupted = harness({
+    generateThumbs: () =>
+      retry ? Promise.resolve({ generated: true, width: 1, height: 1 }) : Promise.reject(new Error('thumbnail failure after row commit')),
+  });
+  const retained = await interrupted.engine().importFiles([addSource(interrupted, 'image.png', png)], 'copy', 'card');
+  assert.deepEqual(retained.importedKinds, { png: 1 });
+  retry = true;
+  const resumed = await interrupted.engine().resume();
+  assert.deepEqual(resumed?.importedKinds, { png: 1 });
+});

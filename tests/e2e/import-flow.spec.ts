@@ -155,9 +155,9 @@ test('ACCEPTANCE (#484): sidecars import into encrypted custody — no plaintext
 
     // The scan card reports the companion and the unmatched stray honestly.
     await expect(page.getByText(/JPG · 1 sidecar$/u)).toBeVisible();
-    await expect(page.getByText('1 sidecar file without a matching photo skipped')).toBeVisible();
-    await page.getByRole('button', { name: 'Import 1 photos', exact: true }).click();
-    await expect(page.getByText('All 1 photos imported and encrypted.')).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByText('1 sidecar file without matching media skipped')).toBeVisible();
+    await page.getByRole('button', { name: 'Import 1 photo', exact: true }).click();
+    await expect(page.getByText('All 1 photo imported and encrypted.')).toBeVisible({ timeout: 30_000 });
     await page.getByRole('button', { name: 'Show in library' }).click();
 
     // Encrypted custody: the XMP text exists nowhere in the library profile.
@@ -203,7 +203,9 @@ test('Move import: warning shown, sources emptied only after verified import', a
     await expect(page.getByRole('button', { name: 'Import 3 photos' })).toBeDisabled();
     await page.getByRole('checkbox', { name: /I understand verified source files/u }).click();
     await page.getByRole('button', { name: 'Import 3 photos' }).click();
-    await expect(page.getByText('3 moved · 0 retained after encrypted custody verification.')).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByText('3 photos imported · 3 moved · 0 retained after encrypted custody verification.')).toBeVisible({
+      timeout: 30_000,
+    });
 
     // Every file verified (decrypt + re-hash) before its source was removed.
     expect(readdirSync(card)).toEqual([]);
@@ -274,7 +276,9 @@ test('Folder Move (#489): explicit consent, verified per-file deletion, and fold
     await expect(page.getByRole('button', { name: 'Import 3 photos' })).toBeDisabled();
     await page.getByRole('checkbox', { name: /I understand verified source files/u }).click();
     await page.getByRole('button', { name: 'Import 3 photos' }).click();
-    await expect(page.getByText('3 moved · 0 retained after encrypted custody verification.')).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByText('3 photos imported · 3 moved · 0 retained after encrypted custody verification.')).toBeVisible({
+      timeout: 30_000,
+    });
     await page.getByRole('button', { name: 'Show in library' }).click();
     await expect(page.getByTestId('virtual-grid').locator('.ovl-grid__cell')).toHaveCount(3);
 
@@ -300,7 +304,7 @@ test('Google Drive import (#465): selected cloud files use the copy-only encrypt
     await page.getByRole('radio', { name: 'Google Drive' }).click();
     await page.getByText('Choose photos from Google Drive').click();
 
-    await expect(page.getByText('3 photos selected from Google Drive')).toBeVisible();
+    await expect(page.getByText('3 files selected from Google Drive')).toBeVisible();
     await expect(page.getByText('3 new ·')).toBeVisible();
     await expect(page.getByRole('radio', { name: 'Move' })).toBeDisabled();
     await page.getByRole('button', { name: 'Import 3 photos' }).click();

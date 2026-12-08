@@ -57,6 +57,7 @@ const PHOTO: PhotoRecord = {
 
 const SUMMARY: ImportSummary = {
   imported: 1,
+  importedKinds: { jpeg: 1 },
   moved: 0,
   retained: 1,
   duplicates: 0,

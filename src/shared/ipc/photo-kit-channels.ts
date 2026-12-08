@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { mediaKindCountsSchema } from '../library/media-counts.js';
 
 import type { ChannelDefinition, EventDefinition } from './channels.js';
 import { exportDisclosureIntentSchema } from './export-channels.js';
@@ -25,6 +26,7 @@ export const photoKitAssetSchema = z.object({
 });
 const importSummary = z.object({
   imported: z.number().int().nonnegative(),
+  importedKinds: mediaKindCountsSchema,
   moved: z.number().int().nonnegative(),
   retained: z.number().int().nonnegative(),
   duplicates: z.number().int().nonnegative(),

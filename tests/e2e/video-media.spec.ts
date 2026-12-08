@@ -105,8 +105,8 @@ test('ACCEPTANCE (#549): an MP4 classifies by content, imports transactionally, 
     await page.getByRole('button', { name: 'Start a new library' }).click();
     await page.getByRole('button', { name: 'Import', exact: true }).click();
     await expect(page.getByText('2 new ·')).toBeVisible();
-    await page.getByRole('button', { name: 'Import 2 photos' }).click();
-    await expect(page.getByText('All 2 photos imported and encrypted.')).toBeVisible({ timeout: 30_000 });
+    await page.getByRole('button', { name: 'Import 1 photo and 1 video' }).click();
+    await expect(page.getByText('All 1 photo and 1 video imported and encrypted.')).toBeVisible({ timeout: 30_000 });
     await page.getByRole('button', { name: 'Show in library' }).click();
 
     // Rows classify by CONTENT: the MP4 records container facts, the spoofed
