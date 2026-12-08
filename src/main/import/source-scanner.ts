@@ -7,6 +7,7 @@ import { LIBRARY_DOCUMENT_EXTENSION } from '../../shared/library/library-documen
 import { classifyMediaFile } from '../../shared/library/media-files.js';
 import { sniffImageKind, sniffVideoKind } from '../../shared/library/media-signatures.js';
 import { classifySidecarFile, sidecarStem, type SidecarRole } from '../../shared/library/sidecar-files.js';
+import type { MediaKindCounts } from '../../shared/library/media-counts.js';
 import type { FileKind } from '../../shared/library/types.js';
 
 // Import source discovery + scan (#84): the numbers behind the design's
@@ -53,6 +54,7 @@ export interface SourceScanSummary {
    * `total === 0` means "nothing here can be imported" (#745 review). */
   readonly total: number;
   readonly newCount: number;
+  readonly newKinds: MediaKindCounts;
   readonly newBytes: number;
   /** RAW/JPG split of the NEW files (the card's "812 RAW / 392 JPG"). */
   readonly newRaw: number;
@@ -94,13 +96,21 @@ function isPackageDirectory(name: string): boolean {
   return PACKAGE_DIRECTORY_SUFFIXES.some((suffix) => lower.endsWith(suffix));
 }
 
-async function hashFile(path: string): Promise<string> {
+async function hashFile(path: string): Promise<{ readonly contentHash: string; readonly kind: FileKind | null }> {
   const hasher = createHash('sha256');
   const stream = createReadStream(path);
+  const header = Buffer.alloc(SNIFF_HEADER_BYTES);
+  let headerLength = 0;
   for await (const chunk of stream) {
-    hasher.update(chunk as Buffer);
+    const bytes = chunk as Buffer;
+    // Reuse the required hash read: at most 64 KiB is retained for classification.
+    if (headerLength < SNIFF_HEADER_BYTES) {
+      headerLength += bytes.copy(header, headerLength, 0, Math.min(bytes.length, SNIFF_HEADER_BYTES - headerLength));
+    }
+    hasher.update(bytes);
   }
-  return hasher.digest('hex');
+  const prefix = header.subarray(0, headerLength);
+  return { contentHash: hasher.digest('hex'), kind: sniffImageKind(prefix) ?? sniffVideoKind(prefix) };
 }
 
 // A container header large enough for every signature the import engine checks:
@@ -122,9 +132,9 @@ async function readHeader(path: string, length: number): Promise<Buffer> {
 // SAME decision import-engine makes before it will insert a row (#548): a still
 // signature wins first, then a container signature; neither → the file will be
 // rejected at import, so the scan must not promise it as importable.
-async function isImportableContainer(path: string): Promise<boolean> {
+async function sniffImportableContainer(path: string): Promise<FileKind | null> {
   const header = await readHeader(path, SNIFF_HEADER_BYTES);
-  return (sniffImageKind(header) ?? sniffVideoKind(header)) !== null;
+  return sniffImageKind(header) ?? sniffVideoKind(header);
 }
 
 interface DiscoveredMedia {
@@ -285,6 +295,7 @@ export async function scanCandidates(
 ): Promise<{ readonly summary: SourceScanSummary; readonly files: readonly ScannedFile[] }> {
   const files: ScannedFile[] = [];
   let newCount = 0;
+  const newKinds: MediaKindCounts = {};
   let newBytes = 0;
   let newRaw = 0;
   let newJpg = 0;
@@ -298,6 +309,7 @@ export async function scanCandidates(
     // no-supported-files signal (#745 review).
     total: files.length,
     newCount,
+    newKinds: { ...newKinds },
     newBytes,
     newRaw,
     newJpg,
@@ -322,27 +334,33 @@ export async function scanCandidates(
     // skip-unreadable stance).
     let size: number;
     let contentHash: string;
+    let kind = candidate.kind;
     try {
       size = (await stat(candidate.path)).size;
       // Signature-gate container kinds before hashing so the ready count never
       // promises an import the engine will reject (#548): a `.ts`/audio file
       // whose bytes are not a recognized media signature is dropped here, and —
       // because import re-scans through this same path — never even attempted.
-      if ((candidate.kind === 'video' || candidate.kind === 'audio') && !(await isImportableContainer(candidate.path))) {
-        continue;
+      if (candidate.kind === 'video' || candidate.kind === 'audio') {
+        const sniffed = await sniffImportableContainer(candidate.path);
+        if (sniffed === null) continue;
+        kind = sniffed;
       }
-      contentHash = await hashFile(candidate.path);
+      const hashed = await hashFile(candidate.path);
+      contentHash = hashed.contentHash;
+      kind = hashed.kind ?? kind;
     } catch {
       continue;
     }
     const isNew = !deps.hasContentHash(contentHash);
     if (isNew) {
       newCount += 1;
+      newKinds[kind] = (newKinds[kind] ?? 0) + 1;
       newBytes += size;
       newSidecars += candidate.sidecars?.length ?? 0;
-      if (candidate.kind === 'raw') {
+      if (kind === 'raw') {
         newRaw += 1;
-      } else if (candidate.kind === 'jpeg') {
+      } else if (kind === 'jpeg') {
         newJpg += 1;
       } else {
         newOther += 1;

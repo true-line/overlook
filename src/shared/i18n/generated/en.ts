@@ -437,7 +437,29 @@ export const en = {
   "feed.select": "Select {photo}",
   "grid.regionLabel": "Photos",
   "import.copy.sourcePath": "import source path",
-  "import.move.complete": "{moved} moved · {retained} retained after encrypted custody verification.",
+  "import.media.audio": "{count, plural, one {# audio file} other {# audio files}}",
+  "import.media.audioFormat": "Audio",
+  "import.media.button": "Import {media}",
+  "import.media.cancelledCount": "{count, number} cancelled",
+  "import.media.complete": "Import complete: {media} imported and encrypted",
+  "import.media.duplicates": "{count, plural, one {# duplicate} other {# duplicates}}",
+  "import.media.failed": "{count, number} failed",
+  "import.media.files": "{count, plural, one {# file} other {# files}}",
+  "import.media.finished": "Import finished: {counts}",
+  "import.media.imported": "{media} imported",
+  "import.media.moved": "{count, number} moved",
+  "import.media.otherFormat": "Other",
+  "import.media.photos": "{count, plural, one {# photo} other {# photos}}",
+  "import.media.ready": "{media} ready to import",
+  "import.media.retained": "{count, number} retained",
+  "import.media.selected": "{count, plural, one {# file} other {# files}} selected from Google Drive",
+  "import.media.sidecars": "{count, plural, one {# sidecar} other {# sidecars}}",
+  "import.media.summary": "{count} new · {bytes} · {formats}",
+  "import.media.toast": "Imported {media}",
+  "import.media.unmatched": "{count, plural, one {# sidecar file} other {# sidecar files}} without matching media skipped",
+  "import.media.videoFormat": "Video",
+  "import.media.videos": "{count, plural, one {# video} other {# videos}}",
+  "import.move.complete": "{media} imported · {moved} moved · {retained} retained after encrypted custody verification.",
   "import.move.consent": "I understand verified source files will be deleted and unverified files will be retained.",
   "import.move.warning.drop": "Each imported original will be deleted from its original folder only after encrypted custody and decrypt/hash verification. Folders and unrelated files stay.",
   "import.move.warning.folder": "Each imported original will be deleted from this folder only after encrypted custody and decrypt/hash verification. The folder and unrelated files stay.",
@@ -459,7 +481,7 @@ export const en = {
   "import.progress.cancelledBeforeCopy": "Import cancelled while checking files.",
   "import.progress.cancelling": "Cancelling import…",
   "import.progress.checking": "Checking files for duplicates",
-  "import.progress.copyComplete": "All {imported} photos imported and encrypted.",
+  "import.progress.copyComplete": "All {media} imported and encrypted.",
   "import.progress.copying": "Copying & encrypting",
   "import.progress.failedRun": "Import did not finish. Check the library and source before trying again.",
   "import.progress.failedScan": "Could not scan the selected files.",
@@ -1465,11 +1487,30 @@ interface InterpolatedMessageArguments {
   "feed.deselect": { "photo": MessageValue };
   "feed.open": { "photo": MessageValue };
   "feed.select": { "photo": MessageValue };
-  "import.move.complete": { "moved": MessageValue; "retained": MessageValue };
+  "import.media.audio": { "count": number };
+  "import.media.button": { "media": MessageValue };
+  "import.media.cancelledCount": { "count": number | bigint };
+  "import.media.complete": { "media": MessageValue };
+  "import.media.duplicates": { "count": number };
+  "import.media.failed": { "count": number | bigint };
+  "import.media.files": { "count": number };
+  "import.media.finished": { "counts": MessageValue };
+  "import.media.imported": { "media": MessageValue };
+  "import.media.moved": { "count": number | bigint };
+  "import.media.photos": { "count": number };
+  "import.media.ready": { "media": MessageValue };
+  "import.media.retained": { "count": number | bigint };
+  "import.media.selected": { "count": number };
+  "import.media.sidecars": { "count": number };
+  "import.media.summary": { "bytes": MessageValue; "count": MessageValue; "formats": MessageValue };
+  "import.media.toast": { "media": MessageValue };
+  "import.media.unmatched": { "count": number };
+  "import.media.videos": { "count": number };
+  "import.move.complete": { "media": MessageValue; "moved": MessageValue; "retained": MessageValue };
   "import.photoKit.asset": { "dimensions": MessageValue; "fileName": MessageValue; "mediaType": MessageValue };
   "import.photoKit.selected": { "selected": MessageValue; "total": MessageValue };
   "import.photoKit.selectedLimited": { "selected": MessageValue; "total": MessageValue };
-  "import.progress.copyComplete": { "imported": MessageValue };
+  "import.progress.copyComplete": { "media": MessageValue };
   "import.progress.partialResult": { "counts": MessageValue };
   "inspector.custody.locked": { "id": MessageValue };
   "inspector.edits.cropped": { "height": MessageValue; "width": MessageValue };

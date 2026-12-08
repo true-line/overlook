@@ -99,7 +99,7 @@ test('P0 #486: Finder-shaped drops over a modal stay responsive and cannot open 
   await expect(page.getByText('Drop photos to import')).toBeVisible();
 
   expect(await dispatchFinderEvent(page, 'drop', '.ovl-dialog')).toBe(true);
-  const importDialog = page.getByRole('dialog', { name: 'Import photos' });
+  const importDialog = page.getByRole('dialog', { name: 'Import media' });
   await expect(importDialog).toBeVisible();
   await expect(importDialog.getByText('3 photos ready to import')).toBeVisible();
   expect(app.windows()).toHaveLength(1);
@@ -130,7 +130,7 @@ test('P0 #486: Finder-shaped drops over a modal stay responsive and cannot open 
   await stageFinderFiles(page, [unsupported]);
   expect(await dispatchFinderEvent(page, 'drop', '.ovl-dialog')).toBe(true);
   await expect(page.getByLabel('Notification', { exact: true }).getByText('Nothing to import — drop photo files')).toBeVisible();
-  await expect(page.getByRole('dialog', { name: 'Import photos' })).toHaveCount(0);
+  await expect(page.getByRole('dialog', { name: 'Import media' })).toHaveCount(0);
   await expect(page.getByRole('dialog', { name: 'Settings' })).toBeVisible();
   expect(app.windows()).toHaveLength(1);
 });
@@ -143,7 +143,7 @@ test('P0 #406: 800 Finder paths route into one running window and one import bat
     app.emit('second-instance', {}, ['/Electron', '/app', ...openedPaths], process.cwd(), {});
   }, paths);
 
-  await expect(page.getByRole('dialog', { name: 'Import photos' })).toBeVisible();
+  await expect(page.getByRole('dialog', { name: 'Import media' })).toBeVisible();
   await expect(page.getByText('800 photos ready to import')).toBeVisible({ timeout: 15_000 });
   expect(app.windows()).toHaveLength(1);
   await expectNativeAttentionMatchesHarness(app);
@@ -160,14 +160,16 @@ test('P0 #406/#489: a dropped folder recursively moves only admitted files after
     app.emit('open-file', { preventDefault: () => undefined }, openedFolder);
   }, folder);
 
-  await expect(page.getByRole('dialog', { name: 'Import photos' })).toBeVisible();
+  await expect(page.getByRole('dialog', { name: 'Import media' })).toBeVisible();
   await expect(page.getByText('3 photos ready to import')).toBeVisible();
   await page.getByRole('radio', { name: 'Move' }).click();
   await expect(page.getByRole('alert')).toContainText('Folders and unrelated files stay.');
   await expect(page.getByRole('button', { name: 'Import 3 photos' })).toBeDisabled();
   await page.getByRole('checkbox', { name: /I understand verified source files/u }).click();
   await page.getByRole('button', { name: 'Import 3 photos' }).click();
-  await expect(page.getByText('3 moved · 0 retained after encrypted custody verification.')).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText('3 photos imported · 3 moved · 0 retained after encrypted custody verification.')).toBeVisible({
+    timeout: 30_000,
+  });
   expect(paths.every((path) => !existsSync(path))).toBe(true);
   expect(existsSync(join(folder, 'nested'))).toBe(true);
   expect(existsSync(unrelated)).toBe(true);
@@ -199,12 +201,12 @@ test('P0 #799: a moved Finder library package repairs its missing path and opens
     return (await overlook.libraries.current()).library;
   });
   expect(current).toMatchObject({ id: created.id, path: moved, open: true, missing: false });
-  await expect(second.page.getByRole('dialog', { name: 'Import photos' })).toHaveCount(0);
+  await expect(second.page.getByRole('dialog', { name: 'Import media' })).toHaveCount(0);
   await expectNativeAttentionMatchesHarness(second.app);
 
   await second.app.evaluate(({ app }, fixture) => app.emit('open-file', { preventDefault: () => undefined }, fixture), FIXTURE);
-  await second.page.getByRole('button', { name: 'Import 1 photos', exact: true }).click();
-  await expect(second.page.getByText('All 1 photos imported and encrypted.')).toBeVisible({ timeout: 30_000 });
+  await second.page.getByRole('button', { name: 'Import 1 photo', exact: true }).click();
+  await expect(second.page.getByText('All 1 photo imported and encrypted.')).toBeVisible({ timeout: 30_000 });
   await expect
     .poll(() => (JSON.parse(readFileSync(join(moved, 'OverlookSummary.json'), 'utf8')) as { itemCount?: unknown }).itemCount)
     .toBe(1);

@@ -115,8 +115,8 @@ test('full circle: import a real RAF, lightbox-export as JPEG from its preview',
     // Import the RAF (the only photo), then export it as JPEG from the
     // lightbox — the #98 preview policy end to end.
     await page.getByRole('button', { name: 'Import', exact: true }).click();
-    await page.getByRole('button', { name: 'Import 1 photos' }).click();
-    await expect(page.getByText('All 1 photos imported and encrypted.')).toBeVisible({ timeout: 30_000 });
+    await page.getByRole('button', { name: 'Import 1 photo' }).click();
+    await expect(page.getByText('All 1 photo imported and encrypted.')).toBeVisible({ timeout: 30_000 });
     await page.getByRole('button', { name: 'Show in library' }).click();
 
     await page.locator('.ovl-tile__img').first().waitFor();
@@ -152,8 +152,8 @@ test('HEIC import renders oriented previews and Original export remains byte-fai
   const { app, page } = await launch(destination, { OVERLOOK_SEED: '0', OVERLOOK_IMPORT_SOURCE: card });
   try {
     await page.getByRole('button', { name: 'Import', exact: true }).click();
-    await page.getByRole('button', { name: 'Import 1 photos' }).click();
-    await expect(page.getByText('All 1 photos imported and encrypted.')).toBeVisible({ timeout: 30_000 });
+    await page.getByRole('button', { name: 'Import 1 photo' }).click();
+    await expect(page.getByText('All 1 photo imported and encrypted.')).toBeVisible({ timeout: 30_000 });
     await page.getByRole('button', { name: 'Show in library' }).click();
 
     const tile = page.locator('.ovl-tile__img').first();
@@ -190,8 +190,8 @@ test('metadata-lite JPEG imports with decoded dimensions, renders, and exports b
   const { app, page } = await launch(destination, { OVERLOOK_SEED: '0', OVERLOOK_IMPORT_SOURCE: card });
   try {
     await page.getByRole('button', { name: 'Import', exact: true }).click();
-    await page.getByRole('button', { name: 'Import 1 photos' }).click();
-    await expect(page.getByText('All 1 photos imported and encrypted.')).toBeVisible({ timeout: 30_000 });
+    await page.getByRole('button', { name: 'Import 1 photo' }).click();
+    await expect(page.getByText('All 1 photo imported and encrypted.')).toBeVisible({ timeout: 30_000 });
     await page.getByRole('button', { name: 'Show in library' }).click();
 
     const row = await page.evaluate<{ width: number; height: number }>(
@@ -228,8 +228,8 @@ test('EXIF dimension mismatch keeps decoded dimensions and warns in the Inspecto
   const { app, page } = await launch(destination, { OVERLOOK_SEED: '0', OVERLOOK_IMPORT_SOURCE: card });
   try {
     await page.getByRole('button', { name: 'Import', exact: true }).click();
-    await page.getByRole('button', { name: 'Import 1 photos' }).click();
-    await expect(page.getByText('All 1 photos imported and encrypted.')).toBeVisible({ timeout: 30_000 });
+    await page.getByRole('button', { name: 'Import 1 photo' }).click();
+    await expect(page.getByText('All 1 photo imported and encrypted.')).toBeVisible({ timeout: 30_000 });
     await page.getByRole('button', { name: 'Show in library' }).click();
 
     const row = await page.evaluate<{ width: number; height: number; dimensionStatus: string }>(

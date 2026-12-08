@@ -17,6 +17,7 @@ const SD_SUMMARY = {
   newBytes: 38_200_000_000,
   newRaw: 812,
   newJpg: 392,
+  newKinds: { raw: 812, jpeg: 392 },
   newOther: 0,
   newSidecars: 0,
   unmatchedCompanions: 0,
@@ -27,6 +28,7 @@ const FOLDER_SUMMARY = {
   newBytes: 12_400_000_000,
   newRaw: 0,
   newJpg: 486,
+  newKinds: { raw: 0, jpeg: 486 },
   newOther: 0,
   newSidecars: 0,
   unmatchedCompanions: 0,
@@ -37,6 +39,7 @@ const DROP_SUMMARY = {
   newBytes: 61_000_000,
   newRaw: 1,
   newJpg: 1,
+  newKinds: { raw: 1, jpeg: 1 },
   newOther: 0,
   newSidecars: 0,
   unmatchedCompanions: 0,
@@ -47,6 +50,7 @@ const DRIVE_SUMMARY = {
   newBytes: 82_000_000,
   newRaw: 1,
   newJpg: 1,
+  newKinds: { raw: 1, jpeg: 1 },
   newOther: 0,
   newSidecars: 0,
   unmatchedCompanions: 0,
@@ -186,7 +190,7 @@ export const FolderFlow: Story = {
       await expect(body.getByText('/Users/ansel/Pictures/Lightroom Exports')).toBeVisible();
     });
     await expect(body.getByRole('button', { name: 'Copy import source path' })).toBeVisible();
-    await expect(body.getByText('486 new · 12.4 GB · 0 RAW / 486 JPG')).toBeVisible();
+    await expect(body.getByText('486 new · 12.4 GB · 486 JPG')).toBeVisible();
     await expect(body.getByRole('button', { name: /Import 486 photos/u })).toBeVisible();
     await expect(body.getByRole('radio', { name: 'Move' })).toBeEnabled();
     await userEvent.click(body.getByRole('radio', { name: 'Move' }));
@@ -248,9 +252,9 @@ export const GoogleDriveFiles: Story = {
   play: async ({ canvasElement }) => {
     const body = within(canvasElement.ownerDocument.body);
     await userEvent.click(body.getByRole('radio', { name: 'Google Drive' }));
-    await userEvent.click(body.getByText('Choose photos from Google Drive'));
+    await userEvent.click(body.getByText('Choose files from Google Drive'));
     await waitFor(async () => {
-      await expect(body.getByText('3 photos selected from Google Drive')).toBeVisible();
+      await expect(body.getByText('3 files selected from Google Drive')).toBeVisible();
     });
     await expect(body.getByText('2 new · 82 MB · 1 RAW / 1 JPG')).toBeVisible();
     await expect(body.getByText('1 unsupported or unavailable file skipped')).toBeVisible();

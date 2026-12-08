@@ -2,7 +2,7 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { createHash, randomBytes } from 'node:crypto';
-import { chmodSync, mkdtempSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, readFileSync, mkdtempSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -229,6 +229,8 @@ describe('dropped-file scan (#237)', () => {
     assert.deepEqual(files.map((file) => file.fileName).sort(), ['spoofed-jpeg.ts', 'supported-h264-aac.ts']);
     assert.equal(summary.newCount, 2);
     assert.equal(summary.total, 2);
+    assert.deepEqual(summary.newKinds, { video: 1, jpeg: 1 });
+    assert.equal(files.find((file) => file.fileName === 'spoofed-jpeg.ts')?.kind, 'video', 'preserve the engine admission hint');
   });
 
   test('#548: a drop of only unimportable containers reports total 0 — the no-supported-files path (#745 review)', async () => {
@@ -296,4 +298,31 @@ describe('volume enumeration (#84)', () => {
       kind: 'folder',
     });
   });
+});
+
+test('#1539: PNG/MP4 scan counts exclude duplicates and snapshots retain their own inventory', async () => {
+  const fixture = join(import.meta.dirname, '../../../tests/fixtures');
+  const png = join(fixture, 'provenance/png-parameters.png');
+  const mp4 = join(fixture, 'video/playable-vp9-opus.mp4');
+  const snapshots: Readonly<Record<string, number>>[] = [];
+  const { summary } = await scanFiles([png, mp4], { hasContentHash: () => false }, (progress) => snapshots.push(progress.newKinds));
+  assert.deepEqual(summary.newKinds, { png: 1, video: 1 });
+  assert.deepEqual(snapshots[0], {}, 'a later update cannot mutate an earlier scan event');
+  const duplicatePng = createHash('sha256').update(readFileSync(png)).digest('hex');
+  const rechecked = await scanFiles([png, mp4], { hasContentHash: (hash) => hash === duplicatePng });
+  assert.equal(rechecked.summary.total, 2);
+  assert.equal(rechecked.summary.newCount, 1);
+  assert.deepEqual(rechecked.summary.newKinds, { video: 1 });
+});
+
+test('#1539 review: still-image suffixes cannot override recognized media signatures in preview', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'overlook-scan-signatures-'));
+  const fixture = join(import.meta.dirname, '../../../tests/fixtures');
+  writeFileSync(join(dir, 'clip.jpg'), readFileSync(join(fixture, 'video/playable-vp9-opus.mp4')));
+  writeFileSync(join(dir, 'picture.jpg'), readFileSync(join(fixture, 'provenance/png-parameters.png')));
+  writeFileSync(join(dir, 'photo.png'), readFileSync(join(fixture, 'exif/exif-full.jpg')));
+  writeFileSync(join(dir, 'unknown.raf'), Buffer.from('unrecognized RAW header'));
+  const { summary } = await scanSource(dir, { hasContentHash: () => false });
+  assert.equal(summary.newCount, 4);
+  assert.deepEqual(summary.newKinds, { video: 1, png: 1, jpeg: 1, raw: 1 });
 });

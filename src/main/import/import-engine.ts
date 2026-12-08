@@ -6,6 +6,7 @@ import type { ThumbnailOutcome, ThumbnailRequest } from './thumbnail-service.js'
 import type { EnvelopeKey, KeyResolver } from '../crypto/envelope.js';
 import type { SidecarRecord } from '../db/sidecar-repository.js';
 import { probeMediaInfo, sniffImageKind, sniffVideoKind } from '../../shared/library/media-signatures.js';
+import { countMediaKinds, type MediaKindCounts } from '../../shared/library/media-counts.js';
 import type { MediaInfo } from '../../shared/library/media-info.js';
 import type { SidecarRole } from '../../shared/library/sidecar-files.js';
 import type { FileKind, PhotoInsert, PhotoRecord } from '../../shared/library/types.js';
@@ -43,6 +44,8 @@ export interface ManifestFile {
   readonly kind: FileKind;
   stage: ImportFileStage;
   status?: 'imported' | 'duplicate' | 'failed' | 'cancelled' | undefined;
+  /** Committed row kind; absent in journals written before #1539. */
+  importedKind?: FileKind | undefined;
   contentHash?: string | undefined;
   photoId?: string | undefined;
   error?: string | undefined;
@@ -76,6 +79,7 @@ export interface ImportManifest {
 
 export interface ImportSummary {
   readonly imported: number;
+  readonly importedKinds: MediaKindCounts;
   /** Imported sources deleted after verified encrypted custody. */
   readonly moved: number;
   /** Sources intentionally left in place (Copy, duplicate, failed, or cancelled). */
@@ -178,6 +182,17 @@ export class ImportEngine {
     const manifest = await this.deps.journal.read();
     if (manifest === null) {
       return null;
+    }
+    // The insert can commit before its recorded checkpoint. Recover that fact
+    // before cancellation or fallible source I/O, without skipping the remaining
+    // thumbnail/source checks or Move custody verification.
+    for (const file of manifest.files) {
+      if (file.stage !== 'pending' || file.photoId === undefined) continue;
+      const recorded = this.deps.repo.get(file.photoId);
+      if (recorded === undefined) continue;
+      file.importedKind = recorded.fileKind;
+      file.status = 'imported';
+      file.stage = 'recorded';
     }
     // Re-begin = compaction: one fresh snapshot, so the replay log can never
     // grow without bound across repeated crash/resume cycles.
@@ -292,6 +307,11 @@ export class ImportEngine {
       manifest.mode === 'move' ? manifest.files.filter((file) => file.status === 'imported' && file.stage === 'done').length : 0;
     return {
       imported,
+      importedKinds: countMediaKinds(
+        manifest.files
+          .filter((file) => file.status === 'imported')
+          .map((file) => file.importedKind ?? this.deps.repo.get(file.photoId ?? '')?.fileKind ?? 'other'),
+      ),
       moved,
       retained: manifest.files.length - moved,
       duplicates: manifest.files.filter((file) => file.status === 'duplicate').length,
@@ -347,13 +367,7 @@ export class ImportEngine {
       const mediaInfo = probeMediaInfo(bytes, kind);
 
       if (file.stage === 'pending') {
-        // A resumed file whose row already committed under OUR photoId (crash
-        // in the insert→journal window) is ours to finish, not a duplicate.
-        if (file.photoId !== undefined && this.deps.repo.get(file.photoId) !== undefined) {
-          file.status = 'imported';
-          setStage(file, 'recorded');
-          await persist();
-        } else if (this.deps.repo.hasContentHash(contentHash)) {
+        if (this.deps.repo.hasContentHash(contentHash)) {
           file.status = 'duplicate';
           setStage(file, 'done');
           await persist();
@@ -370,6 +384,7 @@ export class ImportEngine {
           // sync-ledger entry commit together or not at all — partial records
           // are never visible to queries.
           this.deps.repo.insert(this.toRecord(file, kind, mediaInfo, manifest.source, meta, ref.bytes, ref.keyId));
+          file.importedKind = kind;
           file.status = 'imported';
           setStage(file, 'recorded');
           await persist();

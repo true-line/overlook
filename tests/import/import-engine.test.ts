@@ -534,3 +534,159 @@ describe('signature-first classification and probed media info (ADR-0026, #547)'
     assert.deepEqual(failures, [{ id: [...world.rows.keys()][0], failure: 'decode-failed' }]);
   });
 });
+
+test('#1539: successful kind counts exclude duplicate, failed and cancelled media and survive resume', async () => {
+  const world = harness();
+  const jpeg = readFileSync(join(FIXTURES, 'exif-full.jpg'));
+  const png = readFileSync(join(FIXTURES, '../provenance/png-parameters.png'));
+  const mp4 = readFileSync(join(FIXTURES, '../video/playable-vp9-opus.mp4'));
+  const image = addSource(world, 'image.png', png);
+  const video = addSource(world, 'clip.mp4', mp4);
+  const duplicate = addSource(world, 'duplicate.jpg', jpeg);
+  world.hashes.add(createHash('sha256').update(jpeg).digest('hex'));
+  const failed = { path: '/missing.png', fileName: 'missing.png', kind: 'png' as const };
+  const result = await world.engine().importFiles([image, video, duplicate, failed], 'copy', 'card');
+  assert.equal(result.imported, 2);
+  assert.deepEqual(result.importedKinds, { png: 1, video: 1 }, 'byte-confirmed kinds, not candidate suffix hints');
+  assert.equal(result.duplicates, 1);
+  assert.equal(result.failed, 1);
+
+  const controller = new AbortController();
+  const cancelled = harness({
+    generateThumbs: () => {
+      controller.abort();
+      return Promise.resolve({ generated: true, width: 1, height: 1 });
+    },
+  });
+  const first = addSource(cancelled, 'image.png', png);
+  const second = addSource(cancelled, 'clip.mp4', mp4);
+  const partial = await cancelled.engine().importFiles([first, second], 'copy', 'card', controller.signal);
+  assert.deepEqual(partial.importedKinds, { png: 1 });
+  assert.equal(partial.cancelled, 1);
+  assert.equal(await cancelled.engine().resume(), null, 'user cancellation finalizes rather than resuming the batch');
+
+  let retry = false;
+  const interrupted = harness({
+    generateThumbs: () =>
+      retry ? Promise.resolve({ generated: true, width: 1, height: 1 }) : Promise.reject(new Error('thumbnail failure after row commit')),
+  });
+  const retained = await interrupted.engine().importFiles([addSource(interrupted, 'image.png', png)], 'copy', 'card');
+  assert.deepEqual(retained.importedKinds, { png: 1 });
+  retry = true;
+  const resumed = await interrupted.engine().resume();
+  assert.deepEqual(resumed?.importedKinds, { png: 1 });
+});
+
+for (const legacy of [false, true]) {
+  test(`#1539: resumed ${legacy ? 'legacy' : 'current'} journal counts keep the committed kind after source bytes change`, async () => {
+    let retry = false;
+    const world = harness({
+      generateThumbs: () =>
+        retry ? Promise.resolve({ generated: true, width: 1, height: 1 }) : Promise.reject(new Error('thumbnail failure after commit')),
+    });
+    const source = addSource(world, 'image.png', readFileSync(join(FIXTURES, '../provenance/png-parameters.png')));
+    const first = await world.engine().importFiles([source], 'copy', 'card');
+    assert.deepEqual(first.importedKinds, { png: 1 });
+    if (legacy) {
+      const pending = world.journalRaw();
+      assert.ok(pending);
+      Object.assign(pending.files[0]!, { importedKind: undefined });
+      world.setJournal(pending);
+    }
+    world.sources.set(source.path, readFileSync(join(FIXTURES, 'exif-full.jpg')));
+    retry = true;
+    const resumed = await world.engine().resume();
+    assert.deepEqual(resumed?.importedKinds, { png: 1 }, 'the committed original is PNG even though the source is now JPEG');
+  });
+}
+
+for (const scenario of [
+  { mode: 'copy', source: 'missing', custody: true },
+  { mode: 'copy', source: 'unrecognized', custody: true },
+  { mode: 'copy', source: 'healthy', custody: true },
+  { mode: 'move', source: 'missing', custody: true },
+  { mode: 'move', source: 'unrecognized', custody: true },
+  { mode: 'move', source: 'healthy', custody: true },
+  { mode: 'move', source: 'healthy', custody: false },
+] as const) {
+  test(`#1539 review: pending ${scenario.mode} journal with committed video, ${scenario.source} source, custody=${String(scenario.custody)}`, async () => {
+    const world = harness({ generateThumbs: () => Promise.reject(new Error('stop after row commit')) });
+    const bytes = readFileSync(join(FIXTURES, '../video/playable-vp9-opus.mp4'));
+    const source = { ...addSource(world, 'clip.mp4', bytes), kind: 'video' as const };
+    const first = await world.engine().importFiles([source], scenario.mode, 'card');
+    const pending = world.journalRaw();
+    assert.ok(pending);
+    const file = pending.files[0]!;
+    file.stage = 'pending';
+    delete file.status;
+    delete file.importedKind;
+    delete file.error;
+    world.setJournal(pending); // insert succeeded before its recorded checkpoint persisted
+    if (scenario.source === 'missing') world.sources.delete(source.path);
+    if (scenario.source === 'unrecognized') world.sources.set(source.path, Buffer.from('not a media signature'));
+    let verifications = 0;
+    let deletions = 0;
+    const engine = new ImportEngine({
+      ...world.deps,
+      generateThumbs: () => Promise.resolve({ generated: true, width: 1, height: 1 }),
+      blobs: {
+        ...world.deps.blobs,
+        verifyOriginal: (hash, resolve, photoId) => {
+          verifications += 1;
+          return scenario.custody ? world.deps.blobs.verifyOriginal(hash, resolve, photoId) : Promise.resolve(false);
+        },
+      },
+      deleteFile: async (path) => {
+        deletions += 1;
+        await world.deps.deleteFile(path);
+      },
+    });
+    const resumed = await engine.resume();
+    assert.equal(resumed?.imported, 1);
+    assert.deepEqual(resumed?.importedKinds, { video: 1 });
+    assert.deepEqual(resumed?.photoIds, first.photoIds);
+    assert.equal(resumed?.failed, 0, 'fallible source work cannot erase a committed import');
+    assert.equal(world.insertCalls(), 1);
+    const removed = scenario.mode === 'move' && scenario.source === 'healthy' && scenario.custody;
+    assert.equal(resumed?.moved, removed ? 1 : 0);
+    assert.equal(deletions, removed ? 1 : 0);
+    assert.equal(verifications, scenario.mode === 'move' && scenario.source === 'healthy' ? 1 : 0);
+    if (scenario.source === 'unrecognized') assert.deepEqual(world.sources.get(source.path), Buffer.from('not a media signature'));
+    if (scenario.source === 'healthy' && !removed) assert.deepEqual(world.sources.get(source.path), bytes);
+    if (scenario.source !== 'healthy' || !scenario.custody)
+      assert.notEqual(world.journalRaw(), null, 'unfinished work remains recoverable');
+  });
+}
+
+test('#1539 review: cancellation preserves a committed pending row and cancels only the uncommitted remainder', async () => {
+  const world = harness({ generateThumbs: () => Promise.reject(new Error('stop after row commit')) });
+  const source = {
+    ...addSource(world, 'clip.mp4', readFileSync(join(FIXTURES, '../video/playable-vp9-opus.mp4'))),
+    kind: 'video' as const,
+  };
+  const first = await world.engine().importFiles([source], 'move', 'card');
+  const pending = world.journalRaw();
+  assert.ok(pending);
+  const file = pending.files[0]!;
+  file.stage = 'pending';
+  delete file.status;
+  delete file.importedKind;
+  const next = addSource(world, 'next.jpg', readFileSync(join(FIXTURES, 'exif-full.jpg')));
+  pending.files.push({ ...next, stage: 'pending' });
+  world.setJournal(pending);
+  const controller = new AbortController();
+  controller.abort();
+  const resumed = await new ImportEngine({
+    ...world.deps,
+    readFile: () => Promise.reject(new Error('cancelled recovery must not read sources')),
+    deleteFile: () => Promise.reject(new Error('cancelled recovery must not delete sources')),
+  }).resume(controller.signal);
+  assert.equal(resumed?.imported, 1);
+  assert.deepEqual(resumed?.importedKinds, { video: 1 });
+  assert.deepEqual(resumed?.photoIds, first.photoIds);
+  assert.equal(resumed?.cancelled, 1);
+  assert.equal(resumed?.moved, 0);
+  assert.equal(resumed?.failed, 0);
+  assert.equal(world.sources.size, 2);
+  assert.notEqual(world.journalRaw(), null);
+});

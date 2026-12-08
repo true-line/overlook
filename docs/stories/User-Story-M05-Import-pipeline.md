@@ -47,3 +47,37 @@ Notable: the #90 E2E caught a real fresh-profile bug (photos.key_id FK row only 
 ## Definition of done
 
 See the epic issue [#40](https://github.com/qwts/photos/issues/40) — the epic body is canonical; this page is the planning index entry.
+
+## Import media labels (#1539)
+
+The source card lists only formats present among new files (including PNG,
+Video and Audio); zero RAW/JPG buckets must not masquerade as another format.
+Photo/video/audio counts in the import button and completion messages reflect
+that inventory. Completion uses successful imported outcomes, independently of
+preview totals, duplicates, failures, and cancellation. Byte-confirmed kinds
+win over suffix hints for every candidate; classification reuses the bounded
+header retained during the required hash read. Resumed results retain the committed kind
+even if source bytes change before a retry, including older journals. Recovery
+recognizes a committed row before fallible source reads or cancellation when the
+insert preceded its journal checkpoint; remaining Move cleanup still requires
+verified custody. Move
+retains its verified-custody counts.
+
+Acceptance:
+
+1. Import one PNG: the source card says `1 PNG`; the action says `Import 1 photo`.
+2. Import one MP4: the action says `Import 1 video`; the completed modal and
+   post-close toast report one video, never one photo.
+3. Select a PNG and MP4: list both formats and one photo plus one video. If a
+   recheck finds a duplicate or a file fails/cancels, count only successfully
+   imported kinds in the result; keep failure/cancellation/retained counts.
+4. Repeat with folder, drop, and Google Drive sources. Apple Photos uses the
+   selected assets' media types, then the shared engine's successful result.
+   Check singular/plural copy and the completion announcement, including successful
+   media and all failure/cancellation counts in a partial result. Move still
+   requires explicit consent and verified custody before source deletion.
+
+Automated evidence: `tests/import/source-scanner.test.ts`,
+`tests/import/import-engine.test.ts`, `tests/dom/import-progress.test.tsx`, and
+hosted `tests/e2e/video-media.spec.ts` / `video-playback.spec.ts`. The existing
+import-flow and PhotoKit E2E paths retain ordinary image and Move coverage.

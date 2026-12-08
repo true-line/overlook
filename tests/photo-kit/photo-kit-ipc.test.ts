@@ -23,6 +23,7 @@ describe('PhotoKit IPC adapters (#798)', () => {
     let admitted = 0;
     let importSummary = {
       imported: 1,
+      importedKinds: { video: 1 },
       moved: 0,
       retained: 1,
       duplicates: 0,
@@ -74,6 +75,7 @@ describe('PhotoKit IPC adapters (#798)', () => {
     });
     assert.deepEqual(await invoke(channels.photoKitImportRun.name, { reviewId: REVIEW_ID, assetIds: ['asset'] }), {
       imported: 1,
+      importedKinds: { video: 1 },
       moved: 0,
       retained: 1,
       duplicates: 0,
@@ -88,7 +90,7 @@ describe('PhotoKit IPC adapters (#798)', () => {
       payload: { source: 'apple-photos', mode: 'copy', imported: 1, duplicates: 0, failed: 0, cancelled: 0 },
     });
 
-    importSummary = { ...importSummary, imported: 0, retained: 0, failed: 1, photoIds: [] };
+    importSummary = { ...importSummary, imported: 0, importedKinds: { video: 0 }, retained: 0, failed: 1, photoIds: [] };
     await invoke(channels.photoKitImportRun.name, { reviewId: REVIEW_ID, assetIds: ['asset'] });
     assert.equal(imported, 1);
     assert.equal(activity[1]?.outcome, 'partial');
@@ -126,6 +128,7 @@ describe('PhotoKit IPC adapters (#798)', () => {
       runImport: () =>
         Promise.resolve({
           imported: 0,
+          importedKinds: {},
           moved: 0,
           retained: 0,
           duplicates: 0,

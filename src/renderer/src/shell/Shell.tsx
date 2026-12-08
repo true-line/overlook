@@ -1,6 +1,7 @@
 import { backupIndexPendingToast } from './backup-toast.js';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
+import { formatImportToast } from '../import/import-labels.js';
 import { FormattedMessage, defineMessages, useIntl } from 'react-intl';
 
 import './shell.css';
@@ -583,11 +584,11 @@ export function Shell({
             dispatch({ type: 'source/set', source: 'recent' });
           }}
           onRejectedDrop={rejectExternalDrop}
-          onComplete={(imported) => {
+          onComplete={(result) => {
             // Green completion toast with exact counts + Show action (#89).
             dispatch({
               type: 'toast/shown',
-              toast: { title: `Imported ${formatCount(imported)} photos`, tone: 'green', action: 'show-recent' },
+              toast: { title: formatImportToast(intl, result), tone: 'green', action: 'show-recent' },
             });
           }}
         />

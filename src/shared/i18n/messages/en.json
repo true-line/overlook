@@ -1292,8 +1292,74 @@
   "import.copy.sourcePath": {
     "defaultMessage": "import source path"
   },
+  "import.media.audio": {
+    "defaultMessage": "{count, plural, one {# audio file} other {# audio files}}"
+  },
+  "import.media.audioFormat": {
+    "defaultMessage": "Audio"
+  },
+  "import.media.button": {
+    "defaultMessage": "Import {media}"
+  },
+  "import.media.cancelledCount": {
+    "defaultMessage": "{count, number} cancelled"
+  },
+  "import.media.complete": {
+    "defaultMessage": "Import complete: {media} imported and encrypted"
+  },
+  "import.media.duplicates": {
+    "defaultMessage": "{count, plural, one {# duplicate} other {# duplicates}}"
+  },
+  "import.media.failed": {
+    "defaultMessage": "{count, number} failed"
+  },
+  "import.media.files": {
+    "defaultMessage": "{count, plural, one {# file} other {# files}}"
+  },
+  "import.media.finished": {
+    "defaultMessage": "Import finished: {counts}"
+  },
+  "import.media.imported": {
+    "defaultMessage": "{media} imported"
+  },
+  "import.media.moved": {
+    "defaultMessage": "{count, number} moved"
+  },
+  "import.media.otherFormat": {
+    "defaultMessage": "Other"
+  },
+  "import.media.photos": {
+    "defaultMessage": "{count, plural, one {# photo} other {# photos}}"
+  },
+  "import.media.ready": {
+    "defaultMessage": "{media} ready to import"
+  },
+  "import.media.retained": {
+    "defaultMessage": "{count, number} retained"
+  },
+  "import.media.selected": {
+    "defaultMessage": "{count, plural, one {# file} other {# files}} selected from Google Drive"
+  },
+  "import.media.sidecars": {
+    "defaultMessage": "{count, plural, one {# sidecar} other {# sidecars}}"
+  },
+  "import.media.summary": {
+    "defaultMessage": "{count} new · {bytes} · {formats}"
+  },
+  "import.media.toast": {
+    "defaultMessage": "Imported {media}"
+  },
+  "import.media.unmatched": {
+    "defaultMessage": "{count, plural, one {# sidecar file} other {# sidecar files}} without matching media skipped"
+  },
+  "import.media.videoFormat": {
+    "defaultMessage": "Video"
+  },
+  "import.media.videos": {
+    "defaultMessage": "{count, plural, one {# video} other {# videos}}"
+  },
   "import.move.complete": {
-    "defaultMessage": "{moved} moved · {retained} retained after encrypted custody verification."
+    "defaultMessage": "{media} imported · {moved} moved · {retained} retained after encrypted custody verification."
   },
   "import.move.consent": {
     "defaultMessage": "I understand verified source files will be deleted and unverified files will be retained."
@@ -1359,7 +1425,7 @@
     "defaultMessage": "Checking files for duplicates"
   },
   "import.progress.copyComplete": {
-    "defaultMessage": "All {imported} photos imported and encrypted."
+    "defaultMessage": "All {media} imported and encrypted."
   },
   "import.progress.copying": {
     "defaultMessage": "Copying & encrypting"

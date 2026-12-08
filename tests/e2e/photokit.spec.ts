@@ -24,8 +24,8 @@ test('explicit Apple Photos review imports and add-only export writes the select
   await page.getByRole('button', { name: 'Review photos from Apple Photos' }).click();
   await expect(page.getByTestId('photokit-review')).toContainText('0 of 1 selected');
   await page.getByRole('checkbox', { name: 'photos-fixture.jpg · image' }).click();
-  await page.getByRole('button', { name: 'Import 1 photos' }).click();
-  await expect(page.getByText('All 1 photos imported and encrypted.')).toBeVisible({ timeout: 30_000 });
+  await page.getByRole('button', { name: 'Import 1 photo' }).click();
+  await expect(page.getByText('All 1 photo imported and encrypted.')).toBeVisible({ timeout: 30_000 });
   await page.getByRole('button', { name: 'Show in library' }).click();
   await expect(page.getByRole('button', { name: 'All Photos 2' })).toBeVisible();
 

@@ -21,6 +21,16 @@ import {
   type ImportRunResult,
 } from './ImportProgress.js';
 
+import {
+  formatImportMedia,
+  formatImportOutcome,
+  formatMediaCounts,
+  importLabels,
+  summaryDetail,
+  type ScanSummary,
+  unmatchedCompanionNote,
+} from './import-labels.js';
+
 import './import.css';
 
 const messages = defineMessages({
@@ -54,31 +64,6 @@ const messages = defineMessages({
 
 export type ImportSourceKind = 'sd' | 'folder' | 'drop' | 'google-drive' | 'apple-photos';
 
-interface ScanSummary {
-  readonly total: number;
-  readonly newCount: number;
-  readonly newBytes: number;
-  readonly newRaw: number;
-  readonly newJpg: number;
-  /** Companion sidecars attached to NEW media (#484). */
-  readonly newSidecars: number;
-  /** Allowlisted companions matching no media — reported, never dropped. */
-  readonly unmatchedCompanions: number;
-}
-
-/** Natural-case source text; mono-data applies the visual uppercase treatment. */
-function summaryDetail(summary: ScanSummary, formatCount: (value: number) => string, formatBytes: (bytes: number) => string): string {
-  const base = `${formatCount(summary.newCount)} new · ${formatBytes(summary.newBytes)} · ${formatCount(summary.newRaw)} RAW / ${formatCount(summary.newJpg)} JPG`;
-  return summary.newSidecars > 0 ? `${base} · ${formatCount(summary.newSidecars)} sidecar${summary.newSidecars === 1 ? '' : 's'}` : base;
-}
-
-/** Honest companion reporting (#484): allowlisted sidecars whose stem matched
- * no media are named in the card, never silently discarded. */
-function unmatchedCompanionNote(summary: ScanSummary, formatCount: (value: number) => string): string | null {
-  if (summary.unmatchedCompanions === 0) return null;
-  return `${formatCount(summary.unmatchedCompanions)} sidecar file${summary.unmatchedCompanions === 1 ? '' : 's'} without a matching photo skipped`;
-}
-
 type SdState =
   | { readonly status: 'discovering' }
   | { readonly status: 'scanning' }
@@ -109,12 +94,12 @@ type GoogleDriveState =
     };
 
 const GOOGLE_DRIVE_ERROR: Readonly<Record<Extract<GoogleDriveState, { status: 'error' }>['reason'], string>> = {
-  cancelled: 'No Google Drive photos selected',
+  cancelled: 'No Google Drive files selected',
   unavailable: 'Google Drive import is unavailable in this build',
   busy: 'A Google Drive selection is already open',
   'authorization-failed': 'Could not connect to Google Drive',
-  'no-supported-files': 'No supported photos were selected',
-  'download-failed': 'Selected photos could not be downloaded',
+  'no-supported-files': 'No supported files were selected',
+  'download-failed': 'Selected files could not be downloaded',
 };
 
 export interface ImportDialogProps {
@@ -129,7 +114,7 @@ export interface ImportDialogProps {
   /** Clean completion (no failures): feeds the green toast (#89). Fired
    * when the dialog CLOSES — never while the modal scrim still covers the
    * toast layer and burns its 4s timer (PR #185 review). */
-  readonly onComplete?: ((imported: number) => void) | undefined;
+  readonly onComplete?: ((result: ImportRunResult) => void) | undefined;
 }
 
 type Phase = 'options' | 'running' | 'done';
@@ -337,7 +322,7 @@ export function ImportDialog({ open, dropped, onClose, onDone, onRejectedDrop, o
   const [thumbBar, setThumbBar] = useState<ImportFileCount>({ done: 0, total: 0 });
   const [result, setResult] = useState<ImportRunResult | 'error' | null>(null);
   const [cancelling, setCancelling] = useState(false);
-  const [cleanCount, setCleanCount] = useState<number | null>(null);
+  const [cleanCount, setCleanCount] = useState<ImportRunResult | null>(null);
 
   useEffect(() => {
     if (phase !== 'running') {
@@ -402,6 +387,8 @@ export function ImportDialog({ open, dropped, onClose, onDone, onRejectedDrop, o
             total: photoKit.assets.length,
             newCount: photoKitSelection.size,
             newBytes: 0,
+            newKinds: {},
+            newOther: 0,
             newRaw: 0,
             newJpg: 0,
             newSidecars: 0,
@@ -424,6 +411,19 @@ export function ImportDialog({ open, dropped, onClose, onDone, onRejectedDrop, o
               ? folder.summary
               : null;
   const total = activeSummary?.newCount ?? 0;
+  const selectedMedia =
+    source === 'apple-photos' && photoKit.status === 'ready'
+      ? formatMediaCounts(
+          intl,
+          {
+            photos: photoKit.assets.filter((asset) => photoKitSelection.has(asset.id) && asset.mediaType === 'image').length,
+            videos: photoKit.assets.filter((asset) => photoKitSelection.has(asset.id) && asset.mediaType === 'video').length,
+            audio: 0,
+            files: 0,
+          },
+          total,
+        )
+      : formatImportMedia(intl, activeSummary?.newKinds ?? {}, total);
   const available = activeSummary !== null && total > 0;
   const processingTotal = progress.run?.stage === 'importing' ? progress.run.total : 0;
 
@@ -488,19 +488,16 @@ export function ImportDialog({ open, dropped, onClose, onDone, onRejectedDrop, o
         setResult(summary);
         setPhase('done');
         if ('cancelledDuringScan' in summary && summary.cancelledDuringScan === true) return;
-        if (summary.failed > 0) {
-          announce(`Import finished with ${formatCount(summary.failed)} ${summary.failed === 1 ? 'failure' : 'failures'}`, 'assertive');
-        } else if (summary.cancelled > 0) {
-          announce(`Import cancelled after ${formatCount(summary.imported)} ${summary.imported === 1 ? 'photo' : 'photos'}`);
-        } else if (importMode === 'move' && summary.retained > 0) {
-          announce(`${formatCount(summary.retained)} source ${summary.retained === 1 ? 'file was' : 'files were'} retained`, 'assertive');
-        } else {
+        if (summary.failed > 0 || summary.cancelled > 0 || (importMode === 'move' && summary.retained > 0)) {
           announce(
-            `Import complete: ${formatCount(summary.imported)} ${summary.imported === 1 ? 'photo' : 'photos'} imported and encrypted`,
+            intl.formatMessage(importLabels.finished, { counts: formatImportOutcome(intl, summary, importMode === 'move') }),
+            summary.failed > 0 || (summary.cancelled === 0 && importMode === 'move' && summary.retained > 0) ? 'assertive' : 'polite',
           );
+        } else {
+          announce(intl.formatMessage(importLabels.complete, { media: formatImportMedia(intl, summary.importedKinds, summary.imported) }));
         }
         if (summary.imported > 0 && summary.failed === 0 && summary.cancelled === 0 && (importMode === 'copy' || summary.retained === 0)) {
-          setCleanCount(summary.imported);
+          setCleanCount(summary);
         }
       })
       .catch(() => {
@@ -512,7 +509,7 @@ export function ImportDialog({ open, dropped, onClose, onDone, onRejectedDrop, o
   return (
     <Dialog
       open={open}
-      title="Import photos"
+      title="Import media"
       icon="download"
       width={440}
       onClose={
@@ -534,7 +531,7 @@ export function ImportDialog({ open, dropped, onClose, onDone, onRejectedDrop, o
               Cancel
             </Button>
             <Button variant="primary" icon="download" disabled={!available || !moveReady} onClick={start}>
-              {available ? `Import ${formatCount(total)} photos` : 'Import'}
+              {available ? intl.formatMessage(importLabels.button, { media: selectedMedia }) : 'Import'}
             </Button>
           </>
         ) : phase === 'running' ? (
@@ -593,9 +590,9 @@ export function ImportDialog({ open, dropped, onClose, onDone, onRejectedDrop, o
                 <Icon name="cloud" size={16} color="var(--accent-cyan)" />
                 <div className="ovl-import__cardText">
                   <div className="ovl-import__cardTitle">
-                    {formatCount(googleDrive.summary.total)} photo{googleDrive.summary.total === 1 ? '' : 's'} selected from Google Drive
+                    {intl.formatMessage(importLabels.selected, { count: googleDrive.summary.total })}
                   </div>
-                  <div className="ovl-import__cardMeta mono-data">{summaryDetail(googleDrive.summary, formatCount, formatBytes)}</div>
+                  <div className="ovl-import__cardMeta mono-data">{summaryDetail(googleDrive.summary, intl, formatBytes)}</div>
                   {googleDrive.skipped > 0 ? (
                     <div className="ovl-import__cardMeta prose-note">
                       {formatCount(googleDrive.skipped)} unsupported or unavailable file{googleDrive.skipped === 1 ? '' : 's'} skipped
@@ -624,7 +621,7 @@ export function ImportDialog({ open, dropped, onClose, onDone, onRejectedDrop, o
               <button type="button" className="ovl-import__empty ovl-import__empty--action" onClick={chooseGoogleDrive}>
                 <Icon name="cloud" size={20} color="var(--text-faint)" />
                 <div className="ovl-import__emptyTitle">
-                  {googleDrive.status === 'error' ? GOOGLE_DRIVE_ERROR[googleDrive.reason] : 'Choose photos from Google Drive'}
+                  {googleDrive.status === 'error' ? GOOGLE_DRIVE_ERROR[googleDrive.reason] : 'Choose files from Google Drive'}
                 </div>
                 <div className="ovl-import__emptyHint">
                   {googleDrive.status === 'error' ? 'Try again' : 'Opens Google’s secure file picker in your browser'}
@@ -637,12 +634,14 @@ export function ImportDialog({ open, dropped, onClose, onDone, onRejectedDrop, o
                 <Icon name="image" size={16} color="var(--accent-cyan)" />
                 <div className="ovl-import__cardText">
                   <div className="ovl-import__cardTitle">
-                    {formatCount(drop.summary.newCount)} photo{drop.summary.newCount === 1 ? '' : 's'} ready to import
+                    {intl.formatMessage(importLabels.ready, {
+                      media: formatImportMedia(intl, drop.summary.newKinds, drop.summary.newCount),
+                    })}
                   </div>
-                  <div className="ovl-import__cardMeta mono-data">{summaryDetail(drop.summary, formatCount, formatBytes)}</div>
-                  {unmatchedCompanionNote(drop.summary, formatCount) === null ? null : (
+                  <div className="ovl-import__cardMeta mono-data">{summaryDetail(drop.summary, intl, formatBytes)}</div>
+                  {unmatchedCompanionNote(drop.summary, intl) === null ? null : (
                     <div className="ovl-import__cardMeta prose-note" data-testid="import-unmatched-companions">
-                      {unmatchedCompanionNote(drop.summary, formatCount)}
+                      {unmatchedCompanionNote(drop.summary, intl)}
                     </div>
                   )}
                 </div>
@@ -663,9 +662,9 @@ export function ImportDialog({ open, dropped, onClose, onDone, onRejectedDrop, o
                 <Icon name="hard-drive" size={16} />
                 <div className="ovl-import__cardText">
                   <div className="ovl-import__cardTitle">{sd.label}</div>
-                  <div className="ovl-import__cardMeta mono-data">{summaryDetail(sd.summary, formatCount, formatBytes)}</div>
-                  {unmatchedCompanionNote(sd.summary, formatCount) === null ? null : (
-                    <div className="ovl-import__cardMeta prose-note">{unmatchedCompanionNote(sd.summary, formatCount)}</div>
+                  <div className="ovl-import__cardMeta mono-data">{summaryDetail(sd.summary, intl, formatBytes)}</div>
+                  {unmatchedCompanionNote(sd.summary, intl) === null ? null : (
+                    <div className="ovl-import__cardMeta prose-note">{unmatchedCompanionNote(sd.summary, intl)}</div>
                   )}
                 </div>
               </div>
@@ -713,12 +712,12 @@ export function ImportDialog({ open, dropped, onClose, onDone, onRejectedDrop, o
                   textClassName="ovl-import__cardPath"
                 />
                 {folder.status === 'ready' ? (
-                  <div className="ovl-import__cardMeta mono-data">{summaryDetail(folder.summary, formatCount, formatBytes)}</div>
+                  <div className="ovl-import__cardMeta mono-data">{summaryDetail(folder.summary, intl, formatBytes)}</div>
                 ) : (
                   <ImportActivity progress={progress.folder} />
                 )}
-                {folder.status === 'ready' && unmatchedCompanionNote(folder.summary, formatCount) !== null ? (
-                  <div className="ovl-import__cardMeta prose-note">{unmatchedCompanionNote(folder.summary, formatCount)}</div>
+                {folder.status === 'ready' && unmatchedCompanionNote(folder.summary, intl) !== null ? (
+                  <div className="ovl-import__cardMeta prose-note">{unmatchedCompanionNote(folder.summary, intl)}</div>
                 ) : null}
               </div>
               <button
@@ -740,7 +739,7 @@ export function ImportDialog({ open, dropped, onClose, onDone, onRejectedDrop, o
               <button type="button" className="ovl-import__empty ovl-import__empty--action" onClick={chooseFolder}>
                 <Icon name="folder-open" size={20} color="var(--text-faint)" />
                 <div className="ovl-import__emptyTitle">Choose a folder to import</div>
-                <div className="ovl-import__emptyHint">Scans for photos, including subfolders</div>
+                <div className="ovl-import__emptyHint">Scans for media, including subfolders</div>
               </button>
             </>
           )}

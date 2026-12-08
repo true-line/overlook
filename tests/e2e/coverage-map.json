@@ -1020,7 +1020,7 @@
       "coverage": [
         {
           "type": "unit-dom",
-          "path": "tests/dom/import-progress.test.tsx"
+          "paths": ["tests/dom/import-progress.test.tsx", "tests/import/source-scanner.test.ts", "tests/import/import-engine.test.ts"]
         },
         {
           "type": "storybook",
@@ -1028,7 +1028,7 @@
         },
         {
           "type": "playwright-e2e",
-          "path": "tests/e2e/import-flow.spec.ts"
+          "paths": ["tests/e2e/import-flow.spec.ts", "tests/e2e/video-media.spec.ts", "tests/e2e/video-playback.spec.ts"]
         }
       ]
     },
