@@ -11,7 +11,9 @@ jobs:
   recovery:
     name: Original recovery ten-run qualification
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # Pinned runtime policy: 4275s worst-case steps + 60s upload headroom.
+    # Covers setup retries; the journey and test-step bounds stay unchanged.
+    timeout-minutes: 73
     env:
       OVERLOOK_E2E_WORKERS: '3'
       OVERLOOK_E2E_RETRIES: '0'
