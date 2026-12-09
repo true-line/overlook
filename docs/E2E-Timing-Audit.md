@@ -198,3 +198,43 @@ removal and focus restoration to the Settings opener. Escape alone starts an
 asynchronous exit; sending Enter to the sidebar before focus settles can reopen
 Settings. The subsequent keyboard activation and password-input focus assertions
 remain required, with no added sleep or expanded timeout.
+
+## Original-recovery reliability (#1279)
+
+The recovery journey has three distinct synchronization fixes already on main:
+`01112bcf` waits for the Lightbox before pressing `i`; `47aa296c` allows the
+measured publish/verify/refetch work up to 15 seconds and accepts an original
+that backup has already advanced to `syncing` or `synced`; `2b29582e` installs
+the command listener in a layout effect so it observes committed state before
+another key arrives. `tests/dom/command-dispatcher-commit.test.tsx` covers the
+same-commit shortcut regression. The observe-only shortcut probe remains armed;
+it never retries a missed key.
+
+A whole-suite failure is not evidence that this journey failed. For example,
+[run 47956789408](https://github.com/true-line/overlook/actions/runs/47956789408)
+passed original recovery in 2.7 seconds with zero retries; its failure was a
+Settings geometry assertion. Do not attribute that failure to #1279.
+
+For repeat qualification, dispatch `ci.yml` at the exact reviewed head with
+`purpose=exact-sha-preflight`, `e2e_workers=1`, `e2e_retries=0`, and
+`recovery_reliability=true`. The ordinary complete suite, Windows tests, full
+E2E suite, and their required verdicts are unchanged. The extra, manual-only
+`recovery-reliability.yml` job runs the **unchanged** recovery spec ten times on
+three workers, with zero retries and the existing 30-second test budget.
+A failed extra job makes that manual run fail, so it cannot supply successful
+exact-head preflight evidence. Ordinary PR/push runs do not opt into this job.
+
+`scripts/verify-recovery-qualification.mjs` requires ten actually executed,
+passing copies of the named journey, one attempt each, no expected failures,
+skips or global errors, durations below 30 seconds, and three overlapping test
+intervals. Its summary separates per-journey timing from whole-run elapsed time
+(which includes global build/setup). Runner load, memory and CPU/I/O pressure
+samples include setup too; do not present those whole-run peaks as recovery-only
+measurements or infer an unexecuted assertion from them.
+
+The `original-recovery-evidence-*` artifact retains the raw Playwright JSON,
+verified qualification summary (including source SHA), and runner-capacity JSON
+for 30 days. Failures also retain the available test diagnostics for 14 days.
+Record the exact source SHA, run URL, executed counts, maximum journey time,
+concurrency and retry count in the issue's closeout evidence. If a repeat fails,
+inspect its trace and shortcut probe before changing runtime code or budgets.

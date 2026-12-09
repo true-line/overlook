@@ -1,0 +1,85 @@
+name: Original recovery reliability
+
+# Called only by an explicitly opted-in manual CI run. Required suites stay intact.
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  recovery:
+    name: Original recovery ten-run qualification
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      OVERLOOK_E2E_WORKERS: '3'
+      OVERLOOK_E2E_RETRIES: '0'
+      OVERLOOK_CAPACITY_LABEL: original-recovery-10x-3w
+      PLAYWRIGHT_JSON_OUTPUT_FILE: test-results/original-recovery-report.json
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - name: Install dependencies
+        uses: true-line/trueline-agent-ci/.github/actions/bounded-command@8ec38da39c9b43af2181d1f5e5b7e09226c0bfad
+        with:
+          task: Install locked recovery qualification dependencies
+          executable: npm
+          arguments-json: '["ci"]'
+          timeout-seconds: '900'
+          attempts: '2'
+          retry-delay-seconds: '5'
+      - name: Install Electron system dependencies
+        uses: true-line/trueline-agent-ci/.github/actions/bounded-command@8ec38da39c9b43af2181d1f5e5b7e09226c0bfad
+        with:
+          task: Install recovery qualification Electron dependencies
+          executable: npx
+          arguments-json: '["playwright","install-deps","chromium"]'
+          timeout-seconds: '600'
+          attempts: '2'
+          retry-delay-seconds: '5'
+      - name: Install Xvfb
+        uses: true-line/trueline-agent-ci/.github/actions/bounded-command@8ec38da39c9b43af2181d1f5e5b7e09226c0bfad
+        with:
+          task: Install recovery qualification Xvfb
+          executable: sudo
+          arguments-json: '["apt-get","-o","Acquire::Retries=3","install","--yes","xvfb"]'
+          timeout-seconds: '300'
+          attempts: '2'
+          retry-delay-seconds: '5'
+      - name: Ensure Electron binary
+        run: node node_modules/electron/install.js
+      - name: Repeat the unchanged recovery journey under load
+        timeout-minutes: 10
+        run: >-
+          xvfb-run --auto-servernum -- node scripts/measure-runner-capacity.mjs --
+          npm run test:e2e:inner -- original-recovery.spec.ts
+          --repeat-each=10 --workers=3 --retries=0 --reporter=list,github,json
+      - name: Verify executed recovery evidence
+        if: ${{ !cancelled() }}
+        run: node scripts/verify-recovery-qualification.mjs
+      - name: Upload qualification evidence
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: original-recovery-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            test-results/original-recovery-report.json
+            test-results/original-recovery-qualification.json
+            test-results/runner-capacity.json
+          if-no-files-found: error
+          retention-days: 30
+      - name: Upload failure diagnostics
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: original-recovery-failure-${{ github.run_id }}-${{ github.run_attempt }}
+          path: test-results/
+          retention-days: 14

@@ -33,6 +33,10 @@ on:
         type: choice
         options: ['0', '1', '2']
         default: '0'
+      recovery_reliability:
+        description: Add ten original-recovery repetitions on three workers, with zero retries
+        type: boolean
+        default: false
       capacity_label:
         description: Label stored with runner-capacity evidence
         required: false
@@ -614,6 +618,11 @@ jobs:
           e2e='${{ needs.e2e.result }}'
           echo "E2E job: $e2e"
           test "$e2e" = success
+
+  recovery-reliability:
+    needs: policy
+    if: github.event_name == 'workflow_dispatch' && inputs.recovery_reliability
+    uses: ./.github/workflows/recovery-reliability.yml
 
   # Documentation governance (ENG-0009): the shared, zero-dependency docs-gov gate,
   # consumed from true-line/trueline-agent-docs-gov per ENG-0004's reusable-workflow model so a
