@@ -234,7 +234,25 @@ measurements or infer an unexecuted assertion from them.
 
 The `original-recovery-evidence-*` artifact retains the raw Playwright JSON,
 verified qualification summary (including source SHA), and runner-capacity JSON
-for 30 days. Failures also retain the available test diagnostics for 14 days.
+with a requested 30-day retention. Repository/organization policy can shorten
+that period; record the observed artifact expiry. Failure diagnostics request
+14 days.
 Record the exact source SHA, run URL, executed counts, maximum journey time,
 concurrency and retry count in the issue's closeout evidence. If a repeat fails,
 inspect its trace and shortcut probe before changing runtime code or budgets.
+
+### Current-main baseline
+
+[Run 48359187627](https://github.com/true-line/overlook/actions/runs/48359187627)
+used source `2094f30da3550def60c229a2956f0827e2d5f075`, three workers and zero
+retries. The original-recovery journey passed in **4.3 seconds** and the full
+E2E lane passed. Its retained capacity record reports four available CPUs,
+whole-run peak normalized load **2.6575**, CPU-pressure avg10 peak **66.62**, and
+11,681 MB minimum free memory. Those are whole-run peaks, including setup;
+the 4.3-second figure is the executed journey's duration, not a whole-job timing.
+
+This baseline and the repeated qualification establish current behavior; they
+do not prove that the shared shortcut fix explains every historical lost key.
+Keep the observe-only probe and inspect it if the failure returns. Exact-head
+repeat results and their artifact identifiers are recorded on #1279 and its
+closeout PR so the source tree does not change merely to insert its own run ID.
