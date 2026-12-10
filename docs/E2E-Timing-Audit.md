@@ -198,3 +198,64 @@ removal and focus restoration to the Settings opener. Escape alone starts an
 asynchronous exit; sending Enter to the sidebar before focus settles can reopen
 Settings. The subsequent keyboard activation and password-input focus assertions
 remain required, with no added sleep or expanded timeout.
+
+## Original-recovery reliability (#1279)
+
+The recovery journey has three distinct synchronization fixes already on main:
+`01112bcf` waits for the Lightbox before pressing `i`; `47aa296c` allows the
+measured publish/verify/refetch work up to 15 seconds and accepts an original
+that backup has already advanced to `syncing` or `synced`; `2b29582e` installs
+the command listener in a layout effect so it observes committed state before
+another key arrives. `tests/dom/command-dispatcher-commit.test.tsx` covers the
+same-commit shortcut regression. The observe-only shortcut probe remains armed;
+it never retries a missed key.
+
+A whole-suite failure is not evidence that this journey failed. For example,
+[run 47956789408](https://github.com/true-line/overlook/actions/runs/47956789408)
+passed original recovery in 2.7 seconds with zero retries; its failure was a
+Settings geometry assertion. Do not attribute that failure to #1279.
+
+For repeat qualification, dispatch `ci.yml` at the exact reviewed head with
+`purpose=exact-sha-preflight`, `e2e_workers=1`, `e2e_retries=0`, and
+`recovery_reliability=true`. The ordinary complete suite, Windows tests, full
+E2E suite, and their required verdicts are unchanged. The extra, manual-only
+`recovery-reliability.yml` job runs the **unchanged** recovery spec ten times on
+three workers, with zero retries and the existing 30-second test budget.
+A failed extra job makes that manual run fail, so it cannot supply successful
+exact-head preflight evidence. Ordinary PR/push runs do not opt into this job.
+
+`scripts/verify-recovery-qualification.mjs` requires ten actually executed,
+passing copies of the named journey, one attempt each, no expected failures,
+skips or global errors, the exact `original-recovery.spec.ts` path relative to
+Playwright's test directory, enforced 30-second timeouts and durations below that
+limit, and three overlapping test intervals on distinct `parallelIndex` worker
+slots. Missing/invalid worker slots or overlapping intervals on the same slot fail
+qualification. Its summary separates per-journey timing from whole-run elapsed time
+(which includes global build/setup). Runner load, memory and CPU/I/O pressure
+samples include setup too; do not present those whole-run peaks as recovery-only
+measurements or infer an unexecuted assertion from them.
+
+The `original-recovery-evidence-*` artifact retains the raw Playwright JSON,
+verified qualification summary (including source SHA), and runner-capacity JSON
+with a requested 30-day retention. Repository/organization policy can shorten
+that period; record the observed artifact expiry. Failure diagnostics request
+14 days.
+Record the exact source SHA, run URL, executed counts, maximum journey time,
+concurrency and retry count in the issue's closeout evidence. If a repeat fails,
+inspect its trace and shortcut probe before changing runtime code or budgets.
+
+### Current-main baseline
+
+[Run 48359187627](https://github.com/true-line/overlook/actions/runs/48359187627)
+used source `2094f30da3550def60c229a2956f0827e2d5f075`, three workers and zero
+retries. The original-recovery journey passed in **4.3 seconds** and the full
+E2E lane passed. Its retained capacity record reports four available CPUs,
+whole-run peak normalized load **2.6575**, CPU-pressure avg10 peak **66.62**, and
+11,681 MB minimum free memory. Those are whole-run peaks, including setup;
+the 4.3-second figure is the executed journey's duration, not a whole-job timing.
+
+This baseline and the repeated qualification establish current behavior; they
+do not prove that the shared shortcut fix explains every historical lost key.
+Keep the observe-only probe and inspect it if the failure returns. Exact-head
+repeat results and their artifact identifiers are recorded on #1279 and its
+closeout PR so the source tree does not change merely to insert its own run ID.
