@@ -24,15 +24,17 @@ function report() {
       {
         specs: [
           {
-            file: 'tests/e2e/original-recovery.spec.ts',
+            file: 'original-recovery.spec.ts',
             title: 'matching-file recovery leaves Unavailable immediately while transient sync errors stay visible (#1101)',
             tests: Array.from({ length: 10 }, (_, index) => ({
+              timeout: 30_000,
               expectedStatus: 'passed',
               status: 'expected',
               results: [
                 {
                   status: 'passed',
                   retry: 0,
+                  parallelIndex: index % 3,
                   duration: 90,
                   startTime: new Date(1_800_000_000_000 + Math.floor(index / 3) * 100).toISOString(),
                 },
@@ -83,6 +85,33 @@ test('qualification refuses skips, retries, expected failures, wrong journeys an
     entry.results[0]!.startTime = new Date(1_800_000_000_000 + index * 100).toISOString();
   });
   assert.throws(() => summarizeRecoveryQualification(serial));
+});
+
+test('qualification requires the enforced 30s timeout even when a widened run finishes quickly', () => {
+  for (const timeout of [60_000, 0, undefined]) {
+    const changed = report();
+    Object.assign(changed.suites[0]!.specs[0]!.tests[0]!, { timeout });
+    assert.throws(() => summarizeRecoveryQualification(changed));
+  }
+});
+
+test('qualification refuses a nested same-basename spec or a noncanonical report path', () => {
+  for (const file of ['other/original-recovery.spec.ts', 'tests/e2e/original-recovery.spec.ts']) {
+    const changed = report();
+    changed.suites[0]!.specs[0]!.file = file;
+    assert.throws(() => summarizeRecoveryQualification(changed));
+  }
+});
+
+test('qualification requires valid distinct worker slots during concurrent journeys', () => {
+  const sameWorker = report();
+  for (const entry of sameWorker.suites[0]!.specs[0]!.tests) entry.results[0]!.parallelIndex = 0;
+  assert.throws(() => summarizeRecoveryQualification(sameWorker));
+  for (const parallelIndex of [-1, 3, 0.5, undefined]) {
+    const changed = report();
+    Object.assign(changed.suites[0]!.specs[0]!.tests[0]!.results[0]!, { parallelIndex });
+    assert.throws(() => summarizeRecoveryQualification(changed));
+  }
 });
 
 test('qualification is manual-only, bounded, and cannot substitute for the complete suite', () => {

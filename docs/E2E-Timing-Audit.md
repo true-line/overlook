@@ -226,8 +226,11 @@ exact-head preflight evidence. Ordinary PR/push runs do not opt into this job.
 
 `scripts/verify-recovery-qualification.mjs` requires ten actually executed,
 passing copies of the named journey, one attempt each, no expected failures,
-skips or global errors, durations below 30 seconds, and three overlapping test
-intervals. Its summary separates per-journey timing from whole-run elapsed time
+skips or global errors, the exact `original-recovery.spec.ts` path relative to
+Playwright's test directory, enforced 30-second timeouts and durations below that
+limit, and three overlapping test intervals on distinct `parallelIndex` worker
+slots. Missing/invalid worker slots or overlapping intervals on the same slot fail
+qualification. Its summary separates per-journey timing from whole-run elapsed time
 (which includes global build/setup). Runner load, memory and CPU/I/O pressure
 samples include setup too; do not present those whole-run peaks as recovery-only
 measurements or infer an unexecuted assertion from them.
