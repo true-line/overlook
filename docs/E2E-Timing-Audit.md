@@ -210,8 +210,13 @@ Actions helper's style check and user-event's pointer interaction. The action
 then loses `:focus-within` and becomes `pointer-events: none`.
 
 The focused browser reproduction composes the actual story with current styles
-and releases that queued focus callback between the style check and click. It
-must reproduce the original pointer error before the wait and pass afterward.
+and releases that queued focus callback between the style check and click.
+After `npm ci` and `npx playwright install chromium`, run
+`node scripts/reproduce-folder-deletion-focus.mjs`. Its checked-in
+[fixture](../tests/fixtures/folder-deletion-focus/entry.ts) runs normal and
+controlled schedules, then removes only the focus wait in an in-memory build
+to require the original pointer error. Repository source is never rewritten.
+For an existing system browser, pass `--executable-path=/usr/bin/chromium`.
 Keep all five selection/deletion cases and normal pointer checks. This is
 readiness synchronization, not a sleep, larger timeout or deletion-runtime fix.
 Record PR and post-merge Storybook results on #1280 for repeated hosted-lane
