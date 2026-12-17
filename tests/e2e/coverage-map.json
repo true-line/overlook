@@ -444,6 +444,7 @@
     },
     {
       "id": "1108-folder-deletion-selection",
+      "$note": "#1280: observe menu removal and All Photos focus restoration before the next iteration; see docs/E2E-Timing-Audit.md.",
       "wiki": "Acceptance-Test-Album-Folders",
       "coverage": [
         {
