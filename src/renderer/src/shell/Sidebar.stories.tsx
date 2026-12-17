@@ -746,6 +746,7 @@ export const FolderDeletionSelection: Story = {
       await expect(selected).toHaveClass('ovl-siderow--active');
       await openActions(canvas.getByRole('button', { name: 'Actions for Trips' }));
       await userEvent.click(body.getByRole('menuitem', { name: 'Delete folder…' }));
+      await waitFor(() => expect(body.queryByRole('menu', { name: 'Actions for Trips' })).not.toBeInTheDocument());
       const remove = within(canvas.getByRole('dialog', { name: 'Delete folder' }));
       if (recursive) await userEvent.click(remove.getByRole('radio', { name: /^Also delete/u }));
       await userEvent.click(remove.getByRole('button', { name: 'Delete folder' }));
@@ -756,6 +757,8 @@ export const FolderDeletionSelection: Story = {
         }),
       );
       await waitFor(() => expect(canvas.queryByRole('dialog', { name: 'Delete folder' })).not.toBeInTheDocument());
+      // #1280: removal schedules focus in rAF; do not let it interrupt the next pointer interaction.
+      await waitFor(() => expect(canvas.getByRole('button', { name: /^All Photos/u })).toHaveFocus());
       if (survives) await expect(selected).toHaveClass('ovl-siderow--active');
       else {
         await expect(selected).not.toHaveClass('ovl-siderow--active');
