@@ -9,7 +9,7 @@ export async function pickLibraryDirectory(fixture?: string): Promise<string | n
   if (fixture !== undefined) return fixture === '' ? null : fixture;
   const result = await dialog.showOpenDialog({
     title: 'Choose library folder',
-    properties: ['openDirectory', 'createDirectory'],
+    properties: ['openDirectory', 'createDirectory', 'treatPackageAsDirectory'],
   });
   return result.canceled ? null : (result.filePaths[0] ?? null);
 }

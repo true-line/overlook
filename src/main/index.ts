@@ -41,7 +41,6 @@ import type { ProviderRuntime } from './backup/provider-runtime.js';
 import { createProviderRuntime } from './backup/provider-runtime-factory.js';
 import type { RestoreRuntime } from './backup/restore-runtime.js';
 import { createRestoreRuntime } from './backup/restore-runtime-factory.js';
-import { recoverInterruptedActivation, restorePaths } from './backup/restore-staging.js';
 import { createRecoveryBootstrapSealer } from './backup/recovery-bootstrap.js';
 import type { ConsistencyChecker } from './library/consistency.js';
 import { createConsistencyChecker } from './library/consistency-factory.js';
@@ -86,6 +85,7 @@ import { EgressRuntime } from './egress-runtime.js';
 import { runNativeDragInitiationProbe } from './native-drag/native-drag-initiation-probe.js';
 import { applicationEvents } from './application-events.js';
 import { installThemeRuntime } from './theme/theme-runtime.js';
+import { registerDiagnosticsLifecycle } from './diagnostics/diagnostics-runtime.js';
 // Test/dev steering hooks (#72/#129) are unpackaged-only; runtime tuning stays outside this gate.
 const harnessEnv = (name: string): string | undefined => (app.isPackaged ? undefined : process.env[name]);
 
@@ -107,7 +107,7 @@ const registryRuntime = new LibraryRegistryRuntime({
   lockHolder: (dir) => readLockHolder(dir, instanceId),
 });
 const libraryDataDir = configureSettingsLibrary(() => registryRuntime.dataDir());
-const resetAppearance = installThemeRuntime();
+let resetAppearance: () => void;
 
 const instanceId = ulid();
 let libraryParts: LibraryParts | undefined, releasedMaster: Buffer | undefined;
@@ -777,12 +777,12 @@ void externalOpen.whenReady().then(async () => {
   await externalOpen.handleLibraryDocuments(
     registryRuntime.documentHandler(switchLibrary, (message) => dialog.showErrorBox('Unable to open library', message)),
   );
-  if (!reportStartupFailures((title, message) => dialog.showErrorBox(title, message))) {
+  if (!(await reportStartupFailures((title, message) => dialog.showErrorBox(title, message)))) {
     app.exit(1);
     return;
   }
-  // Recover the activation rename crash window before IPC can classify/open the library.
-  await recoverInterruptedActivation(restorePaths(libraryDataDir()));
+  resetAppearance = installThemeRuntime();
+  registerDiagnosticsLifecycle();
   const lock = getAppLockController();
   await lock.initialize();
   installApplicationMenu(lock, custodyWorkActive, resetAppearance);

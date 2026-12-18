@@ -189,6 +189,8 @@ export interface KeyStoreOptions {
   readonly masterBackup?: LibraryMasterBackup;
   /** Staging opens pass false. The caller records the copy after that directory becomes the library. */
   readonly recordMasterBackup?: boolean;
+  /** Existing-custody probes may decrypt, but never mint, migrate or seal. */
+  readonly readonly?: boolean;
 }
 
 export class KeyStore {
@@ -206,9 +208,10 @@ export class KeyStore {
     if (!options.safeStorage.isEncryptionAvailable()) {
       throw new KeyCustodyError(KEYCHAIN_UNAVAILABLE);
     }
-    mkdirSync(options.dataDir, { recursive: true });
+    if (!options.readonly) mkdirSync(options.dataDir, { recursive: true });
     const masterPath = join(options.dataDir, MASTER_FILE);
     const isFirstRun = !existsSync(masterPath);
+    if (isFirstRun && options.readonly) throw new KeyCustodyError('existing library master key is missing');
     let masterKey: Buffer;
     if (!isFirstRun) {
       const persisted = readFileSync(masterPath);
@@ -230,10 +233,16 @@ export class KeyStore {
       writeFileAtomic(masterPath, options.safeStorage.encryptString(masterKey.toString('base64')));
     }
 
-    const store = KeyStore.fromMaster(options, masterKey, isFirstRun);
+    let store: KeyStore;
+    try {
+      store = KeyStore.fromMaster(options, masterKey, isFirstRun);
+    } catch (error) {
+      masterKey.fill(0);
+      throw error;
+    }
     // keys.json has authenticated this master. An earlier write would replace a good
     // copy with ciphertext that decrypts and then fails to open the library.
-    if (options.recordMasterBackup !== false) {
+    if (!options.readonly && options.recordMasterBackup !== false) {
       rememberOpenedMaster(options.dataDir, masterKey, options.masterBackup ?? installedLibraryMasterBackup());
     }
     return store;
@@ -277,24 +286,31 @@ export class KeyStore {
       return { ...record, nonceHighWater: legacyNonceStart().toString() };
     });
     const store = new KeyStore(options, masterKey, records, new Map());
-    for (const record of records) {
-      store.keys.set(record.id, unwrapKey(masterKey, record.id, record.wrappedKey));
-      if (hasSealingAuthority(record)) store.nextNonceByKey.set(record.id, parseNonceHighWater(record.nonceHighWater ?? '0', record.id));
+    try {
+      for (const record of records) {
+        store.keys.set(record.id, unwrapKey(masterKey, record.id, record.wrappedKey));
+        if (hasSealingAuthority(record)) store.nextNonceByKey.set(record.id, parseNonceHighWater(record.nonceHighWater ?? '0', record.id));
+      }
+      if (isFirstRun) {
+        store.createKey();
+      } else if (migratedNonceState && !options.readonly) {
+        store.persist();
+      }
+      return store;
+    } catch (error) {
+      store.close();
+      throw error;
     }
-    if (isFirstRun) {
-      store.createKey();
-    } else if (migratedNonceState) {
-      store.persist();
-    }
-    return store;
   }
 
   private persist(): void {
+    if (this.options.readonly) throw new KeyCustodyError('read-only key store cannot change custody');
     const file: KeysFile = { version: 1, keys: this.records };
     writeFileAtomic(join(this.options.dataDir, KEYS_FILE), JSON.stringify(file, null, 2));
   }
 
   private createKey(): EnvelopeKey {
+    if (this.options.readonly) throw new KeyCustodyError('read-only key store cannot change custody');
     const id = this.records.reduce((max, record) => Math.max(max, record.id), 0) + 1;
     const keyBytes = randomBytes(32);
     const createdAt = (this.options.now?.() ?? new Date()).toISOString();
@@ -320,6 +336,7 @@ export class KeyStore {
   }
 
   private envelopeKey(id: number, key: Buffer): EnvelopeKey {
+    if (this.options.readonly) throw new KeyCustodyError('read-only key store cannot seal');
     const record = this.records.find((candidate) => candidate.id === id);
     if (record === undefined || !hasSealingAuthority(record)) throw new KeyCustodyError('key has read-only imported custody');
     const reference = record.keyRef === undefined ? undefined : { keyRef: record.keyRef, version: record.version ?? 1 };

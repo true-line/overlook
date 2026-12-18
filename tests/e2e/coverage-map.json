@@ -3406,6 +3406,24 @@
           "reason": "Follow Acceptance-Test-Cloud-Library-Sync.md for native review, two-profile pCloud behavior, lock/restart and the opt-in isolated live no-overwrite race. Contract-adapter integration is automated; it is not real-provider or native-dialog evidence."
         }
       ]
+    },
+    {
+      "id": "1583-startup-library-recovery",
+      "wiki": "ADR-0017-Multi-Library-Registry-Keying-And-Lifecycle",
+      "coverage": [
+        {
+          "type": "playwright-e2e",
+          "path": "tests/e2e/startup-library-recovery.spec.ts"
+        },
+        {
+          "type": "unit-dom",
+          "paths": ["tests/library/startup-library-recovery.test.ts", "tests/library/startup-library-probe.test.ts"]
+        },
+        {
+          "type": "manual",
+          "reason": "Follow docs/acceptance/Acceptance-Test-Startup-Library-Recovery.md in packaged builds for native picker cancellation, external/network-volume reconnection, and app-lock/foreign-lock boundaries."
+        }
+      ]
     }
   ]
 }

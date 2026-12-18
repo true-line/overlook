@@ -4,6 +4,7 @@ import { BrowserWindow, app } from 'electron';
 
 import { createSwitchLibrary } from './switch-runtime.js';
 import { describeStartupLockHold } from './library-lock.js';
+import { recoverDesktopStartupLibrary } from './startup-library-recovery-runtime.js';
 import type { AppLockHost } from '../crypto/app-lock-host.js';
 import { LibraryRegistryError } from './library-registry.js';
 import { recoverRelocations, type RelocationDeps } from './relocation-engine.js';
@@ -55,12 +56,13 @@ export interface LibraryLifecycle {
    * A corrupt registry is swallowed here: resolveFailure() reports it loud
    * immediately after. */
   readonly settleRelocationJournals: () => Promise<void>;
-  /** Startup failure gate (§1, #842): a damaged registry reports and aborts
-   * (returns false); a startup selection lock-held by another live instance
+  /** Startup failure gate (§1, #1583): an unavailable selection offers
+   * Open/Create/Retry; only explicit Quit or a damaged registry aborts.
+   * A startup selection lock-held by another live instance
    * reports loud but boots on — the selection stays put and the switcher
    * stays available, so the user is never silently left in a different
    * library. */
-  readonly reportStartupFailures: (showError: (title: string, message: string) => void) => boolean;
+  readonly reportStartupFailures: (showError: (title: string, message: string) => void) => Promise<boolean>;
 }
 
 export function createLibraryLifecycle(deps: LibraryLifecycleDeps): LibraryLifecycle {
@@ -157,12 +159,19 @@ export function createLibraryLifecycle(deps: LibraryLifecycleDeps): LibraryLifec
     }
   };
 
-  const reportStartupFailures = (showError: (title: string, message: string) => void): boolean => {
-    const registryFailure = deps.registryRuntime.resolveFailure();
-    if (registryFailure !== null) {
-      showError('Library registry is damaged', registryFailure);
+  const reportStartupFailures = async (showError: (title: string, message: string) => void): Promise<boolean> => {
+    if (
+      !(await recoverDesktopStartupLibrary(
+        {
+          registry: deps.registryRuntime,
+          open: switchLibrary,
+          safeStorage: deps.safeStorage,
+          registryFailure: (message) => showError('Library registry is damaged', message),
+        },
+        deps.harnessEnv,
+      ))
+    )
       return false;
-    }
     const entry = deps.registryRuntime.resolveActive();
     const hold = describeStartupLockHold(entry.path, entry.name, deps.instanceId);
     if (hold !== null) showError('Library is locked', hold);

@@ -57,6 +57,18 @@ move: the move itself always holds at least one verified copy.
 
 ## External disks
 
+If the selected startup library is unavailable, Overlook stays in a recovery
+chooser with **Open another library…**, **Create new library…**, **Retry**, and
+**Quit**. Escape, dismissed dialogs, cancelled pickers and failed choices keep
+recovery available. Ordinary catalogs are checked read-only with existing keys
+before a different startup selection is saved; protected targets and restores
+missing their device-wrapped master still reach the normal unlock/key-import
+recovery screen. The missing
+entry stays registered; choosing Create must use a separate location. A
+reconnected library can be retried, and an explicitly chosen replacement is
+remembered for the next launch. See the
+[startup recovery acceptance checks](./acceptance/Acceptance-Test-Startup-Library-Recovery.md).
+
 - A library on an unplugged disk shows as **Missing** in the switcher, with a
   hint to reconnect the volume. Nothing else happens: Overlook never creates
   an empty library at the missing path and never starts a cloud restore just
