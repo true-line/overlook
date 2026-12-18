@@ -26,6 +26,7 @@ existing links resolve — never add content there.
 - [Undo and Redo](./Undo-Redo.md) — durable per-library command stacks, capability-aware replay, and the ADR-0025 contract
 - [Cloud library sync acceptance](./acceptance/Acceptance-Test-Cloud-Library-Sync.md) — same-library pCloud writes, review, custody and recovery evidence
 - [Library Management](./Library-Management.md) — multi-library registry, relocation, and disk-missing / interrupted-move repair
+- [Startup library recovery acceptance](./acceptance/Acceptance-Test-Startup-Library-Recovery.md) — Open/Create/Retry when the selected library is unavailable
 - [Original Preservation Policy](./Original-Preservation-Policy.md) — protected marker, deletion override, duplicate boundary, and custody invariants
 - [Testing Strategy](./Testing-Strategy.md) — test lanes, coverage floors, when each lane must grow
 - [Performance Qualification](./Performance-Qualification.md) — fixtures, ratchets, measurement boundaries and retained evidence

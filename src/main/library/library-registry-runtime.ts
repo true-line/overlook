@@ -148,8 +148,8 @@ export class LibraryRegistryRuntime {
   }
 
   /** Fail loud, fail closed (§1): a corrupt registry must never be
-   * overwritten with an empty one, and with no recovery UI yet (#386) the
-   * only honest move is to report and exit — the file is left untouched.
+   * overwritten with an empty one. Startup recovers an unavailable selection
+   * separately (#1583); genuine registry damage is reported without rewriting it.
    * Returns the user-facing message, or null when resolution succeeds. */
   resolveFailure(): string | null {
     try {
@@ -236,6 +236,13 @@ export class LibraryRegistryRuntime {
     }
     const id = ulid();
     const dir = options.path === null ? path.join(this.options.userDataDir(), 'libraries', id) : ensureLibraryDocumentPath(options.path);
+    if (
+      this.getRegistry()
+        .list()
+        .some((entry) => path.resolve(entry.path) === path.resolve(dir))
+    ) {
+      throw new LibraryRegistryError('target location is already registered to a library');
+    }
     if (existsSync(dir) && readdirSync(dir).length > 0) {
       throw new LibraryRegistryError(`target directory is not empty: ${dir}`);
     }

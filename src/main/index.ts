@@ -41,7 +41,6 @@ import type { ProviderRuntime } from './backup/provider-runtime.js';
 import { createProviderRuntime } from './backup/provider-runtime-factory.js';
 import type { RestoreRuntime } from './backup/restore-runtime.js';
 import { createRestoreRuntime } from './backup/restore-runtime-factory.js';
-import { recoverInterruptedActivation, restorePaths } from './backup/restore-staging.js';
 import { createRecoveryBootstrapSealer } from './backup/recovery-bootstrap.js';
 import type { ConsistencyChecker } from './library/consistency.js';
 import { createConsistencyChecker } from './library/consistency-factory.js';
@@ -777,12 +776,10 @@ void externalOpen.whenReady().then(async () => {
   await externalOpen.handleLibraryDocuments(
     registryRuntime.documentHandler(switchLibrary, (message) => dialog.showErrorBox('Unable to open library', message)),
   );
-  if (!reportStartupFailures((title, message) => dialog.showErrorBox(title, message))) {
+  if (!(await reportStartupFailures((title, message) => dialog.showErrorBox(title, message)))) {
     app.exit(1);
     return;
   }
-  // Recover the activation rename crash window before IPC can classify/open the library.
-  await recoverInterruptedActivation(restorePaths(libraryDataDir()));
   const lock = getAppLockController();
   await lock.initialize();
   installApplicationMenu(lock, custodyWorkActive, resetAppearance);
