@@ -90,7 +90,10 @@ test('ACCEPTANCE: malformed registry reaches the desktop recovery error and stay
   delete env['ELECTRON_RUN_AS_NODE'];
   delete env['OVERLOOK_E2E_OWNER_PID'];
   delete env['OVERLOOK_E2E_OWNER_START'];
-  const child = spawn(executable, ['.'], { env, stdio: ['ignore', 'ignore', 'pipe'] });
+  // Match Playwright's Electron launch on Linux; the direct spawn deliberately
+  // avoids its injected loader so this exercises the real desktop entry point.
+  const args = process.platform === 'linux' ? ['--no-sandbox', '.'] : ['.'];
+  const child = spawn(executable, args, { env, stdio: ['ignore', 'ignore', 'pipe'] });
   let errors = '';
   child.stderr.on('data', (value: Buffer) => {
     errors += value.toString();

@@ -1,5 +1,16 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
@@ -288,26 +299,31 @@ test('Create refuses a missing registered package reached through an aliased par
   const { root, missing, registry } = fixture(t);
   const alias = join(root, 'alias');
   symlinkSync(root, alias, process.platform === 'win32' ? 'junction' : 'dir');
-  const before = readFileSync(registry.registryPath());
-  let encrypted = false;
-  assert.throws(
-    () =>
-      registry.create({
-        name: 'Replacement',
-        path: join(alias, 'missing.overlooklibrary'),
-        safeStorage: {
-          ...safeStorage,
-          encryptString: () => {
-            encrypted = true;
-            throw new Error('must not mint');
+  try {
+    const before = readFileSync(registry.registryPath());
+    let encrypted = false;
+    assert.throws(
+      () =>
+        registry.create({
+          name: 'Replacement',
+          path: join(alias, 'missing.overlooklibrary'),
+          safeStorage: {
+            ...safeStorage,
+            encryptString: () => {
+              encrypted = true;
+              throw new Error('must not mint');
+            },
           },
-        },
-      }),
-    /already registered/,
-  );
-  assert.equal(encrypted, false);
-  assert.equal(existsSync(missing), false);
-  assert.deepEqual(readFileSync(registry.registryPath()), before);
+        }),
+      /already registered/,
+    );
+    assert.equal(encrypted, false);
+    assert.equal(existsSync(missing), false);
+    assert.deepEqual(readFileSync(registry.registryPath()), before);
+  } finally {
+    // Unlink the self-referencing junction before recursive fixture cleanup on Windows.
+    unlinkSync(alias);
+  }
 });
 
 test('Escape/window dismissal retries while an explicit Quit response exits (#1583)', async () => {

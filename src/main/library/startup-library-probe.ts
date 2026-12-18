@@ -26,8 +26,10 @@ export function verifyStartupLibrary(
     if (credentials.status().state !== 'unconfigured') return;
     const masterPath = path.join(directory, 'master.key');
     const keysPath = path.join(directory, 'keys.json');
-    if (!existsSync(masterPath) || !existsSync(keysPath)) throw new Error('Existing library custody is missing.');
-    if (probeMasterUnwrap(safeStorage, directory) !== 'ok') return;
+    if (!existsSync(keysPath)) throw new Error('Existing library custody is missing.');
+    // Restores without a device-wrapped master must still reach the existing
+    // recovery-key import screen. This probe must not mint replacement custody.
+    if (!existsSync(masterPath) || probeMasterUnwrap(safeStorage, directory) !== 'ok') return;
     keyStore = KeyStore.open({ dataDir: directory, safeStorage, readonly: true });
     const databaseKey = keyStore.resolver()(1);
     if (databaseKey === undefined) throw new Error('Existing library database key is missing.');

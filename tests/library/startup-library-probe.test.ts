@@ -93,15 +93,35 @@ for (const registered of [true, false]) {
   });
 }
 
-for (const file of ['master.key', 'keys.json']) {
-  test(`a missing ${file} is refused without generating replacement custody (#1583)`, (t) => {
-    const { library } = fixture(t);
-    rmSync(join(library.path, file));
-    assert.throws(() => verifyStartupLibrary(library.path, safeStorage, { anchorStore: anchorStore() }), /custody is missing/);
-    assert.equal(existsSync(join(library.path, file)), false);
-    assert.equal(existsSync(lockPath(library.path)), false);
-  });
-}
+test('a missing key registry is refused without generating replacement custody (#1583)', (t) => {
+  const { library } = fixture(t);
+  const keysPath = join(library.path, 'keys.json');
+  rmSync(keysPath);
+  assert.throws(() => verifyStartupLibrary(library.path, safeStorage, { anchorStore: anchorStore() }), /custody is missing/);
+  assert.equal(existsSync(keysPath), false);
+  assert.equal(existsSync(lockPath(library.path)), false);
+});
+
+test('a missing master retains the existing recovery-key import route without minting custody (#1583)', (t) => {
+  const { library } = fixture(t);
+  const masterPath = join(library.path, 'master.key');
+  rmSync(masterPath);
+  const files = ['library.db', 'keys.json'].map((file) => join(library.path, file));
+  const before = files.map((file) => readFileSync(file));
+  assert.doesNotThrow(() =>
+    verifyStartupLibrary(
+      library.path,
+      { ...safeStorage, encryptString: () => assert.fail('the startup probe must not mint custody') },
+      { anchorStore: anchorStore() },
+    ),
+  );
+  assert.deepEqual(
+    files.map((file) => readFileSync(file)),
+    before,
+  );
+  assert.equal(existsSync(masterPath), false);
+  assert.equal(existsSync(lockPath(library.path)), false);
+});
 
 test('all wrapped keys must authenticate, not only the database key (#1583)', (t) => {
   const { library } = fixture(t);
