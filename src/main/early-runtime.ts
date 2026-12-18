@@ -43,12 +43,12 @@ export function registerStartupIntake(mode: StartupMode, userDataOverride: strin
     createExternalOpenRuntime,
     createHeadlessExternalOpenRuntime,
     registerSingleInstance,
-    registerEarlyRuntime,
+    registerEarlyRuntime: () => registerEarlyRuntime(mode),
   });
 }
 
 /** Pre-window process wiring that must be installed before app readiness. */
-function registerEarlyRuntime(): void {
+function registerEarlyRuntime(mode: StartupMode): void {
   // A hard-killed E2E run must not orphan this instance (and its helpers) forever.
   startE2eOwnerWatchdog({
     packaged: app.isPackaged,
@@ -66,7 +66,9 @@ function registerEarlyRuntime(): void {
     },
   });
   registerSchemePrivileges();
-  registerDiagnosticsLifecycle();
+  // Desktop diagnostics reads scoped settings, so its registration waits for
+  // the startup registry gate. The isolated probe has no desktop bootstrap.
+  if (mode === 'drag-probe') registerDiagnosticsLifecycle();
   app.once('ready', () => {
     installDenyAllPermissionRequestHandler(session.defaultSession);
   });

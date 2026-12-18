@@ -15,6 +15,7 @@ import {
 } from '../../shared/library/registry.js';
 import { ensureLibraryDocumentPath, isLibraryDocumentPath } from '../../shared/library/library-document.js';
 import { LibraryDocumentRouter } from './library-document-router.js';
+import { sameLibraryLocation } from './library-location.js';
 import { updateLibraryDocumentSummaryName, writeLibraryDocumentSummary } from './library-document-summary.js';
 import type { SwitchOutcome } from './switch-runtime.js';
 
@@ -239,7 +240,7 @@ export class LibraryRegistryRuntime {
     if (
       this.getRegistry()
         .list()
-        .some((entry) => path.resolve(entry.path) === path.resolve(dir))
+        .some((entry) => sameLibraryLocation(entry.path, dir))
     ) {
       throw new LibraryRegistryError('target location is already registered to a library');
     }

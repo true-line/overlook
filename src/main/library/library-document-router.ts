@@ -20,7 +20,7 @@ export interface LibraryDocumentRouterOptions {
   readonly failure: (message: string) => void;
 }
 
-function readIdentity(directory: string): string | null {
+export function readLibraryDocumentIdentity(directory: string): string | null {
   try {
     const identityPath = path.join(directory, 'library-id');
     if (!statSync(directory).isDirectory() || !lstatSync(path.join(directory, 'library.db')).isFile() || !lstatSync(identityPath).isFile())
@@ -66,7 +66,7 @@ export class LibraryDocumentRouter {
       this.options.failure('This item is not a valid Overlook library.');
       return;
     }
-    const id = readIdentity(directory);
+    const id = readLibraryDocumentIdentity(directory);
     if (id === null) {
       this.options.failure('This item is not a valid Overlook library.');
       return;

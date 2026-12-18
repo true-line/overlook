@@ -16,11 +16,16 @@ function removeUnavailableMockSelection(store: ScopedSettingsStore): void {
 export function configureSettingsLibrary(dataDir: () => string): () => string {
   libraryDataDir = dataDir;
   if (settingsStore !== undefined) activateSettingsLibrary();
+  return dataDir;
+}
+
+/** Registry-dependent settings stay cold until startup has reported failures
+ * or explicitly selected a usable library. */
+export function initializeSettingsAppearance(): void {
   if (!appearanceHostInstalled) {
     installAppearanceHost(getSettingsStore());
     appearanceHostInstalled = true;
   }
-  return dataDir;
 }
 
 export function getSettingsStore(): ScopedSettingsStore {

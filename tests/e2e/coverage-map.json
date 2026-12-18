@@ -3417,7 +3417,7 @@
         },
         {
           "type": "unit-dom",
-          "path": "tests/library/startup-library-recovery.test.ts"
+          "paths": ["tests/library/startup-library-recovery.test.ts", "tests/library/startup-library-probe.test.ts"]
         },
         {
           "type": "manual",

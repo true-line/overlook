@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
@@ -11,6 +11,7 @@ import {
   type StartupLibraryRecoveryOptions,
 } from '../../src/main/library/startup-library-recovery.js';
 import type { SafeStorageLike } from '../../src/main/crypto/keystore.js';
+import { chooseStartupLibraryAction } from '../../src/main/library/startup-library-dialog.js';
 
 const MISSING_ID = '01ARZ3NDEKTSV4RRFFQ69G5FAA';
 const OTHER_ID = '01BRZ3NDEKTSV4RRFFQ69G5FAB';
@@ -48,6 +49,7 @@ function options(registry: LibraryRegistryRuntime, overrides: Partial<StartupLib
     pickDirectory: () => Promise.resolve(null),
     pickCreateLocation: () => Promise.resolve(null),
     safeStorage: () => safeStorage,
+    validate: () => undefined,
     open: (id) => {
       const refused = registry.probeSwitchTarget(id);
       return Promise.resolve(refused === null ? { ok: true, ...registry.select(id, null) } : { ok: false, ...refused });
@@ -280,4 +282,40 @@ test('opening a moved package reuses the document router and leaves its app-lock
   assert.equal(registry.resolveActive().id, MISSING_ID);
   assert.equal(readFileSync(join(target, 'app-lock.json'), 'utf8'), 'sealed custody record');
   assert.equal(existsSync(missing), false);
+});
+
+test('Create refuses a missing registered package reached through an aliased parent before minting keys (#1583)', (t) => {
+  const { root, missing, registry } = fixture(t);
+  const alias = join(root, 'alias');
+  symlinkSync(root, alias, process.platform === 'win32' ? 'junction' : 'dir');
+  const before = readFileSync(registry.registryPath());
+  let encrypted = false;
+  assert.throws(
+    () =>
+      registry.create({
+        name: 'Replacement',
+        path: join(alias, 'missing.overlooklibrary'),
+        safeStorage: {
+          ...safeStorage,
+          encryptString: () => {
+            encrypted = true;
+            throw new Error('must not mint');
+          },
+        },
+      }),
+    /already registered/,
+  );
+  assert.equal(encrypted, false);
+  assert.equal(existsSync(missing), false);
+  assert.deepEqual(readFileSync(registry.registryPath()), before);
+});
+
+test('Escape/window dismissal retries while an explicit Quit response exits (#1583)', async () => {
+  const failure = { name: 'Offline', message: 'Unavailable' };
+  assert.equal(await chooseStartupLibraryAction(failure, (prompt) => Promise.resolve({ response: prompt.cancelId ?? -1 })), 'retry');
+  assert.equal(
+    await chooseStartupLibraryAction(failure, (prompt) => Promise.resolve({ response: prompt.buttons?.indexOf('Quit') ?? -1 })),
+    'quit',
+  );
+  assert.equal(await chooseStartupLibraryAction(failure, () => Promise.resolve({ response: -1 })), 'retry');
 });

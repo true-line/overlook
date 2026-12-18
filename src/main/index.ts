@@ -85,6 +85,7 @@ import { EgressRuntime } from './egress-runtime.js';
 import { runNativeDragInitiationProbe } from './native-drag/native-drag-initiation-probe.js';
 import { applicationEvents } from './application-events.js';
 import { installThemeRuntime } from './theme/theme-runtime.js';
+import { registerDiagnosticsLifecycle } from './diagnostics/diagnostics-runtime.js';
 // Test/dev steering hooks (#72/#129) are unpackaged-only; runtime tuning stays outside this gate.
 const harnessEnv = (name: string): string | undefined => (app.isPackaged ? undefined : process.env[name]);
 
@@ -106,7 +107,7 @@ const registryRuntime = new LibraryRegistryRuntime({
   lockHolder: (dir) => readLockHolder(dir, instanceId),
 });
 const libraryDataDir = configureSettingsLibrary(() => registryRuntime.dataDir());
-const resetAppearance = installThemeRuntime();
+let resetAppearance: () => void;
 
 const instanceId = ulid();
 let libraryParts: LibraryParts | undefined, releasedMaster: Buffer | undefined;
@@ -780,6 +781,8 @@ void externalOpen.whenReady().then(async () => {
     app.exit(1);
     return;
   }
+  resetAppearance = installThemeRuntime();
+  registerDiagnosticsLifecycle();
   const lock = getAppLockController();
   await lock.initialize();
   installApplicationMenu(lock, custodyWorkActive, resetAppearance);

@@ -5,7 +5,7 @@ import { recoverInterruptedActivation, restorePaths } from '../backup/restore-st
 import type { SafeStorageLike } from '../crypto/keystore.js';
 import { isLibraryDocumentPath } from '../../shared/library/library-document.js';
 import { truncateLibraryDisplayName, type LibraryEntry } from '../../shared/library/registry.js';
-import { LibraryDocumentRouter } from './library-document-router.js';
+import { LibraryDocumentRouter, readLibraryDocumentIdentity } from './library-document-router.js';
 import { LibraryRegistryError } from './library-registry.js';
 import type { LibraryRegistryRuntime } from './library-registry-runtime.js';
 import type { SwitchOutcome } from './switch-runtime.js';
@@ -19,6 +19,7 @@ export interface StartupLibraryRecoveryOptions {
   readonly pickCreateLocation: () => Promise<string | null>;
   readonly safeStorage: () => SafeStorageLike;
   readonly open: (id: string) => Promise<SwitchOutcome>;
+  readonly validate: (directory: string) => void | Promise<void>;
   readonly registryFailure: (message: string) => void;
 }
 
@@ -38,6 +39,10 @@ function failureMessage(error: unknown): string {
 
 async function openExisting(options: StartupLibraryRecoveryOptions, directory: string): Promise<void> {
   requireAvailableLibrary(directory);
+  if (isLibraryDocumentPath(directory) && readLibraryDocumentIdentity(directory) === null) {
+    throw new Error('This item is not a valid Overlook library.');
+  }
+  await options.validate(directory);
   if (isLibraryDocumentPath(directory)) {
     let failure: string | undefined;
     await new LibraryDocumentRouter({
@@ -91,7 +96,10 @@ export async function recoverStartupLibrary(options: StartupLibraryRecoveryOptio
       // Retain the existing activation rollback before classifying a missing
       // DB/directory. An interrupted rename is not a request for a new library.
       await recoverInterruptedActivation(restorePaths(entry.path));
-      if (options.registry.getRegistry().get(entry.id) !== undefined) requireAvailableLibrary(entry.path);
+      if (options.registry.getRegistry().get(entry.id) !== undefined) {
+        requireAvailableLibrary(entry.path);
+        if (options.registry.probeSwitchTarget(entry.id)?.reason !== 'locked-elsewhere') await options.validate(entry.path);
+      }
       if (actionFailure === undefined) return true;
       unavailable = actionFailure;
     } catch (error) {
