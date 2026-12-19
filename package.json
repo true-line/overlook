@@ -73,7 +73,7 @@
     "test:icloud:live": "node scripts/verify-macos-icloud-live-contract.mjs",
     "diagnose:google-oauth": "node scripts/diagnose-google-oauth.ts",
     "test:e2e:inner": "playwright test",
-    "test:e2e:windows-import:inner": "playwright test --grep @windows-import",
+    "test:e2e:windows-import:inner": "playwright test --grep @windows-import --repeat-each=3",
     "test:e2e": "npm run test:e2e:inner",
     "test:e2e:visible:inner": "OVERLOOK_E2E_VISIBLE=1 playwright test",
     "test:e2e:visible": "npm run test:e2e:visible:inner",

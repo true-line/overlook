@@ -129,7 +129,18 @@ instead. Floor values are unchanged (ratchet intact).
   while the guarded test entrypoint runs. Manual CI dispatches can compare one,
   two, and three workers with retries disabled; each run retains a
   `runner-capacity-*` evidence artifact. The ordinary required lane remains at
-  three workers and two retries unless same-SHA measurements justify a change.
+  one worker and zero retries unless same-SHA measurements justify a change.
+- The native Windows import entrypoint runs the tagged Copy-import journey
+  three times with isolated profiles (`--repeat-each=3`), one worker and zero
+  retries in the existing required Windows jobs (#1281). Every repetition must
+  pass; a later success cannot replace a failed attempt. Its named phases and
+  assertion messages identify the expected element/condition. On failure the
+  log includes the last phase, elapsed time, repetition/retry indexes and the
+  shared fixture's bounded process/window/console diagnostics, including import
+  stages and counts. The 30-second test/import bounds and 15-second backup bound
+  are unchanged. Three executions in one job are not three workflow runs:
+  record exact-head PR and subsequent main-run evidence separately before
+  claiming repeated hosted-lane qualification or closing #1281.
 
 ## What runs when & where
 
