@@ -1,6 +1,7 @@
 import { test as base, _electron as electron, expect, type ElectronApplication, type Page, type TestInfo } from '@playwright/test';
 
 import { mkE2eTmpDir } from './tmp-dir.js';
+import { closeWithFailureDiagnostics } from './copy-import-diagnostics.js';
 
 // Shared Electron launch/readiness/teardown fixture (#630). Every wall-clock
 // wait in the launch and shutdown lifecycle runs through a named stage with
@@ -119,6 +120,8 @@ export interface LaunchSpec {
    * asserts the boot surface itself.
    */
   readonly readyTestId?: string | null;
+  /** Synchronous failure snapshot, emitted by fixture teardown before close. */
+  readonly onFailure?: (state: { readonly userData: string; readonly snapshot: string }) => void;
 }
 
 export interface LaunchedApp {
@@ -145,6 +148,7 @@ interface TrackedApp {
   readonly describe: () => string;
   readonly hasExited: () => boolean;
   readonly kill: () => void;
+  readonly reportFailure?: () => void;
 }
 
 async function launchStages(spec: LaunchSpec, track: (tracked: TrackedApp) => void, testInfo: TestInfo): Promise<LaunchedApp> {
@@ -180,7 +184,13 @@ async function launchStages(spec: LaunchSpec, track: (tracked: TrackedApp) => vo
   const describe = (): string => diagnostics.describe(exitedFlag);
   // Track for teardown BEFORE any further stage: a stall in first-window or
   // renderer-ready must still end with this instance closed or killed.
-  const tracked: TrackedApp = { app, describe, hasExited: () => exitedFlag, kill: () => child.kill('SIGKILL') };
+  const tracked: TrackedApp = {
+    app,
+    describe,
+    hasExited: () => exitedFlag,
+    kill: () => child.kill('SIGKILL'),
+    ...(spec.onFailure === undefined ? {} : { reportFailure: () => spec.onFailure?.({ userData, snapshot: describe() }) }),
+  };
   track(tracked);
   const page = await stage('first-window', describe, LAUNCH_STAGE_TIMEOUT_MS, app.firstWindow());
   const readyTestId = spec.readyTestId === undefined ? 'virtual-grid' : spec.readyTestId;
@@ -241,7 +251,17 @@ export const test = base.extend<OverlookFixtures>({
   launchOverlook: async ({}, use, testInfo) => {
     const launched: TrackedApp[] = [];
     await use((spec) => launchStages(spec, (tracked) => launched.push(tracked), testInfo));
-    for (const tracked of launched.reverse()) await closeApp(tracked, testInfo);
+    for (const tracked of launched.reverse()) {
+      if (tracked.reportFailure === undefined) await closeApp(tracked, testInfo);
+      else {
+        await closeWithFailureDiagnostics({
+          status: testInfo.status,
+          expectedStatus: testInfo.expectedStatus,
+          report: tracked.reportFailure,
+          close: () => closeApp(tracked, testInfo),
+        });
+      }
+    }
   },
 });
 

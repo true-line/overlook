@@ -136,11 +136,18 @@ instead. Floor values are unchanged (ratchet intact).
   pass; a later success cannot replace a failed attempt. Its named phases and
   assertion messages identify the expected element/condition. On failure the
   log includes the last phase, elapsed time, repetition/retry indexes and the
-  shared fixture's bounded process/window/console diagnostics, including import
-  stages and counts. The 30-second test/import bounds and 15-second backup bound
-  are unchanged. Three executions in one job are not three workflow runs:
-  record exact-head PR and subsequent main-run evidence separately before
-  claiming repeated hosted-lane qualification or closing #1281.
+  shared fixture's bounded process/window/console diagnostics. Failure-aware
+  fixture teardown emits the snapshot before closing Electron, including after
+  a whole-test timeout or stalled onboarding. Import stages/counts occupy fixed
+  separate slots so progress cannot evict the application error; source/profile
+  roots are redacted in native, escaped and encoded messages. A cheap real
+  Playwright timeout contract exercises stalled onboarding/completion with fake
+  app handles; it does not substitute for native import qualification.
+  The 30-second test/import bounds and 15-second backup bound are unchanged.
+  Three executions in one job are not three workflow runs: record each run's
+  head, native job, executed repetitions and retry count separately before
+  claiming repeated hosted-lane qualification or closing #1281. Prior-head
+  runs remain distinct evidence; all current-head checks must also pass.
 
 ## What runs when & where
 

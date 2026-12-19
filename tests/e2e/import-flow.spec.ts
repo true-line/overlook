@@ -5,6 +5,7 @@ import type { OverlookApi } from '../../src/shared/ipc/api.js';
 import { expect, test, type LaunchedApp, type LaunchSpec } from './support/app.js';
 import { mkE2eTmpDir } from './support/tmp-dir.js';
 import { confirmNativeDisclosure } from './support/disclosure-consent.js';
+import { CopyImportDiagnostics } from './support/copy-import-diagnostics.js';
 
 // #90 exit criteria: the whole import path proven in CI — fixture folder in,
 // encrypted library out. The OVERLOOK_IMPORT_SOURCE harness hook is the
@@ -68,101 +69,120 @@ test(
   'Copy import: dialog flow, encrypted at rest, grid + toast + counts',
   { tag: '@windows-import' },
   async ({ launchOverlook }, testInfo) => {
-    const startedAt = performance.now();
+    const diagnostics = new CopyImportDiagnostics();
     const card = makeCard();
-    const { page, userData, close, describe } = await launch(card, launchOverlook);
-    let phase = 'observe import progress';
+    const { page, userData } = await launchOverlook({
+      prefix: 'overlook-e2e-import-',
+      readyTestId: null,
+      env: { OVERLOOK_IMPORT_SOURCE: card },
+      onFailure: ({ userData, snapshot }) => {
+        console.error(
+          diagnostics.format({
+            snapshot,
+            roots: [
+              { path: card, label: '<source>' },
+              { path: userData, label: '<profile>' },
+            ],
+            repetition: testInfo.repeatEachIndex + 1,
+            retry: testInfo.retry,
+          }),
+        );
+      },
+    });
     const step = async (condition: string, work: () => Promise<void> | void): Promise<void> => {
-      phase = condition;
+      diagnostics.phase = condition;
       await test.step(condition, async () => {
         await work();
       });
     };
-    try {
-      // The shared fixture keeps a bounded console tail even after the page or
-      // process exits. Only stages/counts cross into it, never request IDs/paths.
-      await page.evaluate(() => {
-        const api = (globalThis as unknown as { overlook: OverlookApi }).overlook;
-        api.import.onStageProgress(({ progress }) => console.debug('[overlook][copy-import] stage', JSON.stringify(progress)));
-        api.import.onCopyProgress(({ done, total }) => console.debug('[overlook][copy-import] encrypted', done, '/', total));
-        api.import.onThumbProgress(({ done, total }) => console.debug('[overlook][copy-import] thumbnails', done, '/', total));
-      });
+    await step('Onboarding: Start a new library is available', async () => {
+      await page.getByRole('button', { name: 'Start a new library' }).click();
+      await expect(
+        page.getByRole('button', { name: 'Import', exact: true }),
+        'The new library shell must expose Import after onboarding',
+      ).toBeVisible();
+    });
+    // firstWindow() only promises a window; wait for the shell before reading
+    // the preload bridge and registering diagnostic observers.
+    diagnostics.phase = 'observe import progress';
+    await page.exposeFunction('__reportCopyImportProgress', (kind: 'stage' | 'copy' | 'thumbnails', value: string) => {
+      diagnostics.recordProgress(kind, value);
+    });
+    await page.evaluate(() => {
+      const scope = globalThis as unknown as {
+        overlook: OverlookApi;
+        __reportCopyImportProgress: (kind: 'stage' | 'copy' | 'thumbnails', value: string) => Promise<void>;
+      };
+      const report = (kind: 'stage' | 'copy' | 'thumbnails', value: string): void => {
+        void scope.__reportCopyImportProgress(kind, value).catch(() => undefined);
+      };
+      scope.overlook.import.onStageProgress(({ progress }) => report('stage', JSON.stringify(progress)));
+      scope.overlook.import.onCopyProgress(({ done, total }) => report('copy', `${String(done)}/${String(total)}`));
+      scope.overlook.import.onThumbProgress(({ done, total }) => report('thumbnails', `${String(done)}/${String(total)}`));
+    });
+    await step('Scan SDCARD: source card and 3 new photos are visible', async () => {
+      await page.getByRole('button', { name: 'Import', exact: true }).click();
+      await expect(page.getByText('SDCARD'), 'Import options must show the synthetic SDCARD source').toBeVisible();
+      await expect(page.getByText('3 new ·'), 'The SDCARD scan must identify 3 new photos before import').toBeVisible();
+    });
 
-      await step('Scan SDCARD: source card and 3 new photos are visible', async () => {
-        await page.getByRole('button', { name: 'Import', exact: true }).click();
-        await expect(page.getByText('SDCARD'), 'Import options must show the synthetic SDCARD source').toBeVisible();
-        await expect(page.getByText('3 new ·'), 'The SDCARD scan must identify 3 new photos before import').toBeVisible();
-      });
+    await step('Import 3 photos: clean encrypted-completion summary is visible', async () => {
+      await page.getByRole('button', { name: 'Import 3 photos' }).click();
+      await expect(
+        page.getByText('All 3 photos imported and encrypted.'),
+        'After Import 3 photos, the dialog must show All 3 photos imported and encrypted.',
+      ).toBeVisible({ timeout: 30_000 });
+    });
 
-      await step('Import 3 photos: clean encrypted-completion summary is visible', async () => {
-        await page.getByRole('button', { name: 'Import 3 photos' }).click();
-        await expect(
-          page.getByText('All 3 photos imported and encrypted.'),
-          'After Import 3 photos, the dialog must show All 3 photos imported and encrypted.',
-        ).toBeVisible({ timeout: 30_000 });
-      });
+    const toast = page.getByRole('group', { name: 'Notification' });
+    await step('Show in library: import toast and its Show action are visible', async () => {
+      await page.clock.install();
+      await page.getByRole('button', { name: 'Show in library' }).click();
+      // Toast fires only after the modal is gone (#89 + PR #185 review).
+      await expect(toast, 'Closing the completed import must announce Imported 3 photos').toContainText('Imported 3 photos');
+      await expect(toast.getByRole('button', { name: 'Show' }), 'The completed-import toast must expose Show').toBeVisible();
+    });
 
-      const toast = page.getByRole('group', { name: 'Notification' });
-      await step('Show in library: import toast and its Show action are visible', async () => {
-        await page.clock.install();
-        await page.getByRole('button', { name: 'Show in library' }).click();
-        // Toast fires only after the modal is gone (#89 + PR #185 review).
-        await expect(toast, 'Closing the completed import must announce Imported 3 photos').toContainText('Imported 3 photos');
-        await expect(toast.getByRole('button', { name: 'Show' }), 'The completed-import toast must expose Show').toBeVisible();
-      });
-
-      await step('Library refresh: 3 grid cells and All Photos 3 are visible', async () => {
-        await expect(
-          page.getByTestId('virtual-grid').locator('.ovl-grid__cell'),
-          'The imported batch must render 3 grid cells',
-        ).toHaveCount(3);
-        await expect(
-          page.getByRole('button', { name: 'All Photos 3' }),
-          'The sidebar must refresh its All Photos count to 3',
-        ).toBeVisible();
-      });
-
-      await step('Toast lifetime: Show remains reachable after 4.2 seconds and dismisses it', async () => {
-        await page.clock.fastForward(4_200);
-        await expect(toast, 'An actionable import toast must survive the ordinary 4-second timeout').toBeVisible();
-        await toast.getByRole('button', { name: 'Show' }).click();
-        await expect(toast, 'Activating Show must dismiss the import toast').toBeHidden();
-      });
-
-      await step('Catalog and backup: 3 complete records reach synced state', async () => {
-        const rows = await page.evaluate<{ camera: string | null; id: string; syncState: string }[]>(
-          `window.overlook.library.page({ source: 'all', limit: 10 }).then((r) => r.photos.map((p) => ({ camera: p.camera, id: p.id, syncState: p.syncState })))`,
-        );
-        expect(rows).toHaveLength(3);
-        expect(rows.some((row) => row.camera === 'FUJIFILM X-T5')).toBe(true);
-        for (const row of rows) {
-          expect(row.id).toMatch(/^[0-9A-HJKMNP-TV-Z]{26}$/u);
-        }
-
-        await expect
-          .poll(
-            async () =>
-              page.evaluate<string[]>(
-                `window.overlook.library.page({ source: 'all', limit: 10 }).then((r) => r.photos.map((p) => p.syncState))`,
-              ),
-            { timeout: 15_000, message: 'All 3 imported records must complete automatic backup to the mock provider' },
-          )
-          .toEqual(['synced', 'synced', 'synced']);
-      });
-
-      await step('Custody: profile contains no plaintext original and source card is unchanged', () => {
-        const needle = readFileSync(join(FIXTURES, 'exif-full.jpg')).subarray(600, 640);
-        expect(filesContaining(userData, needle)).toEqual([]);
-        expect(readdirSync(card).sort()).toEqual([...CARD_FILES].sort());
-      });
-    } catch (error) {
-      console.error(
-        `[copy-import] phase=${phase}; platform=${process.platform}; repetition=${String(testInfo.repeatEachIndex + 1)}; retry=${String(testInfo.retry)}; elapsed=${String(Math.round(performance.now() - startedAt))}ms\n${describe()}`,
+    await step('Library refresh: 3 grid cells and All Photos 3 are visible', async () => {
+      await expect(page.getByTestId('virtual-grid').locator('.ovl-grid__cell'), 'The imported batch must render 3 grid cells').toHaveCount(
+        3,
       );
-      throw error;
-    } finally {
-      await close();
-    }
+      await expect(page.getByRole('button', { name: 'All Photos 3' }), 'The sidebar must refresh its All Photos count to 3').toBeVisible();
+    });
+
+    await step('Toast lifetime: Show remains reachable after 4.2 seconds and dismisses it', async () => {
+      await page.clock.fastForward(4_200);
+      await expect(toast, 'An actionable import toast must survive the ordinary 4-second timeout').toBeVisible();
+      await toast.getByRole('button', { name: 'Show' }).click();
+      await expect(toast, 'Activating Show must dismiss the import toast').toBeHidden();
+    });
+
+    await step('Catalog and backup: 3 complete records reach synced state', async () => {
+      const rows = await page.evaluate<{ camera: string | null; id: string; syncState: string }[]>(
+        `window.overlook.library.page({ source: 'all', limit: 10 }).then((r) => r.photos.map((p) => ({ camera: p.camera, id: p.id, syncState: p.syncState })))`,
+      );
+      expect(rows).toHaveLength(3);
+      expect(rows.some((row) => row.camera === 'FUJIFILM X-T5')).toBe(true);
+      for (const row of rows) {
+        expect(row.id).toMatch(/^[0-9A-HJKMNP-TV-Z]{26}$/u);
+      }
+
+      await expect
+        .poll(
+          async () =>
+            page.evaluate<string[]>(
+              `window.overlook.library.page({ source: 'all', limit: 10 }).then((r) => r.photos.map((p) => p.syncState))`,
+            ),
+          { timeout: 15_000, message: 'All 3 imported records must complete automatic backup to the mock provider' },
+        )
+        .toEqual(['synced', 'synced', 'synced']);
+    });
+
+    await step('Custody: profile contains no plaintext original and source card is unchanged', () => {
+      const needle = readFileSync(join(FIXTURES, 'exif-full.jpg')).subarray(600, 640);
+      expect(filesContaining(userData, needle)).toEqual([]);
+      expect(readdirSync(card).sort()).toEqual([...CARD_FILES].sort());
+    });
   },
 );
 
