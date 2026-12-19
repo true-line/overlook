@@ -1,5 +1,11 @@
 # photos
 
+## 0.80.5
+
+### Patch Changes
+
+- 8a13ec5: Offer Open another library, Create new library, and Retry when the startup library is unavailable, instead of forcing the app to close. Preserve the unavailable library and its registry entry.
+
 ## 0.80.4
 
 ### Patch Changes
