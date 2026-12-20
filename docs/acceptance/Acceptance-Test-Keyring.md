@@ -74,6 +74,36 @@ ImportCeremony`.
     key row gains a reference and fingerprint at first open; nothing reads
     as locked; the backup manifest publishes at schema 16.
 
+## Scoped item and space custody (#1130)
+
+With the scoped metadata service, mint an item key and a space key. Their
+references are distinct, and the library write key remains unchanged. Seal an
+item's metadata under its item key and link it to a space sealed under the
+space key. The persisted item row and search index must not expose its file
+name, location, or original content hash; the materialized projection supplies
+those facts to normal library reads while both keys are present.
+
+Remove either key and refresh custody. The item must become locked, its private
+projection and search hits disappear, and media reads must refuse access.
+Import the missing key: authenticated metadata rebuilds the projection and the
+item becomes readable again. A different key with the same claimed identity
+must fail its custody probe. Repeat across a database reopen and while an
+offloaded original is being fetched to check that revoked custody cannot expose
+an in-flight result.
+
+Exercise a scoped backup with a verified encrypted original and restore it with
+both scoped keys absent. The item and space remain recoverable as locked records;
+importing their keys rebuilds the projection and authenticates the staged
+original. Confirm that the public manifest uses an opaque object reference and
+does not contain private metadata or the original content hash. Production
+scoped publication remains blocked while the cloud synchronization and normal
+backup queue paths are not yet wired for these records.
+
+Automated coverage: `tests/crypto/scoped-metadata-service.test.ts`,
+`tests/db/scoped-metadata.test.ts`, `tests/backup/scoped-manifest.test.ts`,
+`tests/backup/restore-scoped.test.ts`, `tests/blobs/scoped-original-store.test.ts`,
+and the offload and media custody regression tests.
+
 ## Locked backup work (#1134)
 
 Remove a retired key while one of its photos has upload or manifest-only debt,
