@@ -256,6 +256,36 @@ describe('sidecar backup round trip (#484)', () => {
     );
   });
 
+  test('a listed pre-migration companion cannot satisfy the current ciphertext binding (#1132)', async () => {
+    const w = await world();
+    const hash = await w.addPhoto('P0', 1, true);
+    assert.ok(hash);
+    assert.equal((await w.engine.run()).manifestUploaded, true);
+    const path = `sidecars/P0/${hash}`;
+    const old = await buffer(await w.provider.getStream(path));
+    // Same plaintext address and owner; an explicit re-seal changes the
+    // authenticated ciphertext even when the remote still lists this path.
+    await w.store.deleteSidecar('P0', hash);
+    await w.store.putSidecar(Readable.from([XMP]), w.key, 'P0');
+    const current = await buffer(w.store.getEncryptedSidecarStream('P0', hash));
+    assert.notDeepEqual(current, old);
+    w.ledger.markDirty('P0');
+    const again = await new BackupEngine(w.deps).run();
+    assert.equal(again.failed, 0);
+    assert.equal(again.manifestUploaded, true);
+    assert.deepEqual(await buffer(await w.provider.getStream(path)), current);
+    // A subsequent clean binding is verified and reused, not re-uploaded.
+    w.ledger.markDirty('P0');
+    let sidecarPuts = 0;
+    const put = w.provider.put.bind(w.provider);
+    w.provider.put = async (remote, bytes) => {
+      if (remote.startsWith('sidecars/')) sidecarPuts += 1;
+      return put(remote, bytes);
+    };
+    assert.equal((await new BackupEngine(w.deps).run()).failed, 0);
+    assert.equal(sidecarPuts, 0);
+  });
+
   test("REGRESSION (PR #849): a provider missing a clean photo's companion re-uploads it during reconciliation", async () => {
     const w = await world();
     const hash = await w.addPhoto('P0', 1, true);

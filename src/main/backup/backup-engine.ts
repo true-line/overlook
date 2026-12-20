@@ -717,23 +717,31 @@ export class BackupEngine {
       // photo is not backed up while its companions are not.
       for (const sidecar of this.deps.sidecarsForPhoto?.(item.id) ?? []) {
         const sidecarRemote = sidecarPath(sidecarOwnerOf(sidecar), sidecar.contentHash);
-        const alreadyPresent = this.presenceFor().verified.has(sidecarRemote) || (await this.listedPaths('sidecars')).has(sidecarRemote);
+        const verifiedHere = this.presenceFor().verified.has(sidecarRemote);
         requireCustody();
-        if (!alreadyPresent) {
-          await this.uploadWithRetry(
-            sidecarRemote,
-            () => {
-              requireCustody();
-              return this.encryptedSidecar(sidecar);
-            },
-            signal,
-          );
-          requireCustody();
+        if (!verifiedHere) {
           const localSidecar = await this.hashStream(this.encryptedSidecar(sidecar));
           requireCustody();
-          const remoteSidecar = await this.deps.provider.verify(sidecarRemote, signal);
+          const listed = (await this.listedPaths('sidecars')).has(sidecarRemote);
+          let existing = listed ? await this.deps.provider.verify(sidecarRemote, signal) : null;
           requireCustody();
-          if (remoteSidecar.sha256 !== localSidecar.sha256 || remoteSidecar.bytes !== localSidecar.bytes) {
+          // A logical path can still name the previous sealing generation.
+          // Reuse only matching ciphertext, otherwise stage/verify the new
+          // bytes through the provider's existing immutable publication map.
+          if (existing === null || existing.sha256 !== localSidecar.sha256 || existing.bytes !== localSidecar.bytes) {
+            await this.uploadWithRetry(
+              sidecarRemote,
+              () => {
+                requireCustody();
+                return this.encryptedSidecar(sidecar);
+              },
+              signal,
+            );
+            requireCustody();
+            existing = await this.deps.provider.verify(sidecarRemote, signal);
+          }
+          requireCustody();
+          if (existing.sha256 !== localSidecar.sha256 || existing.bytes !== localSidecar.bytes) {
             this.deps.audit(`VERIFY-MISMATCH sidecar=${sidecarRemote}`);
             throw new ProviderError(`verify mismatch for ${sidecar.fileName}`, 'corrupt');
           }

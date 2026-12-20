@@ -612,6 +612,26 @@ export const en = {
   "inspector.variants.title": "Variants",
   "inspector.window.label": "Inspector window",
   "interop.conflict.retained": "This item will remain at the source for review.",
+  "keyMigration.action": "Migrate KEY #{id}…",
+  "keyMigration.busy": "Wait for current library work to finish.",
+  "keyMigration.cancelled": "Stopped after {migrated} files. Completed files remain migrated.",
+  "keyMigration.cancelling": "Stopping after the current file is safe.",
+  "keyMigration.close": "Close",
+  "keyMigration.complete": "{migrated} files migrated. Back up to update remote custody. The imported key remains on this device.",
+  "keyMigration.domain": "Protected and scoped items require their own custody migration.",
+  "keyMigration.io": "Migration encountered a file error. Completed files stay migrated; try again to resume.",
+  "keyMigration.note": "Move these files to this device’s write key. Library work pauses during migration. The imported key stays on this device.",
+  "keyMigration.offloaded": "Restore this key’s offloaded originals before migrating it.",
+  "keyMigration.partial": "{migrated} files migrated; {failed} files need attention. Try again to resume.",
+  "keyMigration.plan": "KEY #{source} → KEY #{target}: {photos, plural, one {# photo} other {# photos}} and {sidecars, plural, one {# sidecar reference} other {# sidecar references}}.",
+  "keyMigration.provider": "This backup provider cannot preserve the required ciphertext generations. The migration did not start.",
+  "keyMigration.recovery": "Key custody needs recovery. Reopen this library to reconcile the interrupted migration.",
+  "keyMigration.running": "{migrated} files migrated; {scanned} checked.",
+  "keyMigration.stale": "The library or keys changed. Close and try again.",
+  "keyMigration.start": "Start migration",
+  "keyMigration.stop": "Stop migration",
+  "keyMigration.title": "Migrate imported key custody",
+  "keyMigration.unavailable": "This key is not available for migration.",
   "keyring.cancel": "Cancel",
   "keyring.done": "Done",
   "keyring.export.ack": "I understand this password cannot be reset or recovered.",
@@ -1539,6 +1559,12 @@ interface InterpolatedMessageArguments {
   "inspector.variants.promoteLabel": { "name": MessageValue };
   "inspector.variants.show": { "date": MessageValue; "kind": MessageValue; "name": MessageValue };
   "inspector.variants.showCurrent": { "date": MessageValue; "kind": MessageValue; "name": MessageValue };
+  "keyMigration.action": { "id": MessageValue };
+  "keyMigration.cancelled": { "migrated": MessageValue };
+  "keyMigration.complete": { "migrated": MessageValue };
+  "keyMigration.partial": { "failed": MessageValue; "migrated": MessageValue };
+  "keyMigration.plan": { "photos": number; "sidecars": number; "source": MessageValue; "target": MessageValue };
+  "keyMigration.running": { "migrated": MessageValue; "scanned": MessageValue };
   "keyring.export.done": { "path": MessageValue };
   "keyring.export.title": { "id": MessageValue };
   "keyring.import.alreadyPresent": { "id": MessageValue };

@@ -39,7 +39,7 @@ async function ciphertextDigest(path: string): Promise<string> {
   return hash.digest('hex');
 }
 
-async function physicalKeyId(path: string, resolver: KeyResolver): Promise<number> {
+export async function readStoredEnvelopeKeyId(path: string, resolver: KeyResolver): Promise<number> {
   const file = await open(path, 'r');
   try {
     const bytes = Buffer.alloc(MAX_ENVELOPE_HEADER_BYTES);
@@ -92,7 +92,7 @@ export class HeldKeyEnvelopeMigration {
     if (this.options.resolver().byReference?.(source)?.id !== source.id)
       throw new Error('held-key source registry identity is unavailable');
     const path = this.options.location(object);
-    if ((await physicalKeyId(path, this.options.resolver())) !== source.id) return false;
+    if ((await readStoredEnvelopeKeyId(path, this.options.resolver())) !== source.id) return false;
     const key = this.options.target();
     if (key.reference === undefined || key.id === source.id) throw new Error('held-key migration needs distinct registered local custody');
     const id = randomUUID();
@@ -108,6 +108,7 @@ export class HeldKeyEnvelopeMigration {
       verification: null,
     };
     await this.options.journal.create(id);
+    let commitAttempted = false;
     try {
       await this.options.journal.save(record, key);
       const verification = await this.copy(record, signal);
@@ -124,6 +125,7 @@ export class HeldKeyEnvelopeMigration {
       record = { ...record, phase: 'published' };
       await this.options.journal.save(record, this.target(record.target));
       this.admit(signal);
+      commitAttempted = true;
       this.options.catalog.commit(object, source.id, record.target.id);
       record = { ...record, phase: 'committed' };
       await this.options.journal.save(record, this.target(record.target));
@@ -133,8 +135,7 @@ export class HeldKeyEnvelopeMigration {
       // Cancellation cannot race an uninterruptible rename: this catch runs
       // only after the in-flight publication has settled. DB custody decides
       // whether recovery must preserve the new bytes or restore the old inode.
-      const committed = record.phase !== 'copying' && this.options.catalog.committed(object, record.target.id);
-      await this.reconcile(record);
+      const committed = await this.reconcile(record, !commitAttempted);
       if (committed) return true;
       throw error;
     }
@@ -232,27 +233,36 @@ export class HeldKeyEnvelopeMigration {
     await this.reconcile(record);
   }
 
-  private async reconcile(record: HeldKeyJournal): Promise<void> {
+  private async reconcile(record: HeldKeyJournal, rollback = false): Promise<boolean> {
     if (record.phase === 'copying') {
       await this.options.journal.remove(record.id);
-      return;
-    }
-    if (this.options.catalog.committed(record.object, record.target.id)) {
-      await this.finish(record);
-      return;
+      return false;
     }
     const verification = record.verification;
     if (verification === null) throw new Error('held-key recovery lacks verified source custody');
     const path = this.options.location(record.object);
     const before = join(this.options.journal.directory(record.id), 'before');
     // The source may not have been linked yet when prepared journal save failed.
-    if ((await ciphertextDigest(path)) === verification.sourceCiphertext) {
+    const current = await ciphertextDigest(path);
+    if (current === verification.sourceCiphertext) {
+      if (record.phase === 'committed') throw new Error('held-key committed ciphertext was replaced');
       await this.options.journal.remove(record.id);
-      return;
+      return false;
     }
+    if (current !== verification.targetCiphertext) throw new Error('held-key recovery found unrelated ciphertext');
+    if (!rollback && this.options.catalog.committed(record.object, record.target.id)) {
+      // A derivative may already name the target as its original key. Repeat
+      // the idempotent catalog transaction so dirty/retained facts are durable,
+      // rather than treating that pre-existing key id as a commit receipt.
+      this.options.catalog.commit(record.object, record.source.id, record.target.id);
+      await this.finish(record);
+      return true;
+    }
+    if (record.phase === 'committed') throw new Error('held-key committed ownership changed');
     if ((await ciphertextDigest(before)) !== verification.sourceCiphertext) throw new Error('held-key old custody cannot be verified');
     await rename(before, path);
     await syncDirectoryEntry(dirname(path));
     await this.options.journal.remove(record.id);
+    return false;
   }
 }

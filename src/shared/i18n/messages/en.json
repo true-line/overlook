@@ -1817,6 +1817,66 @@
   "interop.conflict.retained": {
     "defaultMessage": "This item will remain at the source for review."
   },
+  "keyMigration.action": {
+    "defaultMessage": "Migrate KEY #{id}…"
+  },
+  "keyMigration.busy": {
+    "defaultMessage": "Wait for current library work to finish."
+  },
+  "keyMigration.cancelled": {
+    "defaultMessage": "Stopped after {migrated} files. Completed files remain migrated."
+  },
+  "keyMigration.cancelling": {
+    "defaultMessage": "Stopping after the current file is safe."
+  },
+  "keyMigration.close": {
+    "defaultMessage": "Close"
+  },
+  "keyMigration.complete": {
+    "defaultMessage": "{migrated} files migrated. Back up to update remote custody. The imported key remains on this device."
+  },
+  "keyMigration.domain": {
+    "defaultMessage": "Protected and scoped items require their own custody migration."
+  },
+  "keyMigration.io": {
+    "defaultMessage": "Migration encountered a file error. Completed files stay migrated; try again to resume."
+  },
+  "keyMigration.note": {
+    "defaultMessage": "Move these files to this device’s write key. Library work pauses during migration. The imported key stays on this device."
+  },
+  "keyMigration.offloaded": {
+    "defaultMessage": "Restore this key’s offloaded originals before migrating it."
+  },
+  "keyMigration.partial": {
+    "defaultMessage": "{migrated} files migrated; {failed} files need attention. Try again to resume."
+  },
+  "keyMigration.plan": {
+    "defaultMessage": "KEY #{source} → KEY #{target}: {photos, plural, one {# photo} other {# photos}} and {sidecars, plural, one {# sidecar reference} other {# sidecar references}}."
+  },
+  "keyMigration.provider": {
+    "defaultMessage": "This backup provider cannot preserve the required ciphertext generations. The migration did not start."
+  },
+  "keyMigration.recovery": {
+    "defaultMessage": "Key custody needs recovery. Reopen this library to reconcile the interrupted migration."
+  },
+  "keyMigration.running": {
+    "defaultMessage": "{migrated} files migrated; {scanned} checked."
+  },
+  "keyMigration.stale": {
+    "defaultMessage": "The library or keys changed. Close and try again."
+  },
+  "keyMigration.start": {
+    "defaultMessage": "Start migration"
+  },
+  "keyMigration.stop": {
+    "defaultMessage": "Stop migration"
+  },
+  "keyMigration.title": {
+    "defaultMessage": "Migrate imported key custody"
+  },
+  "keyMigration.unavailable": {
+    "defaultMessage": "This key is not available for migration."
+  },
   "keyring.cancel": {
     "defaultMessage": "Cancel"
   },

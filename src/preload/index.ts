@@ -370,6 +370,13 @@ const overlook: OverlookApi = {
     remove: createInvoker(channels.keyringRemove, invokeTransport),
     setLabel: createInvoker(channels.keyringSetLabel, invokeTransport),
   }),
+  keyMigration: Object.freeze({
+    preflight: createInvoker(channels.heldKeyMigrationPreflight, invokeTransport),
+    start: createInvoker(channels.heldKeyMigrationStart, invokeTransport),
+    status: async () => createInvoker(channels.heldKeyMigrationStatus, invokeTransport)({}),
+    cancel: async () => createInvoker(channels.heldKeyMigrationCancel, invokeTransport)({}),
+    onProgress: createSubscriber(events.heldKeyMigrationProgress, subscribeTransport),
+  }),
   restore: Object.freeze({
     profileStatus: async () => restoreProfileStatus({}),
     pickKey: async () => restorePickKey({}),

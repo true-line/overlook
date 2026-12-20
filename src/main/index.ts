@@ -12,6 +12,8 @@ import { createEmitter } from '../shared/ipc/registry.js';
 import { BlobStore, BlobStoreError } from './blobs/blob-store.js';
 import { broadcast, registerWindowAllClosedQuit, reloadContentWindowsForLock, relaunchLocked } from './app-window.js';
 import { createAppLockRuntime, registerAppLockIpc } from './crypto/app-lock-runtime.js';
+import { heldKeyAdmission } from './crypto/held-key-admission.js';
+import { AuthorizedLibraryActivation } from './crypto/authorized-library-activation.js';
 import { drainWithCancellationFence, releaseLibraryLockAfter } from './crypto/library-shutdown.js';
 import { TestFileCredentialAnchorStore } from './crypto/test-credential-anchor.js';
 import { RecoveryExportReceipt } from './crypto/recovery-export-receipt.js';
@@ -110,14 +112,16 @@ const libraryDataDir = configureSettingsLibrary(() => registryRuntime.dataDir())
 let resetAppearance: () => void;
 
 const instanceId = ulid();
-let libraryParts: LibraryParts | undefined, releasedMaster: Buffer | undefined;
+let libraryParts: LibraryParts | undefined;
+const masterSlot = new AuthorizedLibraryActivation(productionInterop.unlockDesktop, () => egressRuntime.activateLibrary(getLibraryService));
 
 function getLibraryService(): LibraryService {
+  heldKeyAdmission.content(libraryDataDir());
   getRelocationRuntime().requireContentAccess();
   if (libraryService === undefined) {
     const dataDir = registryRuntime.healActiveId().path;
     activateSettingsLibrary();
-    const opened = takeLibraryKeyStore(dataDir, instanceId, pickSafeStorage(), releasedMaster, releaseLibraryLock, acquireLibraryLock);
+    const opened = takeLibraryKeyStore(dataDir, instanceId, pickSafeStorage(), masterSlot.key, releaseLibraryLock, acquireLibraryLock);
     releaseLibraryLock = opened.release;
     const keyStore = opened.keyStore;
     // The DB key is KEY #1: stable across rotation (rotation only moves the
@@ -642,6 +646,7 @@ async function closeLibraryResources(mode: 'restore' | 'lock' | 'switch'): Promi
   purgeRuntime?.close();
   for (const controller of activeBackupControllers) controller.abort();
   await drainWithCancellationFence(cancelScheduledLibraryWork, [
+    heldKeyAdmission.close(mode),
     Promise.all([productionInterop.lockDesktop(), closeProductionInboundMoveLibrary()]),
     importRuntime?.service.drain() ?? Promise.resolve(),
     egressRuntime.drain(),
@@ -720,22 +725,12 @@ const recoveryExportReceipt = new RecoveryExportReceipt();
 function buildAppLockController(): ReturnType<typeof createAppLockRuntime> {
   return createAppLockRuntime({
     dataDir: libraryDataDir(),
+    libraryId: registryRuntime.resolveActive().id,
     safeStorage: pickSafeStorage(),
     ...(harnessEnv('OVERLOOK_APP_LOCK_TEST_ANCHOR') === '1'
       ? { anchorStore: new TestFileCredentialAnchorStore(path.join(app.getPath('userData'), 'app-lock-test-anchor.json')) }
       : {}),
-    openAuthorized: (masterKey) => {
-      productionInterop.unlockDesktop();
-      if (masterKey === undefined) return;
-      const authorized = Buffer.from(masterKey);
-      releasedMaster = authorized;
-      try {
-        egressRuntime.activateLibrary(getLibraryService);
-      } finally {
-        authorized.fill(0);
-        releasedMaster = undefined;
-      }
-    },
+    openAuthorized: masterSlot.open,
     closeAuthorized: () => closeLibrary('lock'),
     failClosed: relaunchLocked,
   });
@@ -800,6 +795,9 @@ void externalOpen.whenReady().then(async () => {
     settings: () => getSettingsStore().get(),
   });
   cancelCloudLibrarySync = registerAppServices({
+    getHeldKeyParts: () => requireParts('key migration'),
+    quiesceForKeyMigration: () => closeLibraryResources('restore'),
+    reopenAfterKeyMigration: masterSlot.open,
     dataDir: () => libraryDataDir(),
     harnessEnv,
     libraryOpen: () => libraryService !== undefined,

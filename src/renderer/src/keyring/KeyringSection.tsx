@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type ReactElement } from 'react';
+import { KeyMigrationPanel } from './KeyMigrationPanel';
 import { defineMessages, useIntl } from 'react-intl';
 
 import { Badge } from '../components/Badge';
@@ -137,6 +138,7 @@ export function KeyringSection(): ReactElement {
           ))}
         </ul>
       )}
+      <KeyMigrationPanel keys={keys} refresh={refresh} />
       {dialog === null ? null : (
         <KeyringDialog
           mode={dialog.mode}
