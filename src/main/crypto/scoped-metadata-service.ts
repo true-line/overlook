@@ -149,6 +149,7 @@ export class ScopedMetadataService {
 
   async refreshKey(keyId: number): Promise<void> {
     for (const row of this.metadata.byKey(keyId)) await this.refresh(row);
+    for (const row of this.metadata.itemsInSpacesByKey(keyId)) await this.refresh(row);
   }
 
   async refreshAll(): Promise<readonly string[]> {
@@ -156,7 +157,15 @@ export class ScopedMetadataService {
     let after: { kind: string; objectId: string } | null = null;
     for (;;) {
       const rows = this.metadata.present(after, 16);
-      for (const row of rows) if ((await this.refresh(row)) && row.kind === 'item') photoIds.push(row.objectId);
+      for (const row of rows) {
+        if (!(await this.refresh(row))) continue;
+        if (row.kind === 'item') photoIds.push(row.objectId);
+        else {
+          for (const item of this.metadata.itemsInSpacesByKey(row.keyId, row.objectId)) {
+            if (await this.refresh(item)) photoIds.push(item.objectId);
+          }
+        }
+      }
       const last = rows.at(-1);
       if (last === undefined || rows.length < 16) break;
       after = { kind: last.kind, objectId: last.objectId };

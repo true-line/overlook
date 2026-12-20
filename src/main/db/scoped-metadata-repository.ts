@@ -252,6 +252,18 @@ export class ScopedMetadataRepository {
     );
   }
 
+  itemsInSpacesByKey(keyId: number, spaceId?: string): readonly ScopedMetadataRow[] {
+    return queryAll<ScopedMetadataRow>(
+      this.db,
+      `SELECT item.kind, item.object_id AS objectId, item.key_id AS keyId, item.blob_ref AS blobRef, item.sealed
+       FROM scoped_metadata space JOIN scoped_item_spaces link ON link.space_id = space.object_id
+       JOIN scoped_metadata item ON item.kind = 'item' AND item.object_id = link.photo_id
+       WHERE space.kind = 'space' AND space.key_id = @keyId AND (@spaceId IS NULL OR space.object_id = @spaceId)
+       ORDER BY item.object_id`,
+      { keyId, spaceId: spaceId ?? null },
+    );
+  }
+
   present(after: { readonly kind: string; readonly objectId: string } | null, limit: number): readonly ScopedMetadataRow[] {
     return queryAll<ScopedMetadataRow>(
       this.db,
@@ -293,6 +305,11 @@ export class ScopedMetadataRepository {
        SELECT s.kind, s.object_id, @projection FROM scoped_metadata s JOIN keys k ON k.id = s.key_id
        WHERE s.kind = @kind AND s.object_id = @objectId AND s.key_id = @keyId
          AND s.sealed = @sealed AND k.material_present = 1
+         AND (s.kind <> 'item' OR NOT EXISTS (SELECT 1 FROM scoped_item_spaces link WHERE link.photo_id = s.object_id)
+           OR EXISTS (SELECT 1 FROM scoped_item_spaces link JOIN scoped_metadata space
+             ON space.kind = 'space' AND space.object_id = link.space_id JOIN keys sk ON sk.id = space.key_id
+             JOIN temp.scoped_metadata_cache sc ON sc.kind = 'space' AND sc.object_id = space.object_id
+             WHERE link.photo_id = s.object_id AND sk.material_present = 1))
        ON CONFLICT(kind, object_id) DO UPDATE SET projection = excluded.projection`,
       { ...row, projection },
     );
@@ -311,18 +328,24 @@ export class ScopedMetadataRepository {
     run(
       this.db,
       `DELETE FROM temp.scoped_metadata_cache WHERE (kind, object_id) IN
-      (SELECT kind, object_id FROM scoped_metadata WHERE key_id = ?)`,
+      (SELECT kind, object_id FROM scoped_metadata WHERE key_id = ?
+       UNION SELECT 'item', link.photo_id FROM scoped_item_spaces link JOIN scoped_metadata space
+         ON space.kind = 'space' AND space.object_id = link.space_id WHERE space.key_id = ?)`,
+      keyId,
       keyId,
     );
   }
 
   assignSpace(photoId: string, spaceId: string): void {
-    run(
-      this.db,
-      `INSERT INTO scoped_item_spaces(photo_id, space_id) VALUES (?, ?)
-       ON CONFLICT(photo_id) DO UPDATE SET space_id = excluded.space_id`,
-      photoId,
-      spaceId,
-    );
+    this.db.transaction(() => {
+      run(this.db, "DELETE FROM temp.scoped_metadata_cache WHERE kind = 'item' AND object_id = ?", photoId);
+      run(
+        this.db,
+        `INSERT INTO scoped_item_spaces(photo_id, space_id) VALUES (?, ?)
+         ON CONFLICT(photo_id) DO UPDATE SET space_id = excluded.space_id`,
+        photoId,
+        spaceId,
+      );
+    })();
   }
 }

@@ -110,8 +110,10 @@ test('item and space custody both gate the photo projection and backup eligibili
   );
   assert.equal(photos.get('photo')?.locked, true);
   metadata.project(item, JSON.stringify({ fileName: 'private.jpg', fileKind: 'jpeg', width: 10, height: 10 }));
+  assert.equal(metadata.projection('item', 'photo'), undefined);
   assert.equal(photos.get('photo')?.locked, true);
   metadata.project(space, '{}');
+  metadata.project(item, JSON.stringify({ fileName: 'private.jpg', fileKind: 'jpeg', width: 10, height: 10 }));
   assert.equal(photos.get('photo')?.locked, false);
   assert.equal(photos.get('photo')?.fileName, 'private.jpg');
   assert.deepEqual(
@@ -150,6 +152,10 @@ test('item and space custody both gate the photo projection and backup eligibili
   assert.equal(keys.usage(3).photos, 1);
   assert.deepEqual(keys.photoIds(3), ['photo']);
   keys.setPresent(3, false);
+  metadata.dropKey(3);
+  assert.equal(metadata.projection('item', 'photo'), undefined);
+  metadata.project(item, JSON.stringify({ fileName: 'private.jpg' }));
+  assert.equal(metadata.projection('item', 'photo'), undefined);
   assert.equal(photos.get('photo')?.locked, true);
   assert.equal(photos.get('photo')?.fileName, '[locked]');
   assert.deepEqual(

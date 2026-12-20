@@ -107,6 +107,28 @@ test('scoped documents rebuild only while custody is available and authenticate 
   assert.equal(keys.usage(key.id).metadata, 2);
   assert.deepEqual(keys.photoIds(key.id), [photo.id]);
   assert.equal(keys.standaloneMetadataCount(key.id), 1);
+  const space = store.mintScopedKey('space');
+  const spaceFacts = store.listKeys().find((entry) => entry.id === space.id)!;
+  keys.register([{
+    id: space.id, keyRef: spaceFacts.keyRef!, version: spaceFacts.version!, kind: 'space', origin: 'local',
+    fingerprint: null, createdAt: spaceFacts.createdAt, retiredAt: spaceFacts.createdAt, present: true,
+  }]);
+  await service.put('space', 'space', space.id, { name: 'private space' });
+  metadata.assignSpace(photo.id, 'space');
+  assert.equal(metadata.projection('item', photo.id), undefined);
+  await service.refreshKey(space.id);
+  assert.equal(photos.get(photo.id)?.fileName, 'private.jpg');
+  const spaceBytes = store.keyBytes(space.id)!;
+  store.removeKey(space.id);
+  keys.setPresent(space.id, false);
+  metadata.dropKey(space.id);
+  assert.equal(metadata.projection('item', photo.id), undefined);
+  assert.equal(photos.get(photo.id)?.locked, true);
+  store.importKey(space.id, spaceBytes, { keyRef: spaceFacts.keyRef!, version: spaceFacts.version!, kind: 'space', origin: 'imported' });
+  keys.setPresent(space.id, true);
+  await service.refreshKey(space.id);
+  assert.equal(photos.get(photo.id)?.fileName, 'private.jpg');
+  spaceBytes.fill(0);
   const sealed = metadata.get('item', 'photo')!.sealed;
   assert.equal(sealed.includes(Buffer.from('private.jpg')), false);
   assert.equal((JSON.parse(metadata.projection('item', 'photo')!) as { fileName: string }).fileName, document.fileName);
