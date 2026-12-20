@@ -8,7 +8,13 @@ export const PHOTO_HAS_ABSENT_KEY_SQL = `EXISTS (SELECT 1 FROM keys k WHERE k.id
   OR EXISTS (SELECT 1 FROM retained_photo_keys r JOIN keys k ON k.id = r.key_id
     WHERE r.photo_id = p.id AND k.material_present = 0)
   OR EXISTS (SELECT 1 FROM photo_sidecars s JOIN keys k ON k.id = s.key_id
-    WHERE s.photo_id = p.id AND k.material_present = 0)`;
+    WHERE s.photo_id = p.id AND k.material_present = 0)
+  OR EXISTS (SELECT 1 FROM scoped_metadata s JOIN keys k ON k.id = s.key_id
+    LEFT JOIN temp.scoped_metadata_cache c ON c.kind = s.kind AND c.object_id = s.object_id
+    WHERE s.kind = 'item' AND s.object_id = p.id AND (k.material_present = 0 OR c.object_id IS NULL))
+  OR EXISTS (SELECT 1 FROM scoped_item_spaces link JOIN scoped_metadata s ON s.kind = 'space' AND s.object_id = link.space_id
+    JOIN keys k ON k.id = s.key_id LEFT JOIN temp.scoped_metadata_cache c ON c.kind = s.kind AND c.object_id = s.object_id
+    WHERE link.photo_id = p.id AND (k.material_present = 0 OR c.object_id IS NULL))`;
 
 export function unavailableKeyIdsForPhoto(db: BetterSqlite3.Database, photoId: string): readonly number[] {
   return queryAll<{ id: number }>(
@@ -18,7 +24,13 @@ export function unavailableKeyIdsForPhoto(db: BetterSqlite3.Database, photoId: s
     UNION SELECT k.id FROM retained_photo_keys r JOIN keys k ON k.id = r.key_id
     WHERE r.photo_id = @id AND k.material_present = 0
     UNION SELECT k.id FROM photo_sidecars s JOIN keys k ON k.id = s.key_id
-    WHERE s.photo_id = @id AND k.material_present = 0 ORDER BY id`,
+    WHERE s.photo_id = @id AND k.material_present = 0
+    UNION SELECT k.id FROM scoped_metadata s JOIN keys k ON k.id = s.key_id
+    LEFT JOIN temp.scoped_metadata_cache c ON c.kind = s.kind AND c.object_id = s.object_id
+    WHERE s.kind = 'item' AND s.object_id = @id AND (k.material_present = 0 OR c.object_id IS NULL)
+    UNION SELECT k.id FROM scoped_item_spaces link JOIN scoped_metadata s ON s.kind = 'space' AND s.object_id = link.space_id
+    JOIN keys k ON k.id = s.key_id LEFT JOIN temp.scoped_metadata_cache c ON c.kind = s.kind AND c.object_id = s.object_id
+    WHERE link.photo_id = @id AND (k.material_present = 0 OR c.object_id IS NULL) ORDER BY id`,
     { id: photoId },
   ).map((row) => row.id);
 }
@@ -38,6 +50,15 @@ export function lockedDirtySnapshot(db: BetterSqlite3.Database): { photoIds: rea
       JOIN keys k ON k.id = r.key_id WHERE k.material_present = 0
     UNION
     SELECT d.id AS photoId, k.id AS keyId FROM dirty d JOIN photo_sidecars s ON s.photo_id = d.id
+      JOIN keys k ON k.id = s.key_id LEFT JOIN temp.scoped_metadata_cache c ON c.kind = s.kind AND c.object_id = s.object_id
+      WHERE k.material_present = 0 OR c.object_id IS NULL
+    UNION
+    SELECT d.id AS photoId, k.id AS keyId FROM dirty d JOIN scoped_metadata s ON s.kind = 'item' AND s.object_id = d.id
+      JOIN keys k ON k.id = s.key_id LEFT JOIN temp.scoped_metadata_cache c ON c.kind = s.kind AND c.object_id = s.object_id
+      WHERE k.material_present = 0 OR c.object_id IS NULL
+    UNION
+    SELECT d.id AS photoId, k.id AS keyId FROM dirty d JOIN scoped_item_spaces link ON link.photo_id = d.id
+      JOIN scoped_metadata s ON s.kind = 'space' AND s.object_id = link.space_id
       JOIN keys k ON k.id = s.key_id WHERE k.material_present = 0
   ) SELECT json_group_array(DISTINCT photoId) AS photoIds, group_concat(DISTINCT keyId) AS keyIds FROM locked`,
   )[0];

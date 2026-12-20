@@ -18,7 +18,24 @@ export function select(order: keyof typeof ORDERINGS): string {
 `;
 }
 
-export function selectRanked(): string {
+const SCOPED_MATCHES = `WITH matches AS (
+  SELECT rowid AS photo_rowid, rank FROM photos_fts WHERE photos_fts MATCH @ftsQuery
+  UNION ALL
+  SELECT scoped_photos_fts.rowid AS photo_rowid, scoped_photos_fts.rank AS rank
+  FROM scoped_photos_fts JOIN main.photos p ON p.rowid = scoped_photos_fts.rowid
+  LEFT JOIN main.keys k ON k.id = p.key_id
+  WHERE scoped_photos_fts MATCH @ftsQuery AND (${PHOTO_KEY_PRESENT_SQL}) = 1
+)`;
+
+export function selectRanked(scoped = false): string {
+  if (scoped)
+    return `${SCOPED_MATCHES}
+  SELECT p.*, l.status AS sync_state, l.coverage AS coverage, ${PHOTO_KEY_PRESENT_SQL} AS key_present,
+    ${PHOTO_MISSING_KEY_SQL} AS missing_key_id, matches.rank AS sort_key
+  FROM matches JOIN main.photos ph ON ph.rowid = matches.photo_rowid
+  JOIN ordinary_visible_photos p ON p.id = ph.id
+  LEFT JOIN sync_ledger l ON l.photo_id = p.id
+  LEFT JOIN keys k ON k.id = p.key_id`;
   return `
   SELECT p.*, l.status AS sync_state, l.coverage AS coverage, ${PHOTO_KEY_PRESENT_SQL} AS key_present, ${PHOTO_MISSING_KEY_SQL} AS missing_key_id, photos_fts.rank AS sort_key
   FROM photos_fts
@@ -37,7 +54,13 @@ export function selectWithProjection(order: keyof typeof ORDERINGS, projection: 
 `;
 }
 
-export function selectRankedWithProjection(projection: string): string {
+export function selectRankedWithProjection(projection: string, scoped = false): string {
+  if (scoped)
+    return `${SCOPED_MATCHES}
+  SELECT ${projection}, matches.rank AS sort_key
+  FROM matches JOIN main.photos ph ON ph.rowid = matches.photo_rowid
+  JOIN ordinary_visible_photos p ON p.id = ph.id
+  LEFT JOIN sync_ledger l ON l.photo_id = p.id`;
   return `
   SELECT ${projection}, photos_fts.rank AS sort_key
   FROM photos_fts
@@ -114,6 +137,7 @@ export function inclusionApplies(request: Pick<LibraryQuery, 'source' | 'albumId
 
 export interface QueryPlan {
   readonly ftsQuery: string | null;
+  readonly scopedSearch: boolean;
   readonly fromClause: string;
   readonly whereClause: string;
   readonly orderByClause: string;
@@ -123,6 +147,7 @@ export interface QueryPlan {
 export function buildQueryPlan(
   request: LibraryQuery | PageRequest | SelectionRangeRequest,
   policy: GalleryPolicy = DEFAULT_GALLERY_POLICY,
+  scopedSearch = false,
 ): QueryPlan {
   if (request.source === 'recent' && request.recentSince === undefined) {
     throw new Error(`the 'recent' source requires recentSince`);
@@ -147,15 +172,20 @@ export function buildQueryPlan(
         instr(lower(COALESCE(p.camera, '')), @query) > 0)`,
     );
   }
-  if (ftsQuery !== null) filters.push('photos_fts MATCH @ftsQuery');
+  if (ftsQuery !== null && !scopedSearch) filters.push('photos_fts MATCH @ftsQuery');
   const order = request.order ?? 'date';
   const ranked = ftsQuery !== null;
   const base = inclusionApplies(request) ? allPhotosWhere(policy) : sourceWhere(request.source);
   return {
     ftsQuery,
-    fromClause: ranked ? selectRanked() : select(order),
+    scopedSearch,
+    fromClause: ranked ? selectRanked(scopedSearch) : select(order),
     whereClause: `${base}${filters.length > 0 ? ` AND ${filters.join(' AND ')}` : ''}`,
-    orderByClause: ranked ? 'ORDER BY rank' : `ORDER BY sort_key ${ORDERINGS[order].dir}, p.id ${ORDERINGS[order].dir}`,
+    orderByClause: ranked
+      ? scopedSearch
+        ? 'ORDER BY rank, ph.rowid'
+        : 'ORDER BY rank'
+      : `ORDER BY sort_key ${ORDERINGS[order].dir}, p.id ${ORDERINGS[order].dir}`,
     params: {
       recentSince: request.recentSince ?? null,
       query: request.query?.toLowerCase() ?? null,

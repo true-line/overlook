@@ -39,6 +39,11 @@ export function keyringSnapshot(db: BetterSqlite3.Database): readonly BackupMani
 
 export function manifestSnapshot(db: BetterSqlite3.Database, toRecord: (row: PhotoRow) => PhotoRecord): ManifestSnapshotWithKeyring {
   return db.transaction(() => {
+    // Schema 16 has no sealed scoped documents. Refuse publication rather
+    // than serialize the temporary projection under library-key custody.
+    if (queryGet<{ found: number }>(db, 'SELECT 1 AS found FROM scoped_metadata LIMIT 1') !== undefined) {
+      throw new Error('scoped metadata requires a backup manifest that preserves its custody');
+    }
     const recoverable = `(p.deleted_at IS NULL OR (p.deleted_at IS NOT NULL AND l.status IN ('synced', 'offloaded')))`;
     const photos = queryAll<PhotoRow>(db, `${select('date')} WHERE ${recoverable} ORDER BY p.imported_at, p.id`).map(
       (row): BackupManifestPhotoV14 => {

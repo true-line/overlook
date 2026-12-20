@@ -131,13 +131,13 @@ function getLibraryService(): LibraryService {
     const keyRegistry = new KeyringRepository(db);
     const store = new BlobStore({ dataDir, keyIdForReference: (reference) => keyRegistry.byRef(reference.keyRef, reference.version)?.id });
     const blobStoreReady = store.init();
+    const libraryId = getProviderRuntime().libraryId();
     keyringService = createKeyringService({
-      ...{ db, keyStore, blobStore: store, harnessEnv, libraryChanged: applicationEvents.libraryChanged },
+      ...{ db, keyStore, libraryId, blobStore: store, harnessEnv, libraryChanged: applicationEvents.libraryChanged },
       invalidate: (id) => [thumbService, fullService].forEach((service) => service?.invalidate(id)),
       pendingCountChanged: (count) => emitPendingCount({ count }),
       schedulePreviewRepair: (hashes) => ensureMaintenanceServices().rawRepair.schedule(hashes),
     });
-    const libraryId = getProviderRuntime().libraryId();
     const protectedRuntime = new ProtectedRuntime({
       dataDir,
       db,

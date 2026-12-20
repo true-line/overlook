@@ -1,0 +1,248 @@
+import type BetterSqlite3 from 'better-sqlite3-multiple-ciphers';
+
+import { queryAll, queryGet, run, runNamed } from './sql.js';
+
+export type ScopedMetadataKind = 'item' | 'space';
+
+export interface ScopedMetadataRow {
+  readonly kind: ScopedMetadataKind;
+  readonly objectId: string;
+  readonly keyId: number;
+  readonly sealed: Buffer;
+}
+
+/** Durable photo rows may retain only key-independent placeholders. */
+function unredactedPhoto(alias: string): string {
+  return `(${alias}.file_name <> '' OR ${alias}.file_kind <> 'other' OR ${alias}.width <> 0 OR ${alias}.height <> 0
+    OR ${alias}.content_hash <> 'scoped:' || ${alias}.id OR ${alias}.derivative_key <> 'scoped:' || ${alias}.id
+    OR ${alias}.camera IS NOT NULL OR ${alias}.lens IS NOT NULL OR ${alias}.iso IS NOT NULL
+    OR ${alias}.aperture IS NOT NULL OR ${alias}.shutter IS NOT NULL OR ${alias}.focal_length IS NOT NULL
+    OR ${alias}.taken_at IS NOT NULL OR ${alias}.gps_lat IS NOT NULL OR ${alias}.gps_lon IS NOT NULL
+    OR ${alias}.place IS NOT NULL OR ${alias}.import_source <> '' OR ${alias}.favorite <> 0
+    OR ${alias}.is_original <> 0 OR ${alias}.user_title IS NOT NULL OR ${alias}.user_description IS NOT NULL
+    OR ${alias}.imported_keywords <> '[]' OR ${alias}.user_tags <> '[]' OR ${alias}.suppressed_keywords <> '[]'
+    OR ${alias}.metadata_tags_search <> '' OR ${alias}.media_info IS NOT NULL
+    OR ${alias}.variant_source_id IS NOT NULL OR ${alias}.asset_owner_id IS NOT NULL OR ${alias}.edit_head IS NOT NULL)`;
+}
+
+/** Only ciphertext and key-independent identity are durable. */
+export function migrateScopedMetadata(db: BetterSqlite3.Database): void {
+  db.exec(`
+    CREATE TABLE scoped_metadata (
+      kind TEXT NOT NULL CHECK (kind IN ('item', 'space')),
+      object_id TEXT NOT NULL,
+      key_id INTEGER NOT NULL REFERENCES keys(id),
+      sealed BLOB NOT NULL CHECK (length(sealed) >= 56 AND substr(sealed, 1, 4) = x'4f564c4b'),
+      PRIMARY KEY (kind, object_id)
+    ) WITHOUT ROWID;
+    CREATE INDEX scoped_metadata_by_key ON scoped_metadata(key_id, kind, object_id);
+    CREATE TABLE scoped_item_spaces (
+      photo_id TEXT PRIMARY KEY REFERENCES photos(id) ON DELETE CASCADE,
+      space_kind TEXT NOT NULL DEFAULT 'space' CHECK (space_kind = 'space'),
+      space_id TEXT NOT NULL,
+      FOREIGN KEY (space_kind, space_id) REFERENCES scoped_metadata(kind, object_id) ON DELETE RESTRICT
+    ) WITHOUT ROWID;
+    CREATE INDEX scoped_item_spaces_by_space ON scoped_item_spaces(space_id, photo_id);
+    CREATE TRIGGER scoped_metadata_key_insert BEFORE INSERT ON scoped_metadata
+      WHEN NOT EXISTS (SELECT 1 FROM keys WHERE id = NEW.key_id AND kind = NEW.kind)
+      BEGIN SELECT RAISE(ABORT, 'scoped metadata key kind mismatch'); END;
+    CREATE TRIGGER scoped_metadata_key_update BEFORE UPDATE OF key_id, kind ON scoped_metadata
+      WHEN NOT EXISTS (SELECT 1 FROM keys WHERE id = NEW.key_id AND kind = NEW.kind)
+      BEGIN SELECT RAISE(ABORT, 'scoped metadata key kind mismatch'); END;
+    CREATE TRIGGER scoped_item_redaction_insert BEFORE INSERT ON scoped_metadata
+      WHEN NEW.kind = 'item' AND EXISTS (SELECT 1 FROM photos p WHERE p.id = NEW.object_id AND ${unredactedPhoto('p')})
+      BEGIN SELECT RAISE(ABORT, 'scoped photo row contains metadata'); END;
+    CREATE TRIGGER scoped_item_redaction_update BEFORE UPDATE OF kind, object_id ON scoped_metadata
+      WHEN NEW.kind = 'item' AND EXISTS (SELECT 1 FROM photos p WHERE p.id = NEW.object_id AND ${unredactedPhoto('p')})
+      BEGIN SELECT RAISE(ABORT, 'scoped photo row contains metadata'); END;
+    CREATE TRIGGER scoped_photo_redaction_insert BEFORE INSERT ON photos
+      WHEN EXISTS (SELECT 1 FROM scoped_metadata s WHERE s.kind = 'item' AND s.object_id = NEW.id) AND ${unredactedPhoto('NEW')}
+      BEGIN SELECT RAISE(ABORT, 'scoped photo row contains metadata'); END;
+    CREATE TRIGGER scoped_photo_redaction_update BEFORE UPDATE ON photos
+      WHEN EXISTS (SELECT 1 FROM scoped_metadata s WHERE s.kind = 'item' AND s.object_id = NEW.id) AND ${unredactedPhoto('NEW')}
+      BEGIN SELECT RAISE(ABORT, 'scoped photo row contains metadata'); END;
+    CREATE TRIGGER scoped_photo_metadata_delete AFTER DELETE ON photos
+      BEGIN DELETE FROM scoped_metadata WHERE kind = 'item' AND object_id = OLD.id; END;
+  `);
+}
+
+/** The projection is process-local and never survives database closure. */
+export function initializeScopedMetadataCache(db: BetterSqlite3.Database): void {
+  db.exec(`CREATE TEMP TABLE scoped_metadata_cache (
+    kind TEXT NOT NULL,
+    object_id TEXT NOT NULL,
+    projection TEXT NOT NULL CHECK (json_valid(projection)),
+    PRIMARY KEY (kind, object_id)
+  ) WITHOUT ROWID;
+  CREATE VIRTUAL TABLE temp.scoped_photos_fts USING fts5(file_name, place, camera, user_title, user_description, metadata_tags_search);
+  CREATE TEMP TRIGGER scoped_cache_fts_insert AFTER INSERT ON scoped_metadata_cache WHEN NEW.kind = 'item' BEGIN
+    INSERT INTO scoped_photos_fts(rowid, file_name, place, camera, user_title, user_description, metadata_tags_search)
+    SELECT p.rowid, json_extract(NEW.projection, '$.fileName'), json_extract(NEW.projection, '$.place'),
+      json_extract(NEW.projection, '$.camera'), json_extract(NEW.projection, '$.title'),
+      json_extract(NEW.projection, '$.description'), json_extract(NEW.projection, '$.metadataTagsSearch')
+    FROM main.photos p WHERE p.id = NEW.object_id;
+  END;
+  CREATE TEMP TRIGGER scoped_cache_fts_delete AFTER DELETE ON scoped_metadata_cache WHEN OLD.kind = 'item' BEGIN
+    DELETE FROM scoped_photos_fts WHERE rowid IN (SELECT rowid FROM main.photos WHERE id = OLD.object_id);
+  END;
+  CREATE TEMP TRIGGER scoped_cache_fts_update AFTER UPDATE ON scoped_metadata_cache WHEN NEW.kind = 'item' BEGIN
+    DELETE FROM scoped_photos_fts WHERE rowid IN (SELECT rowid FROM main.photos WHERE id = NEW.object_id);
+    INSERT INTO scoped_photos_fts(rowid, file_name, place, camera, user_title, user_description, metadata_tags_search)
+    SELECT p.rowid, json_extract(NEW.projection, '$.fileName'), json_extract(NEW.projection, '$.place'),
+      json_extract(NEW.projection, '$.camera'), json_extract(NEW.projection, '$.title'),
+      json_extract(NEW.projection, '$.description'), json_extract(NEW.projection, '$.metadataTagsSearch')
+    FROM main.photos p WHERE p.id = NEW.object_id;
+  END;`);
+  if (queryGet<{ found: number }>(db, `SELECT 1 AS found FROM scoped_metadata WHERE kind = 'item' LIMIT 1`) !== undefined) {
+    installScopedPhotoView(db);
+  }
+}
+
+const PHOTO_PROJECTION: Readonly<Record<string, string>> = {
+  file_name: 'fileName',
+  file_kind: 'fileKind',
+  width: 'width',
+  height: 'height',
+  content_hash: 'contentHash',
+  derivative_key: 'derivativeKey',
+  variant_source_id: 'variantSourceId',
+  asset_owner_id: 'assetOwnerId',
+  camera: 'camera',
+  lens: 'lens',
+  iso: 'iso',
+  aperture: 'aperture',
+  shutter: 'shutter',
+  focal_length: 'focalLength',
+  taken_at: 'takenAt',
+  gps_lat: 'gpsLat',
+  gps_lon: 'gpsLon',
+  place: 'place',
+  import_source: 'importSource',
+  favorite: 'favorite',
+  is_original: 'isOriginal',
+  user_title: 'title',
+  user_description: 'description',
+  imported_keywords: 'importedKeywords',
+  user_tags: 'userTags',
+  suppressed_keywords: 'suppressedKeywords',
+  metadata_tags_search: 'metadataTagsSearch',
+  metadata_version: 'metadataVersion',
+  media_info: 'mediaInfo',
+};
+
+/** The ordinary path stays unchanged until a scoped item exists. */
+function installScopedPhotoView(db: BetterSqlite3.Database): void {
+  const columns = queryAll<{ name: string }>(db, 'PRAGMA main.table_info(photos)');
+  const projection = columns
+    .map(({ name }) => {
+      const column = `p."${name.replace(/"/gu, '""')}"`;
+      const path = PHOTO_PROJECTION[name];
+      return `${path === undefined ? column : `COALESCE(json_extract(c.projection, '$.${path}'), ${column})`} AS "${name.replace(/"/gu, '""')}"`;
+    })
+    .join(', ');
+  db.exec(`CREATE TEMP VIEW IF NOT EXISTS ordinary_visible_photos AS
+    SELECT ${projection} FROM main.ordinary_visible_photos p
+    LEFT JOIN main.scoped_metadata s ON s.kind = 'item' AND s.object_id = p.id
+    LEFT JOIN main.keys sk ON sk.id = s.key_id
+    LEFT JOIN main.scoped_item_spaces link ON link.photo_id = p.id
+    LEFT JOIN main.scoped_metadata space ON space.kind = 'space' AND space.object_id = link.space_id
+    LEFT JOIN main.keys space_key ON space_key.id = space.key_id
+    LEFT JOIN temp.scoped_metadata_cache space_cache ON space_cache.kind = 'space' AND space_cache.object_id = link.space_id
+    LEFT JOIN temp.scoped_metadata_cache c ON c.kind = 'item' AND c.object_id = p.id AND sk.material_present = 1
+      AND (link.photo_id IS NULL OR (space_key.material_present = 1 AND space_cache.object_id IS NOT NULL))`);
+  db.exec(`CREATE TEMP TRIGGER IF NOT EXISTS scoped_photo_fts_insert AFTER INSERT ON main.photos BEGIN
+    INSERT INTO scoped_photos_fts(rowid, file_name, place, camera, user_title, user_description, metadata_tags_search)
+    SELECT NEW.rowid, json_extract(c.projection, '$.fileName'), json_extract(c.projection, '$.place'),
+      json_extract(c.projection, '$.camera'), json_extract(c.projection, '$.title'),
+      json_extract(c.projection, '$.description'), json_extract(c.projection, '$.metadataTagsSearch')
+    FROM scoped_metadata_cache c WHERE c.kind = 'item' AND c.object_id = NEW.id;
+  END;
+  CREATE TEMP TRIGGER IF NOT EXISTS scoped_photo_fts_delete AFTER DELETE ON main.photos BEGIN
+    DELETE FROM scoped_photos_fts WHERE rowid = OLD.rowid;
+    DELETE FROM scoped_metadata_cache WHERE kind = 'item' AND object_id = OLD.id;
+  END;`);
+}
+
+export class ScopedMetadataRepository {
+  constructor(private readonly db: BetterSqlite3.Database) {}
+
+  put(row: ScopedMetadataRow): void {
+    this.db.transaction(() => {
+      run(this.db, 'DELETE FROM temp.scoped_metadata_cache WHERE kind = ? AND object_id = ?', row.kind, row.objectId);
+      runNamed(
+        this.db,
+        `INSERT INTO scoped_metadata(kind, object_id, key_id, sealed) VALUES (@kind, @objectId, @keyId, @sealed)
+         ON CONFLICT(kind, object_id) DO UPDATE SET key_id = excluded.key_id, sealed = excluded.sealed`,
+        { ...row },
+      );
+    })();
+    if (row.kind === 'item') installScopedPhotoView(this.db);
+  }
+
+  get(kind: ScopedMetadataKind, objectId: string): ScopedMetadataRow | undefined {
+    return queryGet<ScopedMetadataRow>(
+      this.db,
+      'SELECT kind, object_id AS objectId, key_id AS keyId, sealed FROM scoped_metadata WHERE kind = ? AND object_id = ?',
+      kind,
+      objectId,
+    );
+  }
+
+  byKey(keyId: number): readonly ScopedMetadataRow[] {
+    return queryAll<ScopedMetadataRow>(
+      this.db,
+      'SELECT kind, object_id AS objectId, key_id AS keyId, sealed FROM scoped_metadata WHERE key_id = @keyId ORDER BY kind, object_id',
+      { keyId },
+    );
+  }
+
+  present(): readonly ScopedMetadataRow[] {
+    return queryAll<ScopedMetadataRow>(
+      this.db,
+      `SELECT s.kind, s.object_id AS objectId, s.key_id AS keyId, s.sealed
+       FROM scoped_metadata s JOIN keys k ON k.id = s.key_id WHERE k.material_present = 1
+       ORDER BY s.kind, s.object_id`,
+    );
+  }
+
+  /** A stale decrypt cannot repopulate a removed key or a replaced document. */
+  project(row: ScopedMetadataRow, projection: string): void {
+    runNamed(
+      this.db,
+      `INSERT INTO temp.scoped_metadata_cache (kind, object_id, projection)
+       SELECT s.kind, s.object_id, @projection FROM scoped_metadata s JOIN keys k ON k.id = s.key_id
+       WHERE s.kind = @kind AND s.object_id = @objectId AND s.key_id = @keyId
+         AND s.sealed = @sealed AND k.material_present = 1
+       ON CONFLICT(kind, object_id) DO UPDATE SET projection = excluded.projection`,
+      { ...row, projection },
+    );
+  }
+
+  projection(kind: ScopedMetadataKind, objectId: string): string | undefined {
+    return queryGet<{ projection: string }>(
+      this.db,
+      'SELECT projection FROM temp.scoped_metadata_cache WHERE kind = ? AND object_id = ?',
+      kind,
+      objectId,
+    )?.projection;
+  }
+
+  dropKey(keyId: number): void {
+    run(
+      this.db,
+      `DELETE FROM temp.scoped_metadata_cache WHERE (kind, object_id) IN
+      (SELECT kind, object_id FROM scoped_metadata WHERE key_id = ?)`,
+      keyId,
+    );
+  }
+
+  assignSpace(photoId: string, spaceId: string): void {
+    run(
+      this.db,
+      `INSERT INTO scoped_item_spaces(photo_id, space_id) VALUES (?, ?)
+       ON CONFLICT(photo_id) DO UPDATE SET space_id = excluded.space_id`,
+      photoId,
+      spaceId,
+    );
+  }
+}

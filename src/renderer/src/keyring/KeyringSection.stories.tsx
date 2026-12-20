@@ -26,7 +26,7 @@ const KEYS: readonly KeyringEntry[] = [
     present: true,
     active: false,
     databaseKey: true,
-    usage: { photos: 0, sidecars: 0, bytes: 0 },
+    usage: { photos: 0, sidecars: 0, metadata: 0, bytes: 0 },
   },
   {
     id: 2,
@@ -40,7 +40,7 @@ const KEYS: readonly KeyringEntry[] = [
     present: true,
     active: false,
     databaseKey: false,
-    usage: { photos: 2, sidecars: 1, bytes: 812_000 },
+    usage: { photos: 2, sidecars: 1, metadata: 0, bytes: 812_000 },
   },
   {
     id: 3,
@@ -54,7 +54,7 @@ const KEYS: readonly KeyringEntry[] = [
     present: true,
     active: true,
     databaseKey: false,
-    usage: { photos: 46, sidecars: 0, bytes: 40_120_000 },
+    usage: { photos: 46, sidecars: 0, metadata: 0, bytes: 40_120_000 },
   },
   {
     id: 4,
@@ -68,7 +68,7 @@ const KEYS: readonly KeyringEntry[] = [
     present: false,
     active: false,
     databaseKey: false,
-    usage: { photos: 3, sidecars: 0, bytes: 2_400_000 },
+    usage: { photos: 3, sidecars: 0, metadata: 0, bytes: 2_400_000 },
   },
 ];
 
@@ -80,7 +80,7 @@ function installStub(): void {
     import: () => Promise.resolve({ outcome: 'imported', keyId: 4, fingerprint: 'AB12·CD34·EF56·0978', unlocked: 3, reason: null }),
     removePreflight: ({ id }) => {
       const entry = KEYS.find((key) => key.id === id) ?? null;
-      const usage = entry?.usage ?? { photos: 0, sidecars: 0, bytes: 0 };
+      const usage = entry?.usage ?? { photos: 0, sidecars: 0, metadata: 0, bytes: 0 };
       return Promise.resolve({
         allowed: entry !== null && entry.present && !entry.databaseKey && !entry.active,
         reason:
@@ -93,7 +93,7 @@ function installStub(): void {
                 : entry.present
                   ? null
                   : 'not-present',
-        tier: usage.photos + usage.sidecars > 0 ? 'irreversible' : 'structural',
+        tier: usage.photos + usage.sidecars + usage.metadata > 0 ? 'irreversible' : 'structural',
         usage,
         entry,
       });
@@ -159,7 +159,7 @@ export const RemoveCeremony: Story = {
     await expect(confirm).toBeEnabled();
     await userEvent.click(confirm);
     await waitFor(async () => {
-      await expect(body.getByTestId('keyring-done')).toHaveTextContent('KEY #2 removed · 2 photos locked');
+      await expect(body.getByTestId('keyring-done')).toHaveTextContent('KEY #2 removed · 2 items locked');
     });
   },
 };
@@ -176,7 +176,7 @@ export const ImportCeremony: Story = {
     await expect(importButton).toBeEnabled();
     await userEvent.click(importButton);
     await waitFor(async () => {
-      await expect(body.getByTestId('keyring-done')).toHaveTextContent('KEY #4 imported · 3 photos unlocked');
+      await expect(body.getByTestId('keyring-done')).toHaveTextContent('KEY #4 imported · 3 items unlocked');
     });
   },
 };

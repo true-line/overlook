@@ -4,14 +4,17 @@ import type BetterSqlite3 from 'better-sqlite3-multiple-ciphers';
 
 import { probeKeyAgainstStore, readKeyFile } from './keyring-probe.js';
 import { KeyringService } from './keyring-service.js';
+import { ScopedMetadataService } from './scoped-metadata-service.js';
 import type { KeyStore } from './keystore.js';
 import { pickKeyFileDestination, pickRecoveryKeyPath } from './recovery-key-picker.js';
 import type { BlobStore } from '../blobs/blob-store.js';
 import { KeyringRepository } from '../db/keyring-repository.js';
 import { PhotosRepository } from '../db/photos-repository.js';
+import { ScopedMetadataRepository } from '../db/scoped-metadata-repository.js';
 
 export interface KeyringFactoryOptions {
   readonly db: BetterSqlite3.Database;
+  readonly libraryId: string;
   readonly keyStore: KeyStore;
   readonly blobStore: BlobStore;
   readonly harnessEnv: (name: string) => string | undefined;
@@ -32,6 +35,19 @@ export function createKeyringService(options: KeyringFactoryOptions): KeyringSer
   const repo = new KeyringRepository(options.db);
   options.keyStore.reserveKeyIdsThrough(repo.list().reduce((max, row) => Math.max(max, row.id), 0));
   const photos = new PhotosRepository(options.db);
+  const scopedRepository = new ScopedMetadataRepository(options.db);
+  const scoped = new ScopedMetadataService(options.libraryId, options.keyStore, repo, scopedRepository, options.db, photos);
+  const custodyChanged = (photoIds: readonly string[]): void => {
+    for (const id of photoIds) options.invalidate(id);
+    options.libraryChanged({ photoIds: [...photoIds], membership: 'library' });
+    options.pendingCountChanged(photos.pendingCount());
+    const hashes = new Set<string>();
+    for (const id of photoIds) {
+      const photo = photos.get(id);
+      if (photo !== undefined && !photo.locked) hashes.add(photo.contentHash);
+    }
+    if (hashes.size > 0) options.schedulePreviewRepair([...hashes]);
+  };
   const service = new KeyringService({
     keyStore: () => options.keyStore,
     repo: () => repo,
@@ -44,21 +60,29 @@ export function createKeyringService(options: KeyringFactoryOptions): KeyringSer
     },
     pickExportDestination: (name) => pickKeyFileDestination(options.harnessEnv('OVERLOOK_KEY_EXPORT_DESTINATION'), name),
     pickImportSource: () => pickRecoveryKeyPath(options.harnessEnv('OVERLOOK_KEY_IMPORT_SOURCE')),
-    probe: (keyId, key) => probeKeyAgainstStore(options.db, options.blobStore, keyId, key),
-    custodyChanged: (photoIds) => {
-      for (const id of photoIds) options.invalidate(id);
-      options.libraryChanged({ photoIds: [...photoIds], membership: 'library' });
-      options.pendingCountChanged(photos.pendingCount());
-      const hashes = new Set<string>();
-      for (const id of photoIds) {
-        const photo = photos.get(id);
-        if (photo !== undefined && !photo.locked) hashes.add(photo.contentHash);
+    probe: async (keyId, key) => (await scoped.probe(keyId, key)) || probeKeyAgainstStore(options.db, options.blobStore, keyId, key),
+    keyAvailabilityChanged: (keyId, present) => {
+      scopedRepository.dropKey(keyId);
+      if (present && scopedRepository.byKey(keyId).length > 0) {
+        void scoped
+          .refreshKey(keyId)
+          .then(() => {
+            const ids = repo.photoIds(keyId);
+            if (ids.length > 0) custodyChanged(ids);
+          })
+          .catch(() => console.error('[overlook] scoped metadata refresh failed'));
       }
-      if (hashes.size > 0) options.schedulePreviewRepair([...hashes]);
     },
+    custodyChanged,
     audit: (line) => console.info(`[overlook] ${line}`),
   });
   service.reconcile();
+  void scoped
+    .refreshAll()
+    .then((photoIds) => {
+      if (photoIds.length > 0) custodyChanged(photoIds);
+    })
+    .catch(() => console.error('[overlook] scoped metadata refresh failed'));
   return service;
 }
 
