@@ -954,7 +954,6 @@ export class BackupEngine {
       publication,
     );
     if (this.deps.cloudSync?.active() === true) {
-      if (manifest.schema === 17) throw new Error('scoped cloud synchronization is unavailable');
       await this.deps.cloudSync.publish(manifest, publication.signal);
     } else {
       await publishLegacyManifest(this.deps, manifest, publication);

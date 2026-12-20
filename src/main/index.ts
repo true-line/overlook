@@ -170,6 +170,7 @@ function getLibraryService(): LibraryService {
       },
     });
     libraryParts = {
+      scoped: keyringService.scopedCloud,
       db,
       blobStore: store,
       blobStoreReady,

@@ -203,13 +203,23 @@ export async function createCloudSyncContext(
         const opened = await openCloudCatalog(bundle, master, scope);
         admit();
         scope.throwIfAborted();
-        receiveCloudKeys({
+        const before = new Set(keys.listKeys().map((entry) => entry.id));
+        const mapping = receiveCloudKeys({
           bootstrap: opened.bootstrap,
           registry: opened.manifest.keyring,
           keys,
           repo: new KeyringRepository(db),
           now: new Date().toISOString(),
         });
+        const received = [...mapping.values()].filter((id) => !before.has(id) && keys.hasKey(id));
+        if (received.length > 0 && options.parts.scoped !== undefined) {
+          await options.parts.scoped.refresh(received);
+          admit();
+          scope.throwIfAborted();
+          const repo = new KeyringRepository(db);
+          const ids = [...new Set(received.flatMap((id) => [...repo.photoIds(id)]))];
+          if (ids.length > 0) options.changed(ids, []);
+        }
         return { head, bundle, manifest: opened.manifest, contents: opened.contents };
       } finally {
         master.fill(0);
@@ -222,6 +232,7 @@ export async function createCloudSyncContext(
           db,
           blobs,
           keys,
+          scoped: options.parts.scoped,
           protected: options.parts.protected,
           provider,
           objects,

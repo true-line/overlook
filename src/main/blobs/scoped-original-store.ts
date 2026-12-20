@@ -55,10 +55,10 @@ export class ScopedOriginalStore {
     }
   }
 
-  private async digest(ref: string): Promise<{ sha256: string; bytes: number }> {
+  async ciphertextInfo(ref: string, signal?: AbortSignal): Promise<{ sha256: string; bytes: number }> {
     const hash = createHash('sha256');
     let bytes = 0;
-    for await (const chunk of createReadStream(this.path(ref))) {
+    for await (const chunk of createReadStream(this.path(ref), { signal })) {
       const data = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
       hash.update(data);
       bytes += data.length;
@@ -66,9 +66,9 @@ export class ScopedOriginalStore {
     return { sha256: hash.digest('hex'), bytes };
   }
 
-  async verify(ref: string, expected: { readonly sha256: string; readonly bytes: number }): Promise<boolean> {
+  async verify(ref: string, expected: { readonly sha256: string; readonly bytes: number }, signal?: AbortSignal): Promise<boolean> {
     if (!this.has(ref)) return false;
-    const actual = await this.digest(ref);
+    const actual = await this.ciphertextInfo(ref, signal);
     return actual.sha256 === expected.sha256 && actual.bytes === expected.bytes;
   }
 
@@ -76,7 +76,12 @@ export class ScopedOriginalStore {
     await rm(this.path(ref), { force: true });
   }
 
-  async restore(ref: string, ciphertext: Readable, expected: { readonly sha256: string; readonly bytes: number }): Promise<void> {
+  async restore(
+    ref: string,
+    ciphertext: Readable,
+    expected: { readonly sha256: string; readonly bytes: number },
+    signal?: AbortSignal,
+  ): Promise<void> {
     const destination = this.path(ref);
     if (!REF.test(expected.sha256) || !Number.isSafeInteger(expected.bytes) || expected.bytes < 0)
       throw new Error('invalid ciphertext claim');
@@ -93,15 +98,16 @@ export class ScopedOriginalStore {
       },
     });
     try {
-      await pipeline(ciphertext, verify, createWriteStream(stage, { flags: 'wx' }));
+      await pipeline(ciphertext, verify, createWriteStream(stage, { flags: 'wx' }), { signal });
       await syncFileData(stage);
       if (hash.digest('hex') !== expected.sha256 || bytes !== expected.bytes)
         throw new ScopedOriginalError('scoped ciphertext failed verification');
+      signal?.throwIfAborted();
       try {
         await link(stage, destination);
       } catch (error) {
         if (!(error instanceof Error) || (error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-        const existing = await this.digest(ref);
+        const existing = await this.ciphertextInfo(ref);
         if (existing.sha256 !== expected.sha256 || existing.bytes !== expected.bytes)
           throw new ScopedOriginalError('scoped ciphertext conflicts with existing object', { cause: error });
       }

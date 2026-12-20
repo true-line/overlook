@@ -41,7 +41,7 @@ export interface CloudSyncCoordinatorOptions {
     merged: CloudValue,
     remote: CloudRemoteCatalog,
     signal: AbortSignal,
-  ) => Promise<{ readonly apply: () => void; readonly committed: () => void }>;
+  ) => Promise<{ readonly apply: () => void; readonly committed: () => void | Promise<void> }>;
   readonly review: (review: CloudReview, signal: AbortSignal) => Promise<Readonly<Record<string, CloudChoice>> | null>;
   readonly seal: (
     manifest: CloudBackupManifest,
@@ -171,7 +171,9 @@ export class CloudSyncCoordinator {
       signal.throwIfAborted();
       this.options.admit();
       if (!this.reconciler.decide(review.id, remote.head.fingerprint, choices).applied) return 'conflict';
-      prepared.committed();
+      await prepared.committed();
+      signal.throwIfAborted();
+      this.options.admit();
       return 'ready';
     } finally {
       this.apply = undefined;

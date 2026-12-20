@@ -34,6 +34,7 @@ import {
 import { readGalleryPolicy, writeGalleryPolicy } from './gallery-policy-repository.js';
 import type { GalleryPolicy } from '../../shared/library/gallery-policy.js';
 import { manifestSnapshot as readManifestSnapshot, restoreManifest as restoreManifestFromBackup } from './photo-backup-repository.js';
+import { photoConsistencyRows } from './photo-consistency-rows.js';
 import { PhotoMetadataRepository } from './photo-metadata-repository.js';
 import { readLibraryStats } from './library-stats-repository.js';
 
@@ -757,12 +758,8 @@ export class PhotosRepository {
 
   /** Ordinary consistency rows only. Hidden migration custody is supplied
    * separately as ownership-only hashes so it can never enter reports. */
-  allRows(): readonly { id: string; contentHash: string; syncState: string; derivativeKey: string }[] {
-    return queryAll<{ id: string; content_hash: string; derivative_key: string; status: string | null }>(
-      this.db,
-      `SELECT p.id, p.content_hash, p.derivative_key, l.status
-         FROM ordinary_visible_photos p LEFT JOIN sync_ledger l ON l.photo_id = p.id`,
-    ).map((row) => ({ id: row.id, contentHash: row.content_hash, derivativeKey: row.derivative_key, syncState: row.status ?? 'local' }));
+  allRows(): ReturnType<typeof photoConsistencyRows> {
+    return photoConsistencyRows(this.db);
   }
 
   /** Ordinary blob references held by an in-flight protected migration.

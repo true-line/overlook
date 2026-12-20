@@ -35,7 +35,13 @@ export interface RepairSummary extends ConsistencyReport {
 }
 
 export interface ConsistencyDeps {
-  readonly rows: () => readonly { id: string; contentHash: string; syncState: string; derivativeKey?: string | undefined }[];
+  readonly rows: () => readonly {
+    id: string;
+    contentHash: string;
+    syncState: string;
+    derivativeKey?: string | undefined;
+    locked?: boolean | undefined;
+  }[];
   /** Owned companion custody (#484): `photoId:hash` pairs from
    * photo_sidecars. Absent = no sidecar support (pre-#484 callers). */
   readonly ownedSidecars?: (() => readonly { photoId: string; contentHash: string }[]) | undefined;
@@ -97,7 +103,7 @@ export class ConsistencyChecker {
     for (const row of rows) {
       // Offloaded rows are SUPPOSED to have no local original; anything
       // else claiming one it doesn't have is lying to the grid/lightbox.
-      if (row.syncState !== 'offloaded' && !this.deps.blobs.hasOriginal(row.contentHash, row.id)) {
+      if (row.locked !== true && row.syncState !== 'offloaded' && !this.deps.blobs.hasOriginal(row.contentHash, row.id)) {
         lyingRows.push({ photoId: row.id, contentHash: row.contentHash, remoteBacked: await this.deps.remoteHas(row.contentHash, row.id) });
       }
     }

@@ -1,3 +1,5 @@
+import { localScopedCiphertexts, prepareScopedCloudApply } from './cloud-scoped-apply.js';
+import type { ScopedCloudCustody } from '../library/scoped-cloud-custody.js';
 import { addAbortSignal } from 'node:stream';
 import type BetterSqlite3 from 'better-sqlite3-multiple-ciphers';
 import type { BlobStore } from '../blobs/blob-store.js';
@@ -27,6 +29,7 @@ interface LocalOriginal {
   status: string;
 }
 export interface CloudApplyOptions {
+  readonly scoped?: ScopedCloudCustody | undefined;
   readonly db: BetterSqlite3.Database;
   readonly blobs: BlobStore;
   readonly keys: KeyStore;
@@ -47,7 +50,7 @@ export async function prepareCloudApply(
   value: CloudValue,
   remote: CloudRemoteCatalog,
   signal: AbortSignal,
-): Promise<{ readonly apply: () => void; readonly committed: () => void }> {
+): Promise<{ readonly apply: () => void; readonly committed: () => Promise<void> }> {
   const { db, blobs, keys } = options;
   options.admit();
   signal.throwIfAborted();
@@ -55,6 +58,12 @@ export async function prepareCloudApply(
   const target = cloudCatalogSchema.parse(value);
   const before = new Map(previous.photos.map((photo) => [photo.id, canonicalJson(photo)]));
   const updated = new Set(target.photos.filter((photo) => before.get(photo.id) !== canonicalJson(photo)).map((photo) => photo.id));
+  const priorScoped = new Map(
+    (previous.scopedMetadata ?? []).map((entry) => [JSON.stringify([entry.kind, entry.objectId]), canonicalJson(entry)]),
+  );
+  for (const entry of target.scopedMetadata ?? [])
+    if (entry.kind === 'item' && priorScoped.get(JSON.stringify([entry.kind, entry.objectId])) !== canonicalJson(entry))
+      updated.add(entry.objectId);
   const targets = new Set(target.photos.map((photo) => photo.id));
   const removed = new Set(previous.photos.filter((photo) => !targets.has(photo.id)).map((photo) => photo.id));
   const own = options.objects.snapshot();
@@ -74,29 +83,43 @@ export async function prepareCloudApply(
   );
   options.admit();
   signal.throwIfAborted();
+  const localScoped = await localScopedCiphertexts(options, target, selected, signal);
   const manifest = materializeCloudCatalog(value, {
-    template: new PhotosRepository(db).manifestSnapshot(),
+    template: new PhotosRepository(db).scopedManifestSnapshot(),
     objects: selected,
     generatedAt: new Date().toISOString(),
     localApply: true,
     localSidecars,
+    localScopedCiphertexts: localScoped,
   });
   const localRows = queryAll<LocalOriginal>(
     db,
     `SELECT p.id, coalesce(p.asset_owner_id, p.id) AS ownerId, p.key_id AS keyId, p.content_hash AS hash, l.status
-     FROM ordinary_visible_photos p JOIN sync_ledger l ON l.photo_id = p.id WHERE p.content_hash IN
+     FROM main.ordinary_visible_photos p JOIN sync_ledger l ON l.photo_id = p.id WHERE p.content_hash IN
      (SELECT value FROM json_each(@hashes)) OR p.id IN (SELECT value FROM json_each(@removed)) ORDER BY p.id`,
     {
       hashes: JSON.stringify([...new Set(manifest.photos.filter((photo) => updated.has(photo.id)).map((photo) => photo.contentHash))]),
       removed: JSON.stringify([...removed]),
     },
   );
+  const scopePlan = await prepareScopedCloudApply(
+    {
+      ...options,
+      previous,
+      target,
+      manifest,
+      local: new Map(localRows.map((row) => [row.id, row])),
+      objects: selected,
+      read: (path) => reader.getStream(path, signal),
+    },
+    signal,
+  );
   const byId = new Map(localRows.map((row) => [row.id, row]));
   const local = new Map<string, LocalOriginal>();
-  for (const row of localRows) if (row.status !== 'offloaded' && blobs.hasOriginal(row.hash)) local.set(row.hash, row);
-  const verified = new Map<string, { ownerId: string; keyId: number }>();
+  for (const row of localRows) if (row.status !== 'offloaded' && blobs.hasOriginal(row.hash, row.id)) local.set(row.hash, row);
+  const verified = new Map(scopePlan.verified);
   const restoredHashes = new Set<string>();
-  for (const photo of manifest.photos.filter((row) => updated.has(row.id))) {
+  for (const photo of manifest.photos.filter((row) => updated.has(row.id) && !scopePlan.scopeIds.has(row.id))) {
     signal.throwIfAborted();
     options.admit();
     const source = local.get(photo.contentHash);
@@ -122,7 +145,7 @@ export async function prepareCloudApply(
     verified.set(photo.contentHash, { ownerId, keyId });
     restoredHashes.add(photo.contentHash);
   }
-  for (const row of localRows.filter((row) => removed.has(row.id) && row.status === 'offloaded')) {
+  for (const row of localRows.filter((row) => removed.has(row.id) && row.status === 'offloaded' && !scopePlan.scopeIds.has(row.id))) {
     signal.throwIfAborted();
     options.admit();
     const path = `blobs/${row.hash.slice(0, 2)}/${row.hash}`;
@@ -190,7 +213,7 @@ export async function prepareCloudApply(
   options.admit();
   signal.throwIfAborted();
   const editChanged = Object.keys(target.editHeads).filter((id) => previous.editHeads[id] !== target.editHeads[id]);
-  const ids = [...new Set([...updated, ...removed, ...editChanged])];
+  const ids = [...new Set([...updated, ...removed, ...editChanged, ...scopePlan.affected])];
   const hashes = new Map(target.photos.map((photo) => [photo.id, photo.contentHash]));
   for (const id of editChanged) {
     const hash = hashes.get(id);
@@ -200,15 +223,17 @@ export async function prepareCloudApply(
     apply: () => {
       options.admit();
       signal.throwIfAborted();
+      scopePlan.beforePhotos();
       applyCloudPhotos({
         db,
         manifest,
         authorityId: options.authorityId,
-        hasLocalOriginal: (hash) => blobs.hasOriginal(hash),
+        hasLocalOriginal: scopePlan.hasLocal,
         verifiedLocal: verified,
         changes: { updated, removed },
         now: manifest.generatedAt,
       });
+      scopePlan.afterPhotos();
       applyCloudLibraryData({
         db,
         manifest,
@@ -218,7 +243,8 @@ export async function prepareCloudApply(
       });
       options.store.update((state) => ({ ...state, objects: selected }));
     },
-    committed: () => {
+    committed: async () => {
+      await scopePlan.committed();
       if (signal.aborted) return;
       options.admit();
       options.objects.replace(selected);

@@ -175,13 +175,24 @@ export function materializeCloudCatalog(
       original?.contentHash === photo.contentHash && original.derivativeKey !== undefined
         ? original.derivativeKey
         : createHash('sha256').update(`cloud-photo:${photo.id}`).digest('hex');
-    return {
-      ...metadata,
-      keyId,
-      derivativeKey: scoped?.blobRef ?? derivativeKey,
-      assetOwnerId: scoped === undefined ? (binding?.ownerId ?? original?.assetOwnerId ?? photo.id) : null,
-      ...(photo.coverage === 'excluded' ? {} : { blobPath: logical }),
-    };
+    const blob = photo.coverage === 'excluded' ? {} : { blobPath: logical };
+    if (scoped !== undefined) {
+      const { title, description, userTags, importedKeywords, suppressedKeywords, isOriginal, variantSourceId, ...placeholder } = metadata;
+      if (
+        title != null ||
+        description != null ||
+        (userTags?.length ?? 0) > 0 ||
+        (importedKeywords?.length ?? 0) > 0 ||
+        (suppressedKeywords?.length ?? 0) > 0 ||
+        isOriginal === true ||
+        variantSourceId != null
+      )
+        throw new Error('Cloud scoped photo contains unsealed metadata.');
+      // Match the durable placeholder's canonical omission of default fields.
+      // This must round-trip even when recovery lacks every scoped key.
+      return { ...placeholder, keyId, ...blob };
+    }
+    return { ...metadata, keyId, derivativeKey, assetOwnerId: binding?.ownerId ?? original?.assetOwnerId ?? photo.id, ...blob };
   });
   const sidecars = catalog.sidecars.map((sidecar) => {
     const { keyRef, version, ...metadata } = sidecar;

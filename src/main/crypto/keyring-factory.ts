@@ -13,9 +13,11 @@ import type { KeyStore } from './keystore.js';
 import { pickKeyFileDestination, pickRecoveryKeyPath } from './recovery-key-picker.js';
 import type { BlobStore } from '../blobs/blob-store.js';
 import { ScopedOriginalStore } from '../blobs/scoped-original-store.js';
+import { OriginalAvailabilityRepository } from '../db/original-availability.js';
 import { KeyringRepository } from '../db/keyring-repository.js';
 import { PhotosRepository } from '../db/photos-repository.js';
 import { ScopedMetadataRepository } from '../db/scoped-metadata-repository.js';
+import type { ScopedCloudCustody } from '../library/scoped-cloud-custody.js';
 import { ScopedLibraryService } from '../library/scoped-library-service.js';
 
 export interface KeyringFactoryOptions {
@@ -35,6 +37,7 @@ export interface KeyringFactoryOptions {
 
 export type LibraryKeyringService = KeyringService & {
   readonly scoped: ScopedLibraryService;
+  readonly scopedCloud?: ScopedCloudCustody;
   readonly refreshScopedKeys: (keyIds: readonly number[]) => Promise<void>;
 };
 
@@ -72,6 +75,7 @@ export function createKeyringService(options: KeyringFactoryOptions): LibraryKey
         signal.throwIfAborted();
         const current = photos.get(photo.id);
         if (options.keyStore.hasKey(entry.keyId) && current !== undefined && !current.locked && current.contentHash === photo.contentHash) {
+          new OriginalAvailabilityRepository(options.db).verifiedRestored(photo.contentHash, photo.id);
           await restored.discard(ref);
           changed.push(photo.id);
         }
@@ -148,19 +152,23 @@ export function createKeyringService(options: KeyringFactoryOptions): LibraryKey
     mint: (kind) => service.mintScopedKey(kind),
     changed: (ids) => custodyChanged(ids, 'none'),
   });
+  const refreshScopedKeys = (keyIds: readonly number[], notify = true): Promise<void> =>
+    tasks.perform(async (signal) => {
+      const ids = new Set<string>();
+      for (const id of new Set(keyIds)) {
+        await scoped.refreshKey(id, signal);
+        for (const photoId of repo.photoIds(id)) ids.add(photoId);
+      }
+      await materializeRestored(signal);
+      signal.throwIfAborted();
+      if (notify && ids.size > 0) custodyChanged([...ids]);
+    });
   return Object.assign(service, {
     scoped: scopedLibrary,
-    refreshScopedKeys: (keyIds: readonly number[]) =>
-      tasks.perform(async (signal) => {
-        const ids = new Set<string>();
-        for (const id of new Set(keyIds)) {
-          await scoped.refreshKey(id, signal);
-          for (const photoId of repo.photoIds(id)) ids.add(photoId);
-        }
-        await materializeRestored(signal);
-        signal.throwIfAborted();
-        if (ids.size > 0) custodyChanged([...ids]);
-      }),
+    refreshScopedKeys,
+    ...(restored === undefined
+      ? {}
+      : { scopedCloud: { originals: restored, refresh: (ids: readonly number[]) => refreshScopedKeys(ids, false) } }),
   });
 }
 

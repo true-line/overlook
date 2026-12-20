@@ -39,7 +39,7 @@ test('scoped cloud comparison and compilation retain opaque documents and indepe
   const compiled = materializeCloudCatalog(value, { template, objects, generatedAt: now });
   assert.equal(compiled.schema, 17);
   assert.ok(compiled.schema === 17);
-  assert.equal(compiled.photos[0]?.assetOwnerId, null);
+  assert.equal(compiled.photos[0]?.assetOwnerId, undefined);
   assert.equal(compiled.photos[0]?.contentHash, item.blobRef);
   assert.equal(compiled.photos[0]?.keyId, original.keyId);
   assert.equal(compiled.scopedMetadata.find((entry) => entry.kind === 'item')?.keyId, w.metadataKey);

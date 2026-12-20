@@ -18,9 +18,9 @@ interface LocalPhoto {
 export function applyCloudPhotos(options: {
   readonly db: BetterSqlite3.Database;
   readonly manifest: CloudBackupManifest;
-  readonly hasLocalOriginal: (hash: string) => boolean;
+  readonly hasLocalOriginal: (hash: string, photoId?: string) => boolean;
   readonly authorityId: number;
-  /** Only produced after authenticated no-replace local materialization. */
+  /** Verified encrypted custody; scoped objects stay locked until key authentication. */
   readonly verifiedLocal?: ReadonlyMap<string, { readonly ownerId: string; readonly keyId: number }>;
   readonly now: string;
   readonly changes: { readonly updated: ReadonlySet<string>; readonly removed: ReadonlySet<string> };
@@ -28,12 +28,15 @@ export function applyCloudPhotos(options: {
   const { db, manifest } = options;
   if (queryGet<{ state: string }>(db, 'SELECT state FROM custody_authorities WHERE id = ?', options.authorityId)?.state !== 'bound')
     throw new Error('Cloud custody authority is not bound.');
+  const scopedItems = new Set(
+    manifest.schema === 17 ? manifest.scopedMetadata.filter((entry) => entry.kind === 'item').map((entry) => entry.objectId) : [],
+  );
   const desired = manifest.photos.filter((photo) => options.changes.updated.has(photo.id));
   if (desired.length !== options.changes.updated.size) throw new Error('Cloud photo delta contains an unknown identity.');
   const rows = queryAll<LocalPhoto>(
     db,
     `SELECT p.id, p.content_hash AS hash, p.asset_owner_id AS owner,
-    p.key_id AS keyId, p.derivative_key AS derivative, l.status FROM ordinary_visible_photos p JOIN sync_ledger l ON l.photo_id = p.id
+    p.key_id AS keyId, p.derivative_key AS derivative, l.status FROM main.ordinary_visible_photos p JOIN sync_ledger l ON l.photo_id = p.id
     WHERE p.content_hash IN (SELECT value FROM json_each(@hashes)) OR p.id IN (SELECT value FROM json_each(@updated)) OR p.id IN (SELECT value FROM json_each(@removed)) ORDER BY p.id`,
     {
       hashes: JSON.stringify([...new Set(desired.map((photo) => photo.contentHash))]),
@@ -44,12 +47,12 @@ export function applyCloudPhotos(options: {
   const local = new Map(rows.map((row) => [row.id, row]));
   const custody = new Map<string, LocalPhoto>();
   for (const row of rows)
-    if (row.status !== 'offloaded' && !custody.has(row.hash) && options.hasLocalOriginal(row.hash)) custody.set(row.hash, row);
+    if (row.status !== 'offloaded' && !custody.has(row.hash) && options.hasLocalOriginal(row.hash, row.id)) custody.set(row.hash, row);
   const targets = new Set(manifest.photos.map((photo) => photo.id));
   for (const row of rows)
     if (options.changes.removed.has(row.id) && !targets.has(row.id)) {
       if (row.status === 'offloaded') {
-        if (!options.verifiedLocal?.has(row.hash) || !options.hasLocalOriginal(row.hash))
+        if (!options.verifiedLocal?.has(row.hash) || !options.hasLocalOriginal(row.hash, row.id))
           throw new Error('Retrieve the original before accepting a cloud deletion.');
         run(db, "UPDATE sync_ledger SET status = 'local', custody_authority_id = NULL, dirty = 1 WHERE photo_id = ?", row.id);
       }
@@ -103,7 +106,7 @@ export function applyCloudPhotos(options: {
       metadata_version: 1,
       derivative_key: previous?.derivative ?? photo.derivativeKey ?? photo.contentHash,
       variant_source_id: photo.variantSourceId ?? null,
-      asset_owner_id: owner,
+      asset_owner_id: scopedItems.has(photo.id) ? null : owner,
       original_failure: excluded && source === undefined && verified === undefined ? 'missing-original' : null,
       restored_exclusion_at: excluded && source === undefined && verified === undefined ? options.now : null,
       preview_repair_pending: previous === undefined ? 1 : 0,
@@ -125,7 +128,7 @@ export function applyCloudPhotos(options: {
       ON CONFLICT(id) DO UPDATE SET ${columns
         .filter((column) => !preserve.has(column))
         .map((column) => `${column} = excluded.${column}`)
-        .join(', ')}, metadata_version = photos.metadata_version + 1`,
+        .join(', ')}, metadata_version = photos.metadata_version + ${scopedItems.has(photo.id) ? '0' : '1'}`,
       values,
     );
     if (previous === undefined) {
