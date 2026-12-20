@@ -1,0 +1,136 @@
+import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+
+import { buildBackupManifestV16 } from '../../src/main/backup/backup-manifest.js';
+import { backupManifestV17Schema } from '../../src/main/backup/backup-manifest-scoped.js';
+import { openLibraryDatabase } from '../../src/main/db/database.js';
+import { KeyringRepository } from '../../src/main/db/keyring-repository.js';
+import { PhotosRepository } from '../../src/main/db/photos-repository.js';
+import { sealScopedMetadata } from '../../src/main/crypto/scoped-metadata.js';
+
+test('scoped manifest keeps metadata sealed and rejects unredacted or unlinked records', async () => {
+  const db = openLibraryDatabase({
+    path: join(mkdtempSync(join(tmpdir(), 'overlook-scoped-manifest-')), 'library.db'),
+    dbKey: randomBytes(32),
+  });
+  const keys = new KeyringRepository(db);
+  const at = '2026-01-01T00:00:00.000Z';
+  keys.register([
+    {
+      id: 2,
+      keyRef: 'a'.repeat(32),
+      version: 1,
+      kind: 'item',
+      origin: 'local',
+      fingerprint: null,
+      createdAt: at,
+      retiredAt: at,
+      present: true,
+    },
+    {
+      id: 3,
+      keyRef: 'b'.repeat(32),
+      version: 1,
+      kind: 'space',
+      origin: 'local',
+      fingerprint: null,
+      createdAt: at,
+      retiredAt: at,
+      present: true,
+    },
+  ]);
+  const photos = new PhotosRepository(db);
+  const blobRef = 'c'.repeat(64);
+  photos.insert({
+    id: 'photo',
+    fileName: '[locked]',
+    fileKind: 'other',
+    width: 0,
+    height: 0,
+    bytes: 4,
+    contentHash: blobRef,
+    camera: null,
+    lens: null,
+    iso: null,
+    aperture: null,
+    shutter: null,
+    focalLength: null,
+    takenAt: null,
+    gpsLat: null,
+    gpsLon: null,
+    place: null,
+    importedAt: at,
+    importSource: 'scoped',
+    keyId: 2,
+  });
+  const manifest = buildBackupManifestV16({
+    libraryId: '01JZZZZZZZZZZZZZZZZZZZZZZZ',
+    generatedAt: at,
+    snapshot: {
+      ...photos.manifestSnapshot(),
+      protectedAlbums: [],
+      protectedPhotos: [],
+      activity: [],
+      boards: [],
+      sidecars: [],
+      galleryPolicy: photos.galleryPolicy(),
+      hiddenAlbumIds: [],
+      folders: [],
+      albumTree: [],
+      smartAlbums: [],
+      editRevisions: [],
+      provenance: [],
+      variantFamilies: [],
+    },
+  });
+  const itemEnvelope = await sealScopedMetadata(
+    { id: 2, key: randomBytes(32), reference: { keyRef: 'a'.repeat(32), version: 1 } },
+    { libraryId: '01JZZZZZZZZZZZZZZZZZZZZZZZ', kind: 'item', objectId: 'photo' },
+    { fileName: 'private.jpg' },
+  );
+  const spaceEnvelope = await sealScopedMetadata(
+    { id: 3, key: randomBytes(32), reference: { keyRef: 'b'.repeat(32), version: 1 } },
+    { libraryId: '01JZZZZZZZZZZZZZZZZZZZZZZZ', kind: 'space', objectId: 'space' },
+    { name: 'private space' },
+  );
+  const scopedMetadata = [
+    {
+      kind: 'item' as const,
+      objectId: 'photo',
+      keyId: 2,
+      blobRef,
+      spaceId: 'space',
+      sealedMetadata: itemEnvelope.toString('base64'),
+      ciphertext: { sha256: 'd'.repeat(64), bytes: 70 },
+    },
+    {
+      kind: 'space' as const,
+      objectId: 'space',
+      keyId: 3,
+      blobRef: null,
+      spaceId: null,
+      sealedMetadata: spaceEnvelope.toString('base64'),
+      ciphertext: null,
+    },
+  ];
+  const candidate = { ...manifest, schema: 17, scopedMetadata };
+  assert.equal(backupManifestV17Schema.safeParse(candidate).success, true);
+  assert.equal(
+    backupManifestV17Schema.safeParse({ ...candidate, photos: [{ ...candidate.photos[0], fileName: 'private.jpg' }] }).success,
+    false,
+  );
+  assert.equal(backupManifestV17Schema.safeParse({ ...candidate, scopedMetadata: [scopedMetadata[0]] }).success, false);
+  assert.equal(backupManifestV17Schema.safeParse({ ...candidate, scopedMetadata: [...scopedMetadata, scopedMetadata[0]] }).success, false);
+  assert.equal(
+    backupManifestV17Schema.safeParse({
+      ...candidate,
+      scopedMetadata: [{ ...scopedMetadata[0], sealedMetadata: 'plaintext' }, scopedMetadata[1]],
+    }).success,
+    false,
+  );
+  db.close();
+});

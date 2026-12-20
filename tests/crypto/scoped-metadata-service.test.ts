@@ -85,7 +85,11 @@ test('scoped documents rebuild only while custody is available and authenticate 
   };
   await service.insertPhoto(photo, key.id);
   assert.equal(photos.get(photo.id)?.fileName, 'private.jpg');
-  assert.equal(queryGet<{ file_name: string }>(db, 'SELECT file_name FROM main.photos WHERE id = ?', photo.id)?.file_name, '');
+  assert.equal(queryGet<{ file_name: string }>(db, 'SELECT file_name FROM main.photos WHERE id = ?', photo.id)?.file_name, '[locked]');
+  const opaque = metadata.get('item', photo.id)?.blobRef;
+  assert.match(opaque ?? '', /^[0-9a-f]{64}$/u);
+  assert.notEqual(opaque, photo.contentHash);
+  assert.equal(queryGet<{ content_hash: string }>(db, 'SELECT content_hash FROM main.photos WHERE id = ?', photo.id)?.content_hash, opaque);
   assert.deepEqual(
     photos.page({ source: 'all', limit: 10, query: 'private' }).photos.map((item) => item.id),
     [photo.id],
@@ -102,7 +106,7 @@ test('scoped documents rebuild only while custody is available and authenticate 
   keys.setPresent(key.id, false);
   metadata.dropKey(key.id);
   assert.equal(photos.get(photo.id)?.locked, true);
-  assert.equal(photos.get(photo.id)?.fileName, '');
+  assert.equal(photos.get(photo.id)?.fileName, '[locked]');
   assert.deepEqual(photos.page({ source: 'all', limit: 10, query: 'private' }).photos, []);
   assert.equal(await service.probe(key.id, randomBytes(32)), false);
   assert.equal(await service.probe(key.id, candidate), true);

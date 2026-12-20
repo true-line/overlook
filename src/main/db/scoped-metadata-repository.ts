@@ -8,21 +8,50 @@ export interface ScopedMetadataRow {
   readonly kind: ScopedMetadataKind;
   readonly objectId: string;
   readonly keyId: number;
+  readonly blobRef: string | null;
   readonly sealed: Buffer;
 }
 
+export interface ScopedBackupRow extends ScopedMetadataRow {
+  readonly spaceId: string | null;
+  readonly ciphertextSha256: string | null;
+  readonly ciphertextBytes: number | null;
+}
+
 /** Durable photo rows may retain only key-independent placeholders. */
-function unredactedPhoto(alias: string): string {
-  return `(${alias}.file_name <> '' OR ${alias}.file_kind <> 'other' OR ${alias}.width <> 0 OR ${alias}.height <> 0
-    OR ${alias}.content_hash <> 'scoped:' || ${alias}.id OR ${alias}.derivative_key <> 'scoped:' || ${alias}.id
+function unredactedPhoto(alias: string, blobRef: string): string {
+  return `(${alias}.file_name <> '[locked]' OR ${alias}.file_kind <> 'other' OR ${alias}.width <> 0 OR ${alias}.height <> 0
+    OR ${alias}.content_hash <> ${blobRef} OR ${alias}.derivative_key <> ${blobRef}
     OR ${alias}.camera IS NOT NULL OR ${alias}.lens IS NOT NULL OR ${alias}.iso IS NOT NULL
     OR ${alias}.aperture IS NOT NULL OR ${alias}.shutter IS NOT NULL OR ${alias}.focal_length IS NOT NULL
     OR ${alias}.taken_at IS NOT NULL OR ${alias}.gps_lat IS NOT NULL OR ${alias}.gps_lon IS NOT NULL
-    OR ${alias}.place IS NOT NULL OR ${alias}.import_source <> '' OR ${alias}.favorite <> 0
+    OR ${alias}.place IS NOT NULL OR ${alias}.import_source <> 'scoped' OR ${alias}.favorite <> 0
     OR ${alias}.is_original <> 0 OR ${alias}.user_title IS NOT NULL OR ${alias}.user_description IS NOT NULL
     OR ${alias}.imported_keywords <> '[]' OR ${alias}.user_tags <> '[]' OR ${alias}.suppressed_keywords <> '[]'
     OR ${alias}.metadata_tags_search <> '' OR ${alias}.media_info IS NOT NULL
     OR ${alias}.variant_source_id IS NOT NULL OR ${alias}.asset_owner_id IS NOT NULL OR ${alias}.edit_head IS NOT NULL)`;
+}
+
+const RELATED_TABLES = [
+  'album_photos',
+  'photo_sidecars',
+  'edit_revisions',
+  'photo_provenance',
+  'photo_fingerprints',
+  'photo_embeddings',
+  'photo_embedding_deferrals',
+] as const;
+
+function relatedDataGuards(): string {
+  return RELATED_TABLES.map(
+    (table) => `
+    CREATE TRIGGER scoped_${table}_insert BEFORE INSERT ON ${table}
+      WHEN EXISTS (SELECT 1 FROM scoped_metadata s WHERE s.kind = 'item' AND s.object_id = NEW.photo_id)
+      BEGIN SELECT RAISE(ABORT, 'scoped item requires sealed associated metadata'); END;
+    CREATE TRIGGER scoped_${table}_update BEFORE UPDATE OF photo_id ON ${table}
+      WHEN EXISTS (SELECT 1 FROM scoped_metadata s WHERE s.kind = 'item' AND s.object_id = NEW.photo_id)
+      BEGIN SELECT RAISE(ABORT, 'scoped item requires sealed associated metadata'); END;`,
+  ).join('\n');
 }
 
 /** Only ciphertext and key-independent identity are durable. */
@@ -32,10 +61,17 @@ export function migrateScopedMetadata(db: BetterSqlite3.Database): void {
       kind TEXT NOT NULL CHECK (kind IN ('item', 'space')),
       object_id TEXT NOT NULL,
       key_id INTEGER NOT NULL REFERENCES keys(id),
+      blob_ref TEXT CHECK ((kind = 'space' AND blob_ref IS NULL) OR
+        (kind = 'item' AND blob_ref IS NOT NULL AND length(blob_ref) = 64 AND blob_ref NOT GLOB '*[^0-9a-f]*')),
+      ciphertext_sha256 TEXT CHECK (ciphertext_sha256 IS NULL OR (length(ciphertext_sha256) = 64 AND ciphertext_sha256 NOT GLOB '*[^0-9a-f]*')),
+      ciphertext_bytes INTEGER CHECK (ciphertext_bytes IS NULL OR ciphertext_bytes >= 0),
       sealed BLOB NOT NULL CHECK (length(sealed) >= 56 AND substr(sealed, 1, 4) = x'4f564c4b'),
+      CHECK ((ciphertext_sha256 IS NULL) = (ciphertext_bytes IS NULL)),
+      CHECK (kind = 'item' OR ciphertext_sha256 IS NULL),
       PRIMARY KEY (kind, object_id)
     ) WITHOUT ROWID;
     CREATE INDEX scoped_metadata_by_key ON scoped_metadata(key_id, kind, object_id);
+    CREATE UNIQUE INDEX scoped_metadata_blob_ref ON scoped_metadata(blob_ref) WHERE blob_ref IS NOT NULL;
     CREATE TABLE scoped_item_spaces (
       photo_id TEXT PRIMARY KEY REFERENCES photos(id) ON DELETE CASCADE,
       space_kind TEXT NOT NULL DEFAULT 'space' CHECK (space_kind = 'space'),
@@ -50,19 +86,36 @@ export function migrateScopedMetadata(db: BetterSqlite3.Database): void {
       WHEN NOT EXISTS (SELECT 1 FROM keys WHERE id = NEW.key_id AND kind = NEW.kind)
       BEGIN SELECT RAISE(ABORT, 'scoped metadata key kind mismatch'); END;
     CREATE TRIGGER scoped_item_redaction_insert BEFORE INSERT ON scoped_metadata
-      WHEN NEW.kind = 'item' AND EXISTS (SELECT 1 FROM photos p WHERE p.id = NEW.object_id AND ${unredactedPhoto('p')})
+      WHEN NEW.kind = 'item' AND EXISTS (SELECT 1 FROM photos p WHERE p.id = NEW.object_id AND ${unredactedPhoto('p', 'NEW.blob_ref')})
       BEGIN SELECT RAISE(ABORT, 'scoped photo row contains metadata'); END;
+    CREATE TRIGGER scoped_item_related_insert BEFORE INSERT ON scoped_metadata
+      WHEN NEW.kind = 'item' AND (${RELATED_TABLES.map((table) => `EXISTS (SELECT 1 FROM ${table} WHERE photo_id = NEW.object_id)`).join(' OR ')}
+        OR EXISTS (SELECT 1 FROM boards b, json_each(b.placements) placement WHERE json_extract(placement.value, '$.photoId') = NEW.object_id))
+      BEGIN SELECT RAISE(ABORT, 'scoped item has unsealed associated metadata'); END;
+    CREATE TRIGGER scoped_item_related_update BEFORE UPDATE OF kind, object_id ON scoped_metadata
+      WHEN NEW.kind = 'item' AND (${RELATED_TABLES.map((table) => `EXISTS (SELECT 1 FROM ${table} WHERE photo_id = NEW.object_id)`).join(' OR ')}
+        OR EXISTS (SELECT 1 FROM boards b, json_each(b.placements) placement WHERE json_extract(placement.value, '$.photoId') = NEW.object_id))
+      BEGIN SELECT RAISE(ABORT, 'scoped item has unsealed associated metadata'); END;
     CREATE TRIGGER scoped_item_redaction_update BEFORE UPDATE OF kind, object_id ON scoped_metadata
-      WHEN NEW.kind = 'item' AND EXISTS (SELECT 1 FROM photos p WHERE p.id = NEW.object_id AND ${unredactedPhoto('p')})
+      WHEN NEW.kind = 'item' AND EXISTS (SELECT 1 FROM photos p WHERE p.id = NEW.object_id AND ${unredactedPhoto('p', 'NEW.blob_ref')})
       BEGIN SELECT RAISE(ABORT, 'scoped photo row contains metadata'); END;
     CREATE TRIGGER scoped_photo_redaction_insert BEFORE INSERT ON photos
-      WHEN EXISTS (SELECT 1 FROM scoped_metadata s WHERE s.kind = 'item' AND s.object_id = NEW.id) AND ${unredactedPhoto('NEW')}
+      WHEN EXISTS (SELECT 1 FROM scoped_metadata s WHERE s.kind = 'item' AND s.object_id = NEW.id AND ${unredactedPhoto('NEW', 's.blob_ref')})
       BEGIN SELECT RAISE(ABORT, 'scoped photo row contains metadata'); END;
     CREATE TRIGGER scoped_photo_redaction_update BEFORE UPDATE ON photos
-      WHEN EXISTS (SELECT 1 FROM scoped_metadata s WHERE s.kind = 'item' AND s.object_id = NEW.id) AND ${unredactedPhoto('NEW')}
+      WHEN EXISTS (SELECT 1 FROM scoped_metadata s WHERE s.kind = 'item' AND s.object_id = NEW.id AND ${unredactedPhoto('NEW', 's.blob_ref')})
       BEGIN SELECT RAISE(ABORT, 'scoped photo row contains metadata'); END;
     CREATE TRIGGER scoped_photo_metadata_delete AFTER DELETE ON photos
       BEGIN DELETE FROM scoped_metadata WHERE kind = 'item' AND object_id = OLD.id; END;
+    CREATE TRIGGER scoped_board_insert BEFORE INSERT ON boards
+      WHEN EXISTS (SELECT 1 FROM json_each(NEW.placements) placement JOIN scoped_metadata s
+        ON s.kind = 'item' AND s.object_id = json_extract(placement.value, '$.photoId'))
+      BEGIN SELECT RAISE(ABORT, 'scoped item requires sealed associated metadata'); END;
+    CREATE TRIGGER scoped_board_update BEFORE UPDATE OF placements ON boards
+      WHEN EXISTS (SELECT 1 FROM json_each(NEW.placements) placement JOIN scoped_metadata s
+        ON s.kind = 'item' AND s.object_id = json_extract(placement.value, '$.photoId'))
+      BEGIN SELECT RAISE(ABORT, 'scoped item requires sealed associated metadata'); END;
+    ${relatedDataGuards()}
   `);
 }
 
@@ -168,10 +221,13 @@ export class ScopedMetadataRepository {
 
   put(row: ScopedMetadataRow): void {
     this.db.transaction(() => {
+      const previous = this.get(row.kind, row.objectId);
+      if (previous !== undefined && previous.blobRef !== row.blobRef) throw new Error('scoped blob reference is immutable');
+      if (previous !== undefined && previous.keyId !== row.keyId) throw new Error('changing scoped metadata custody requires rotation');
       run(this.db, 'DELETE FROM temp.scoped_metadata_cache WHERE kind = ? AND object_id = ?', row.kind, row.objectId);
       runNamed(
         this.db,
-        `INSERT INTO scoped_metadata(kind, object_id, key_id, sealed) VALUES (@kind, @objectId, @keyId, @sealed)
+        `INSERT INTO scoped_metadata(kind, object_id, key_id, blob_ref, sealed) VALUES (@kind, @objectId, @keyId, @blobRef, @sealed)
          ON CONFLICT(kind, object_id) DO UPDATE SET key_id = excluded.key_id, sealed = excluded.sealed`,
         { ...row },
       );
@@ -182,7 +238,7 @@ export class ScopedMetadataRepository {
   get(kind: ScopedMetadataKind, objectId: string): ScopedMetadataRow | undefined {
     return queryGet<ScopedMetadataRow>(
       this.db,
-      'SELECT kind, object_id AS objectId, key_id AS keyId, sealed FROM scoped_metadata WHERE kind = ? AND object_id = ?',
+      'SELECT kind, object_id AS objectId, key_id AS keyId, blob_ref AS blobRef, sealed FROM scoped_metadata WHERE kind = ? AND object_id = ?',
       kind,
       objectId,
     );
@@ -191,17 +247,40 @@ export class ScopedMetadataRepository {
   byKey(keyId: number): readonly ScopedMetadataRow[] {
     return queryAll<ScopedMetadataRow>(
       this.db,
-      'SELECT kind, object_id AS objectId, key_id AS keyId, sealed FROM scoped_metadata WHERE key_id = @keyId ORDER BY kind, object_id',
+      'SELECT kind, object_id AS objectId, key_id AS keyId, blob_ref AS blobRef, sealed FROM scoped_metadata WHERE key_id = @keyId ORDER BY kind, object_id',
       { keyId },
     );
   }
 
-  present(): readonly ScopedMetadataRow[] {
+  present(after: { readonly kind: string; readonly objectId: string } | null, limit: number): readonly ScopedMetadataRow[] {
     return queryAll<ScopedMetadataRow>(
       this.db,
-      `SELECT s.kind, s.object_id AS objectId, s.key_id AS keyId, s.sealed
+      `SELECT s.kind, s.object_id AS objectId, s.key_id AS keyId, s.blob_ref AS blobRef, s.sealed
        FROM scoped_metadata s JOIN keys k ON k.id = s.key_id WHERE k.material_present = 1
+         AND (s.kind > @kind OR (s.kind = @kind AND s.object_id > @objectId))
+       ORDER BY s.kind, s.object_id LIMIT @limit`,
+      { kind: after?.kind ?? '', objectId: after?.objectId ?? '', limit },
+    );
+  }
+
+  backupRows(): readonly ScopedBackupRow[] {
+    return queryAll<ScopedBackupRow>(
+      this.db,
+      `SELECT s.kind, s.object_id AS objectId, s.key_id AS keyId, s.blob_ref AS blobRef, s.sealed,
+        link.space_id AS spaceId, s.ciphertext_sha256 AS ciphertextSha256, s.ciphertext_bytes AS ciphertextBytes
+       FROM scoped_metadata s LEFT JOIN scoped_item_spaces link ON s.kind = 'item' AND link.photo_id = s.object_id
        ORDER BY s.kind, s.object_id`,
+    );
+  }
+
+  recordVerifiedBlob(objectId: string, sha256: string, bytes: number): void {
+    run(
+      this.db,
+      `UPDATE scoped_metadata SET ciphertext_sha256 = ?, ciphertext_bytes = ?
+      WHERE kind = 'item' AND object_id = ?`,
+      sha256,
+      bytes,
+      objectId,
     );
   }
 

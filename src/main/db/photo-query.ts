@@ -19,7 +19,11 @@ export function select(order: keyof typeof ORDERINGS): string {
 }
 
 const SCOPED_MATCHES = `WITH matches AS (
-  SELECT rowid AS photo_rowid, rank FROM photos_fts WHERE photos_fts MATCH @ftsQuery
+  SELECT photos_fts.rowid AS photo_rowid, photos_fts.rank AS rank FROM photos_fts
+  JOIN main.photos normal_photo ON normal_photo.rowid = photos_fts.rowid
+  WHERE photos_fts MATCH @ftsQuery AND NOT EXISTS (
+    SELECT 1 FROM scoped_metadata s WHERE s.kind = 'item' AND s.object_id = normal_photo.id
+  )
   UNION ALL
   SELECT scoped_photos_fts.rowid AS photo_rowid, scoped_photos_fts.rank AS rank
   FROM scoped_photos_fts JOIN main.photos p ON p.rowid = scoped_photos_fts.rowid

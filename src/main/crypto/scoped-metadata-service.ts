@@ -1,5 +1,6 @@
 import { openScopedMetadata, sealScopedMetadata, type ScopedMetadata } from './scoped-metadata.js';
 import { z } from 'zod';
+import { randomBytes } from 'node:crypto';
 import type BetterSqlite3 from 'better-sqlite3-multiple-ciphers';
 import { effectivePhotoTags } from '../../shared/library/photo-metadata.js';
 import type { PhotoInsert } from '../../shared/library/types.js';
@@ -78,7 +79,8 @@ export class ScopedMetadataService {
     if (this.store.migrationKey(keyId)?.key !== key.key || this.keys.get(keyId)?.present !== true) {
       throw new Error('scoped metadata key changed while sealing');
     }
-    const row = { kind, objectId, keyId, sealed };
+    const blobRef = this.metadata.get(kind, objectId)?.blobRef ?? (kind === 'item' ? randomBytes(32).toString('hex') : null);
+    const row = { kind, objectId, keyId, blobRef, sealed };
     this.metadata.put(row);
     this.metadata.project(row, projection);
   }
@@ -95,16 +97,18 @@ export class ScopedMetadataService {
     if (this.store.migrationKey(metadataKeyId)?.key !== key.key || this.keys.get(metadataKeyId)?.present !== true) {
       throw new Error('scoped metadata key changed while sealing');
     }
-    const row = { kind: 'item' as const, objectId: photo.id, keyId: metadataKeyId, sealed };
+    if (this.metadata.get('item', photo.id) !== undefined) throw new Error('scoped item already exists');
+    const blobRef = randomBytes(32).toString('hex');
+    const row = { kind: 'item' as const, objectId: photo.id, keyId: metadataKeyId, blobRef, sealed };
     const placeholder: PhotoInsert = {
       id: photo.id,
-      fileName: '',
+      fileName: '[locked]',
       fileKind: 'other',
       width: 0,
       height: 0,
       bytes: photo.bytes,
-      contentHash: `scoped:${photo.id}`,
-      derivativeKey: `scoped:${photo.id}`,
+      contentHash: blobRef,
+      derivativeKey: blobRef,
       camera: null,
       lens: null,
       iso: null,
@@ -116,7 +120,7 @@ export class ScopedMetadataService {
       gpsLon: null,
       place: null,
       importedAt: photo.importedAt,
-      importSource: '',
+      importSource: 'scoped',
       keyId: photo.keyId,
     };
     this.db.transaction(() => {
@@ -133,8 +137,13 @@ export class ScopedMetadataService {
 
   async refreshAll(): Promise<readonly string[]> {
     const photoIds: string[] = [];
-    for (const row of this.metadata.present()) {
-      if ((await this.refresh(row)) && row.kind === 'item') photoIds.push(row.objectId);
+    let after: { kind: string; objectId: string } | null = null;
+    for (;;) {
+      const rows = this.metadata.present(after, 16);
+      for (const row of rows) if ((await this.refresh(row)) && row.kind === 'item') photoIds.push(row.objectId);
+      const last = rows.at(-1);
+      if (last === undefined || rows.length < 16) break;
+      after = { kind: last.kind, objectId: last.objectId };
     }
     return photoIds;
   }
