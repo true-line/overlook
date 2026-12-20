@@ -11,7 +11,10 @@ import { BlobStore } from '../../src/main/blobs/blob-store.js';
 import type { EnvelopeKey, KeyResolver } from '../../src/main/crypto/envelope.js';
 
 test('identical originals retain distinct item-key custody and independent deletion', async () => {
-  const refs = new Map([['a', 'a'.repeat(64)], ['b', 'b'.repeat(64)]]);
+  const refs = new Map([
+    ['a', 'a'.repeat(64)],
+    ['b', 'b'.repeat(64)],
+  ]);
   const keys: EnvelopeKey[] = [1, 2, 3].map((id) => ({ id, key: randomBytes(32) }));
   const resolve: KeyResolver = (id) => keys.find((key) => key.id === id)?.key;
   const store = new BlobStore({
