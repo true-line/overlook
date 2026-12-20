@@ -111,7 +111,9 @@ ceremonies remain the UI for import and removal.
    without private metadata or device-local key IDs. Two devices can edit and
    synchronize despite different numeric handles. Concurrent edits require a
    complete local/cloud choice for the item (or space), never a field-spliced
-   sealed document. Original ciphertext stays byte-for-byte unchanged.
+   sealed document. Original ciphertext stays byte-for-byte unchanged. Legacy
+   adoption keeps local scoped records and validates schema-17 originals by their
+   ciphertext claims/header references, including with a locally removed item key.
 6. Remove a key locally, then synchronize against an older wrapped-key set.
    **Expected:** local removal survives sync and restart. Fresh recovery without
    the scoped key completes with locked records and retained encrypted originals;
@@ -140,7 +142,9 @@ Automated main-process evidence: `tests/blobs/scoped-library-storage.test.ts`,
 `tests/backup/scoped-manifest.test.ts`, `tests/backup/restore-scoped.test.ts`,
 `tests/backup/cloud-scoped-catalog.test.ts`,
 `tests/backup/cloud-scoped-sync.test.ts`,
-`tests/backup/cloud-scoped-cancellation.test.ts` and
+`tests/backup/cloud-scoped-cancellation.test.ts`,
+`tests/backup/cloud-legacy-catalog.test.ts`,
+`tests/backup/cloud-legacy-scoped.test.ts` and
 `tests/blobs/scoped-original-store.test.ts`. Existing keyring E2E/Storybook cover
 its established UI. These synthetic tests do not claim a signed packaged-device
 or live-provider manual pass; verify Settings/grid/media behavior on that build.

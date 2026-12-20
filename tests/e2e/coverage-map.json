@@ -659,6 +659,8 @@
             "tests/backup/cloud-scoped-catalog.test.ts",
             "tests/backup/cloud-scoped-sync.test.ts",
             "tests/backup/cloud-scoped-cancellation.test.ts",
+            "tests/backup/cloud-legacy-catalog.test.ts",
+            "tests/backup/cloud-legacy-scoped.test.ts",
             "tests/blobs/scoped-original-store.test.ts"
           ]
         },
