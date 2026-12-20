@@ -11,6 +11,7 @@ import { createHistoryService } from './history/history-runtime.js';
 import { createEmitter } from '../shared/ipc/registry.js';
 import { BlobStoreError } from './blobs/blob-store.js';
 import { openLibraryBlobStore } from './library/library-blob-store.js';
+import { pendingCountEvents } from './library/pending-count-events.js';
 import { broadcast, registerWindowAllClosedQuit, reloadContentWindowsForLock, relaunchLocked } from './app-window.js';
 import { createAppLockRuntime, registerAppLockIpc } from './crypto/app-lock-runtime.js';
 import { heldKeyAdmission } from './crypto/held-key-admission.js';
@@ -138,7 +139,7 @@ function getLibraryService(): LibraryService {
       ...{ db, keyStore, libraryId, blobStore: store, harnessEnv, libraryChanged: applicationEvents.libraryChanged },
       scopedRecovery: { dataDir, ready: blobStoreReady },
       invalidate: (id) => [thumbService, fullService].forEach((service) => service?.invalidate(id)),
-      pendingCountChanged: (count) => emitPendingCount({ count }),
+      pendingCountChanged: pendingCountEvents(emitPendingCount, scheduleAutoBackup),
       schedulePreviewRepair: (hashes) => ensureMaintenanceServices().rawRepair.schedule(hashes),
     });
     const protectedRuntime = new ProtectedRuntime({
@@ -175,28 +176,26 @@ function getLibraryService(): LibraryService {
       keyStore,
       protected: protectedRuntime,
     };
-    libraryService = new LibraryService(db, {
-      photosRestored: (hashes) => ensureMaintenanceServices().rawRepair.schedule(hashes),
-      libraryChanged: (photoIds, membership, albumIds) => {
-        applicationEvents.libraryChanged({
-          photoIds: [...photoIds],
-          membership,
-          ...(albumIds === undefined ? {} : { albumIds: [...albumIds] }),
-        });
-        notifyEmbeddingEligibilityChanged(photoIds);
+    libraryService = new LibraryService(
+      db,
+      {
+        photosRestored: (hashes) => ensureMaintenanceServices().rawRepair.schedule(hashes),
+        libraryChanged: (photoIds, membership, albumIds) => {
+          applicationEvents.libraryChanged({
+            photoIds: [...photoIds],
+            membership,
+            ...(albumIds === undefined ? {} : { albumIds: [...albumIds] }),
+          });
+          notifyEmbeddingEligibilityChanged(photoIds);
+        },
+        originalClassificationChanged: (photoIds) => {
+          broadcast((win) => win.webContents.send(events.originalClassificationChanged.name, { photoIds: [...photoIds] }));
+          maintenance?.duplicates.service.notifyClassificationChanged(photoIds);
+        },
+        pendingCountChanged: pendingCountEvents(emitPendingCount, scheduleAutoBackup),
       },
-      originalClassificationChanged: (photoIds) => {
-        broadcast((win) => win.webContents.send(events.originalClassificationChanged.name, { photoIds: [...photoIds] }));
-        maintenance?.duplicates.service.notifyClassificationChanged(photoIds);
-      },
-      pendingCountChanged: (count) => {
-        emitPendingCount({ count });
-        // Dirtying edits (favorite, album membership, restore) behave like
-        // imports (#267): the debounced trigger runs under the same policy
-        // gates (auto-backup setting, connected provider).
-        if (count > 0) scheduleAutoBackup();
-      },
-    });
+      keyringService.scoped,
+    );
     registryRuntime.followDocumentSummary(() => new PhotosRepository(db).stats().photos, applicationEvents.onLibraryChanged);
     startupMaintenance.schedule();
     if (getSettingsStore().get().semanticSearchEnabled) getEmbeddingService();

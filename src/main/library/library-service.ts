@@ -5,7 +5,7 @@ import { PhotosRepository } from '../db/photos-repository.js';
 import { deleteFolder, moveCollection, setAlbumTags, setCollectionVisibility, type FolderDeletion } from '../db/album-tree-repository.js';
 import { facetValues, type FacetValue } from '../db/smart-album-queries.js';
 import { createSmartAlbum, duplicateSmartAlbum, setSmartAlbumPredicate } from '../db/smart-album-repository.js';
-import { PhotoMetadataRepository, type PhotoMetadataMutationResult } from '../db/photo-metadata-repository.js';
+import { PhotoMetadataRepository, type PhotoMetadataMutationResult, type PhotoMetadataPlan } from '../db/photo-metadata-repository.js';
 import { HistoryLibraryRepository } from '../history/history-library-repository.js';
 import { deleteBoard, getBoard, listBoards, saveBoard } from '../db/board-repository.js';
 import type {
@@ -25,6 +25,8 @@ import type { GalleryPolicy } from '../../shared/library/gallery-policy.js';
 import type { EnumeratedFacet, SmartPredicate } from '../../shared/library/smart-album.js';
 import type { PhotoMetadataUpdate, PhotoTagManagement } from '../../shared/library/photo-metadata.js';
 import { SemanticSearch, type SemanticEmbeddingFacade } from './semantic-search.js';
+import type { ScopedLibraryService, ScopedDocumentChange } from './scoped-library-service.js';
+import { z } from 'zod';
 
 // The renderer's typed window into the library (#71) — the contract M04
 // builds against. Owns pendingCount (design §backup dirtiness) and emits
@@ -48,6 +50,7 @@ export class LibraryService {
   constructor(
     db: BetterSqlite3.Database,
     private readonly events: LibraryEvents,
+    private readonly scoped?: ScopedLibraryService,
   ) {
     this.db = db;
     this.repo = new PhotosRepository(db);
@@ -106,28 +109,57 @@ export class LibraryService {
     return this.repo.get(photoId);
   }
 
-  updateMetadata(request: PhotoMetadataUpdate): PhotoMetadataMutationResult & { readonly pendingCount: number } {
-    const result = this.metadataRepo.update(request);
-    const pendingCount = this.repo.pendingCount();
-    if (result.photoIds.length > 0) {
-      this.events.libraryChanged(result.photoIds, 'none');
-      this.events.pendingCountChanged(pendingCount);
-    }
-    return { ...result, pendingCount };
+  async updateMetadata(request: PhotoMetadataUpdate): Promise<PhotoMetadataMutationResult & { readonly pendingCount: number }> {
+    return this.applyMetadataPlan(this.metadataRepo.planUpdate(request));
   }
 
   metadataSummary(photoIds: readonly string[]): ReturnType<PhotoMetadataRepository['summary']> {
     return this.metadataRepo.summary(photoIds);
   }
 
-  manageTag(request: PhotoTagManagement): PhotoMetadataMutationResult & { readonly pendingCount: number; readonly merged: boolean } {
-    const result = this.metadataRepo.manage(request);
-    const pendingCount = this.repo.pendingCount();
-    if (result.photoIds.length > 0) {
-      this.events.libraryChanged(result.photoIds, 'none');
-      this.events.pendingCountChanged(pendingCount);
+  async manageTag(
+    request: PhotoTagManagement,
+  ): Promise<PhotoMetadataMutationResult & { readonly pendingCount: number; readonly merged: boolean }> {
+    return this.applyMetadataPlan(this.metadataRepo.planManage(request));
+  }
+
+  private async applyMetadataPlan<Result extends PhotoMetadataMutationResult>(
+    plan: PhotoMetadataPlan<Result>,
+  ): Promise<Result & { readonly pendingCount: number }> {
+    const scopedChanges: ScopedDocumentChange[] = plan.changes
+      .filter((change) => change.scoped)
+      .map((change) => ({
+        id: change.id,
+        update: (document) => {
+          const current = z.record(z.string(), z.json()).parse(document);
+          if ((current['metadataVersion'] ?? 1) !== change.metadataVersion) throw new Error('photo metadata changed before publication');
+          return {
+            ...current,
+            title: change.title,
+            description: change.description,
+            importedKeywords: [...change.importedKeywords],
+            userTags: [...change.userTags],
+            suppressedKeywords: [...change.suppressedKeywords],
+          };
+        },
+      }));
+    const publishOrdinary = (): Result & { readonly pendingCount: number } => {
+      this.metadataRepo.applyPrepared(plan.changes.filter((change) => !change.scoped));
+      return { ...plan.result, pendingCount: this.repo.pendingCount() };
+    };
+    const completed = (result: Result & { readonly pendingCount: number }): void => {
+      if (result.photoIds.length > 0) {
+        this.events.libraryChanged(result.photoIds, 'none');
+        this.events.pendingCountChanged(result.pendingCount);
+      }
+    };
+    if (scopedChanges.length > 0) {
+      if (this.scoped === undefined) throw new Error('scoped metadata publication is unavailable');
+      return await this.scoped.updateItems(scopedChanges, publishOrdinary, { notify: false, completed });
     }
-    return { ...result, pendingCount };
+    const result = publishOrdinary();
+    completed(result);
+    return result;
   }
 
   tagSuggestions(query: string, limit: number): ReturnType<PhotoMetadataRepository['suggestions']> {

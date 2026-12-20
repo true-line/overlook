@@ -89,7 +89,11 @@ export class ScopedLibraryService {
   }
 
   /** A batch seals everything first, then publishes alongside ordinary mutations atomically. */
-  updateItems<T>(changes: readonly ScopedDocumentChange[], commitOther: () => T): Promise<T> {
+  updateItems<T>(
+    changes: readonly ScopedDocumentChange[],
+    commitOther: () => T,
+    options: { readonly notify?: boolean; readonly completed?: (result: T) => void } = {},
+  ): Promise<T> {
     return this.options.tasks.perform(async (signal) => {
       const publish: Array<() => void> = [];
       for (const change of changes) {
@@ -102,7 +106,8 @@ export class ScopedLibraryService {
         for (const write of publish) write();
         return commitOther();
       })();
-      this.options.changed(changes.map((change) => change.id));
+      if (options.notify !== false) this.options.changed(changes.map((change) => change.id));
+      options.completed?.(result);
       return result;
     });
   }

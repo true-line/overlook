@@ -18,7 +18,8 @@ export const PHOTO_KEY_PRESENT_SQL = `CASE WHEN EXISTS (
 ) OR EXISTS (
   SELECT 1 FROM scoped_metadata s JOIN keys sk ON sk.id = s.key_id
   LEFT JOIN temp.scoped_metadata_cache c ON c.kind = s.kind AND c.object_id = s.object_id
-  WHERE s.kind = 'item' AND s.object_id = p.id AND (sk.material_present = 0 OR c.object_id IS NULL)
+  WHERE s.kind = 'item' AND s.object_id = p.id AND
+    (sk.material_present = 0 OR c.object_id IS NULL OR COALESCE(k.material_present, 0) = 0)
 ) OR EXISTS (
   SELECT 1 FROM scoped_item_spaces link JOIN scoped_metadata s ON s.kind = 'space' AND s.object_id = link.space_id
   JOIN keys sk ON sk.id = s.key_id
