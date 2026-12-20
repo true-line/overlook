@@ -11,6 +11,7 @@ import { KeyringRepository } from '../../src/main/db/keyring-repository.js';
 import { PhotosRepository } from '../../src/main/db/photos-repository.js';
 import { unavailableKeyIdsForPhoto } from '../../src/main/db/backup-key-availability.js';
 import { queryGet, run } from '../../src/main/db/sql.js';
+import { scopedBackupOriginals } from '../../src/main/db/scoped-backup-runtime.js';
 
 test('scoped projections are transient and stale decrypts cannot restore removed custody', () => {
   const path = join(mkdtempSync(join(tmpdir(), 'overlook-scoped-')), 'library.db');
@@ -27,6 +28,11 @@ test('scoped projections are transient and stale decrypts cannot restore removed
   };
   assert.throws(() => repo.put({ ...row, sealed: Buffer.from('plaintext') }), /CHECK/u);
   repo.put(row);
+  const backup = scopedBackupOriginals(db);
+  assert.equal(backup.blobRef('photo'), row.blobRef);
+  assert.throws(() => backup.recordVerified('photo', 'b'.repeat(64), { sha256: 'c'.repeat(64), bytes: 70 }), /changed during upload/u);
+  backup.recordVerified('photo', row.blobRef, { sha256: 'c'.repeat(64), bytes: 70 });
+  assert.equal(repo.backupRows()[0]?.ciphertextBytes, 70);
   assert.throws(() => repo.put({ ...row, blobRef: 'b'.repeat(64) }), /reference is immutable/u);
   repo.project(row, JSON.stringify({ fileName: 'private.jpg' }));
   assert.match(repo.projection('item', 'photo') ?? '', /private.jpg/u);

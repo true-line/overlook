@@ -28,6 +28,9 @@ import type { SyncStatus } from '../../shared/library/types.js';
 import type { BackupIntegritySummary } from './integrity-scrubber.js';
 import type { ActivityEvent } from '../../shared/activity/types.js';
 import type { RecoveryBootstrapPublication } from './recovery-bootstrap.js';
+import { blobPath, sidecarPath, type ScopedBackupOriginals } from './backup-scoped-original.js';
+import { reconcileMissing } from './backup-reconcile.js';
+import { buildScopedBackupManifest } from './scoped-backup-manifest.js';
 
 // Backup engine (#105, ADR-0007): dirty photos flow to the provider
 // reliably and politely. The ledger's dirty set IS the queue and the resume
@@ -117,6 +120,7 @@ export interface BackupEngineDeps {
   readonly unavailableKeyIdsForPhoto?: ((photoId: string) => readonly number[]) | undefined;
   /** RAW ciphertext for `contentHash` — uploaded as-is. */
   readonly encryptedStream: (contentHash: string) => Readable;
+  readonly scopedOriginals?: ScopedBackupOriginals | undefined;
   /** Seals the manifest JSON (envelope, current key) → ciphertext bytes. */
   readonly sealManifest: (json: string) => Promise<Buffer>;
   /** Seals wrapped key records for fresh-machine recovery under the master. */
@@ -231,14 +235,6 @@ const EMPTY_INTEGRITY: BackupRunIntegrity = {
   failed: false,
 };
 
-function sidecarPath(photoId: string, contentHash: string): string {
-  return `sidecars/${photoId}/${contentHash}`;
-}
-
-function blobPath(contentHash: string): string {
-  return `blobs/${contentHash.slice(0, 2)}/${contentHash}`;
-}
-
 /** Remote presence knowledge for the publication preflight (#741): one
  * listing per provider per prefix per engine lifetime, extended by this
  * process's own verified uploads. Continuous remote-loss detection stays the
@@ -248,15 +244,6 @@ interface RemotePresence {
   providerId: string;
   readonly listed: Map<string, Set<string>>;
   readonly verified: Set<string>;
-}
-
-interface ReconcileOutcome {
-  readonly uploadNow: readonly BackupItemPhoto[];
-  /** Locally held companion objects the selected provider is missing —
-   * re-uploaded directly during reconciliation (PR #849 review). */
-  readonly sidecarUploadNow: readonly SidecarBackupObject[];
-  readonly protectedRequeued: number;
-  readonly blocked: number;
 }
 
 class LockedBackupPhotoError extends Error {}
@@ -501,7 +488,7 @@ export class BackupEngine {
           // re-uploads from the local original right now; remote-only
           // claims (their verified copy lives on another provider) fail
           // the publication closed.
-          const reconciled = this.reconcileMissing(error.missing);
+          const reconciled = reconcileMissing(this.deps, this.canBackUp.bind(this), error.missing);
           blockedRemoteOnly = reconciled.blocked;
           if (reconciled.blocked > 0) {
             this.deps.audit(`BACKUP-BLOCKED-REMOTE-ONLY provider=${this.deps.provider.id} count=${String(reconciled.blocked)}`);
@@ -682,13 +669,15 @@ export class BackupEngine {
     };
     let syncState: SyncStatus = 'synced';
     let outcome: 'uploaded' | 'failed' | 'failed-transient' | 'stop' | 'skipped' = 'uploaded';
+    const scopedRef = this.deps.scopedOriginals?.blobRef(item.id);
+    const itemLabel = scopedRef === undefined ? item.fileName : item.id;
     try {
       // A row killed mid-upload resumes: it is already 'syncing' and the
       // machine (rightly) rejects syncing → syncing (PR #203 review).
       if (this.deps.ledger.status(item.id) !== 'syncing') {
         this.deps.ledger.setStatus(item.id, 'syncing');
       }
-      const remotePath = blobPath(item.contentHash);
+      const remotePath = blobPath(scopedRef ?? item.contentHash);
       await this.uploadWithRetry(
         remotePath,
         () => {
@@ -709,8 +698,9 @@ export class BackupEngine {
         this.deps.audit(
           `VERIFY-MISMATCH photo=${item.id} local=${local.sha256}/${String(local.bytes)} remote=${remote.sha256}/${String(remote.bytes)}`,
         );
-        throw new ProviderError(`verify mismatch for ${item.fileName}`, 'corrupt');
+        throw new ProviderError(`verify mismatch for ${itemLabel}`, 'corrupt');
       }
+      if (scopedRef !== undefined) this.deps.scopedOriginals?.recordVerified(item.id, scopedRef, local);
       this.deps.audit(`VERIFY-OK photo=${item.id} sha256=${local.sha256} bytes=${String(local.bytes)}`);
       // Companion objects ride the owning photo's upload (#484): put +
       // ciphertext-verify each sidecar before the row may go synced — a
@@ -753,7 +743,7 @@ export class BackupEngine {
           error instanceof ProviderError && error.kind === 'transient' && error.scope === 'provider' ? 'failed-transient' : 'failed';
         this.deps.ledger.markError(item.id);
         syncState = 'error';
-        console.error(`[overlook] backup failed for ${item.fileName}: ${error instanceof Error ? error.message : String(error)}`);
+        console.error(`[overlook] backup failed for ${itemLabel}: ${error instanceof Error ? error.message : String(error)}`);
         if (error instanceof ProviderError && (error.kind === 'auth' || error.kind === 'quota')) {
           this.deps.syncStateChanged([{ id: item.id, syncState }]);
           return 'stop'; // retrying the rest cannot help — surface and stop
@@ -764,60 +754,6 @@ export class BackupEngine {
     this.deps.syncStateChanged([{ id: item.id, syncState }]);
     await this.throttle(settings, this.deps.now() - started, signal);
     return outcome;
-  }
-
-  /** Maps preflight-missing paths back to their claims (#741). Locally
-   * available synced originals re-queue (live rows dirty for crash-resume
-   * truth, deleted-but-retained rows upload directly this run); everything
-   * else is a remote-only claim that fails the publication closed. */
-  private reconcileMissing(missing: readonly string[]): ReconcileOutcome {
-    const blobHashes = missing
-      .filter((path) => path.startsWith('blobs/'))
-      .map((path) => path.split('/')[2])
-      .filter((hash): hash is string => hash !== undefined);
-    const claims = this.deps.claimsForContentHashes?.(blobHashes) ?? [];
-    const claimedHashes = new Set(claims.map((claim) => claim.contentHash));
-    const uploadNow: BackupItemPhoto[] = [];
-    let blocked = 0;
-    for (const claim of claims) {
-      if (this.canBackUp(claim) && claim.status === 'synced' && this.deps.hasLocalOriginal?.(claim.contentHash) === true) {
-        if (!claim.deleted && !this.deps.ledger.isDirty(claim.id)) this.deps.ledger.markDirty(claim.id);
-        uploadNow.push({ id: claim.id, contentHash: claim.contentHash, bytes: claim.bytes, fileName: claim.fileName, keyId: claim.keyId });
-      } else {
-        blocked += 1;
-      }
-    }
-    // Missing blobs with no synced/offloaded claim: with a local original
-    // they belong to rows still in the dirty queue (local/error) — the
-    // ordinary retry loop owns them, not this reconciliation. Without one,
-    // NOTHING can produce the referenced blob, so the publication must
-    // count them as blocked rather than retry forever.
-    for (const hash of blobHashes) {
-      if (!claimedHashes.has(hash) && this.deps.hasLocalOriginal?.(hash) !== true && this.deps.claimsForContentHashes !== undefined) {
-        blocked += 1;
-      }
-    }
-    const protectedMissing = missing.filter((path) => path.startsWith('protected/'));
-    let protectedRequeued = 0;
-    if (protectedMissing.length > 0) {
-      const outcome = this.deps.protectedBackup?.reconcileMissing?.(protectedMissing) ?? { requeued: 0, blocked: protectedMissing.length };
-      protectedRequeued = outcome.requeued;
-      blocked += outcome.blocked;
-    }
-    // Missing sidecar objects re-upload from local encrypted custody: the
-    // owning photo may be clean synced (nothing dirties it), so without this
-    // path a provider switch would owe a manifest forever (PR #849 review).
-    const sidecarUploadNow: SidecarBackupObject[] = [];
-    const sidecarMissing = missing.filter((path) => path.startsWith('sidecars/'));
-    if (sidecarMissing.length > 0) {
-      const rows = new Map((this.deps.allSidecars?.() ?? []).map((row) => [sidecarPath(sidecarOwnerOf(row), row.contentHash), row]));
-      for (const path of sidecarMissing) {
-        const row = rows.get(path);
-        if (row === undefined || !this.canBackUp({ id: row.photoId, keyId: row.keyId })) blocked += 1;
-        else sidecarUploadNow.push(row);
-      }
-    }
-    return { uploadNow, sidecarUploadNow, protectedRequeued, blocked };
   }
 
   /** Politeness (#105): at p percent, rest (100-p)/p of each item's upload
@@ -968,14 +904,15 @@ export class BackupEngine {
     const cleanup = this.deps.purgeCleanup;
     const purgeSnapshot = cleanup === undefined ? undefined : await publication.execute(() => cleanup.snapshot());
     const protectedSnapshot = this.deps.protectedBackup?.snapshot();
-    const snapshot = this.deps.manifestSnapshot();
+    const scopedSnapshot = this.deps.scopedOriginals?.snapshot?.();
+    const snapshot = scopedSnapshot?.base ?? this.deps.manifestSnapshot();
     const carriedPhotoIds = new Set(snapshot.photos.map((photo) => photo.id));
     // ADR-0033 §4: an excluded record is carried for its metadata only —
     // its companions leave the provider with the original once this
     // generation lands, so the generation must not point at them
     // (PR #1124 review).
     const blobPhotoIds = new Set(blobPhotos(snapshot.photos).map((photo) => photo.id));
-    const manifest = buildBackupManifestV16({
+    const ordinaryManifest = buildBackupManifestV16({
       libraryId: this.deps.libraryId(),
       generatedAt,
       snapshot: {
@@ -997,6 +934,8 @@ export class BackupEngine {
         variantFamilies: this.deps.variantFamiliesSnapshot?.() ?? [],
       } satisfies BackupManifestSnapshotV15,
     });
+    const manifest =
+      scopedSnapshot === undefined ? ordinaryManifest : buildScopedBackupManifest(ordinaryManifest, scopedSnapshot.scopedRows);
     // Preflight before ANY remote write of this publication — a blocked
     // generation must not upload, prune, or even refresh the bootstrap.
     // Ledger-'error' rows are blocked by status, not just path presence
@@ -1019,6 +958,7 @@ export class BackupEngine {
       publication,
     );
     if (this.deps.cloudSync?.active() === true) {
+      if (manifest.schema === 17) throw new Error('scoped cloud synchronization is unavailable');
       await this.deps.cloudSync.publish(manifest, publication.signal);
     } else {
       await publishLegacyManifest(this.deps, manifest, publication);

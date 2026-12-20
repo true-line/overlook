@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createHash, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -7,23 +7,29 @@ import { Readable } from 'node:stream';
 import { buffer } from 'node:stream/consumers';
 import { test } from 'node:test';
 
-import { buildBackupManifestV16 } from '../../src/main/backup/backup-manifest.js';
+import { BackupEngine, type BackupEngineDeps } from '../../src/main/backup/backup-engine.js';
+import { createRecoveryBootstrapSealer } from '../../src/main/backup/recovery-bootstrap.js';
+import { SyncLedger } from '../../src/main/backup/sync-ledger.js';
 import { RestoreEngine } from '../../src/main/backup/restore-engine.js';
 import { BlobStore } from '../../src/main/blobs/blob-store.js';
 import { ScopedOriginalStore } from '../../src/main/blobs/scoped-original-store.js';
 import { KeyStore } from '../../src/main/crypto/keystore.js';
 import { createKeyringService } from '../../src/main/crypto/keyring-factory.js';
 import { sealScopedMetadata } from '../../src/main/crypto/scoped-metadata.js';
+import { createDecryptStream } from '../../src/main/crypto/envelope.js';
 import { openLibraryDatabase } from '../../src/main/db/database.js';
 import { KeyringRepository } from '../../src/main/db/keyring-repository.js';
 import { PhotosRepository } from '../../src/main/db/photos-repository.js';
-import { GENERATED_AT, LIBRARY_ID, fakeSafeStorage, put, restoreWorld, sealManifest } from './restore-test-world.js';
+import { ScopedMetadataRepository } from '../../src/main/db/scoped-metadata-repository.js';
+import { scopedBackupOriginals } from '../../src/main/db/scoped-backup-runtime.js';
+import { GENERATED_AT, LIBRARY_ID, fakeSafeStorage, restoreWorld, sealManifest } from './restore-test-world.js';
 
 test('recovery retains scoped ciphertext and a locked catalog when the item key is absent', async () => {
   const world = await restoreWorld(0);
   const db = openLibraryDatabase({ path: join(mkdtempSync(join(tmpdir(), 'scope-source-')), 'library.db'), dbKey: randomBytes(32) });
   const keys = new KeyringRepository(db);
   const key = { id: 99, key: randomBytes(32), reference: { keyRef: 'a'.repeat(32), version: 1 } };
+  const spaceKey = { id: 100, key: randomBytes(32), reference: { keyRef: 'b'.repeat(32), version: 1 } };
   keys.register([
     {
       id: key.id,
@@ -35,12 +41,21 @@ test('recovery retains scoped ciphertext and a locked catalog when the item key 
       retiredAt: GENERATED_AT,
       present: true,
     },
+    {
+      id: spaceKey.id,
+      ...spaceKey.reference,
+      kind: 'space',
+      origin: 'local',
+      fingerprint: null,
+      createdAt: GENERATED_AT,
+      retiredAt: GENERATED_AT,
+      present: true,
+    },
   ]);
   const source = new BlobStore({ dataDir: mkdtempSync(join(tmpdir(), 'scope-blob-')) });
   await source.init();
   const plain = Buffer.from('scoped original');
   const original = await source.putOriginal(Readable.from([plain]), key, 'photo');
-  const ciphertext = await buffer(source.getEncryptedStream(original.contentHash));
   const blobRef = randomBytes(32).toString('hex');
   const metadata = {
     id: 'photo',
@@ -75,43 +90,62 @@ test('recovery retains scoped ciphertext and a locked catalog when the item key 
     contentHash: blobRef,
     importSource: 'scoped',
   });
-  const snapshot = photos.manifestSnapshot();
-  const manifest = {
-    ...buildBackupManifestV16({
-      libraryId: LIBRARY_ID,
-      generatedAt: GENERATED_AT,
-      snapshot: {
-        ...snapshot,
-        protectedAlbums: [],
-        protectedPhotos: [],
-        activity: [],
-        boards: [],
-        sidecars: [],
-        galleryPolicy: photos.galleryPolicy(),
-        hiddenAlbumIds: [],
-        folders: [],
-        albumTree: [],
-        smartAlbums: [],
-        editRevisions: [],
-        provenance: [],
-        variantFamilies: [],
-      },
-    }),
-    schema: 17,
-    scopedMetadata: [
+  const scoped = new ScopedMetadataRepository(db);
+  const row = { kind: 'item' as const, objectId: 'photo', keyId: key.id, blobRef, sealed };
+  scoped.put(row);
+  const spaceSealed = await sealScopedMetadata(
+    spaceKey,
+    { libraryId: LIBRARY_ID, kind: 'space', objectId: 'space' },
+    { name: 'private space' },
+  );
+  scoped.put({ kind: 'space', objectId: 'space', keyId: spaceKey.id, blobRef: null, sealed: spaceSealed });
+  scoped.assignSpace('photo', 'space');
+  scoped.project(
+    { kind: 'space', objectId: 'space', keyId: spaceKey.id, blobRef: null, sealed: spaceSealed },
+    JSON.stringify({ name: 'private space' }),
+  );
+  scoped.project(row, JSON.stringify(metadata));
+  const backup: BackupEngineDeps = {
+    provider: world.provider,
+    ledger: new SyncLedger(db),
+    dirtyPhotos: () => [
       {
-        kind: 'item',
-        objectId: 'photo',
+        id: 'photo',
+        contentHash: original.contentHash,
+        bytes: original.bytes,
+        fileName: metadata.fileName,
         keyId: key.id,
-        blobRef,
-        spaceId: null,
-        sealedMetadata: sealed.toString('base64'),
-        ciphertext: { sha256: createHash('sha256').update(ciphertext).digest('hex'), bytes: ciphertext.length },
+        status: 'local',
       },
     ],
+    encryptedStream: (hash) => source.getEncryptedStream(hash),
+    scopedOriginals: scopedBackupOriginals(db),
+    sealManifest: (json) => sealManifest(JSON.parse(json) as unknown, world.keyStore),
+    sealRecoveryBootstrap: createRecoveryBootstrapSealer(world.keyStore, () => LIBRARY_ID),
+    libraryId: () => LIBRARY_ID,
+    manifestSnapshot: () => photos.manifestSnapshot(),
+    settings: () => ({ throttlePercent: null, wifiOnly: false, autoBackupOnImport: false }),
+    network: () => 'wifi',
+    events: { progress: () => undefined },
+    now: () => Date.now(),
+    sleep: () => Promise.resolve(),
+    pendingCountChanged: () => undefined,
+    syncStateChanged: () => undefined,
+    audit: () => undefined,
+    integrityScrub: () => Promise.resolve({ checked: 0, repaired: 0, unrecoverable: 0, cycleComplete: false }),
+    recoveryGenerationHealthy: () => Promise.resolve(true),
   };
-  await put(world.provider, `blobs/${blobRef.slice(0, 2)}/${blobRef}`, ciphertext);
-  await put(world.provider, 'manifest/gen-2.ovlk', await sealManifest(manifest, world.keyStore));
+  const backedUp = await new BackupEngine(backup).run();
+  assert.equal(backedUp.uploaded, 1);
+  assert.equal(backedUp.manifestUploaded, true);
+  const published = await buffer(
+    (await world.provider.getStream('manifest/gen-2.ovlk')).pipe(createDecryptStream(world.keyStore.resolver(), { photoId: 'manifest' })),
+  );
+  assert.equal(published.includes(Buffer.from(metadata.fileName)), false);
+  assert.equal(published.includes(Buffer.from('private space')), false);
+  assert.equal(published.includes(Buffer.from(original.contentHash)), false);
+  const claims = scopedBackupOriginals(db).claimsForRefs?.([blobRef]) ?? [];
+  assert.equal(claims[0]?.contentHash, original.contentHash);
   const result = await new RestoreEngine(world.deps).run({ masterKey: world.masterKey, allowReplace: false });
   assert.equal(result.generation, 2);
   const recoveredKeys = KeyStore.open({ safeStorage: fakeSafeStorage, dataDir: world.targetDir });
@@ -122,6 +156,12 @@ test('recovery retains scoped ciphertext and a locked catalog when the item key 
   assert.equal(new ScopedOriginalStore(world.targetDir).has(blobRef), true);
   assert.equal(recoveredKeys.importKey(key.id, key.key, { ...key.reference, kind: 'item', origin: 'imported' }), 'imported');
   new KeyringRepository(recoveredDb).setPresent(key.id, true);
+  assert.equal(new PhotosRepository(recoveredDb).get('photo')?.locked, true);
+  assert.equal(
+    recoveredKeys.importKey(spaceKey.id, spaceKey.key, { ...spaceKey.reference, kind: 'space', origin: 'imported' }),
+    'imported',
+  );
+  new KeyringRepository(recoveredDb).setPresent(spaceKey.id, true);
   const recoveredBlobs = new BlobStore({ dataDir: world.targetDir });
   const ready = recoveredBlobs.init();
   let finish!: () => void;

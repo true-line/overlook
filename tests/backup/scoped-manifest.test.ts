@@ -7,6 +7,7 @@ import { test } from 'node:test';
 
 import { backupManifestV16Schema, buildBackupManifestV16, parseBackupManifest } from '../../src/main/backup/backup-manifest.js';
 import { scopedManifestSchema } from '../../src/main/backup/backup-manifest-scoped.js';
+import { buildScopedBackupManifest } from '../../src/main/backup/scoped-backup-manifest.js';
 import { openLibraryDatabase } from '../../src/main/db/database.js';
 import { KeyringRepository } from '../../src/main/db/keyring-repository.js';
 import { PhotosRepository } from '../../src/main/db/photos-repository.js';
@@ -118,7 +119,33 @@ test('scoped manifest keeps metadata sealed and rejects unredacted or unlinked r
       ciphertext: null,
     },
   ];
-  const candidate = { ...manifest, schema: 17, scopedMetadata };
+  const candidate = buildScopedBackupManifest(
+    manifest,
+    scopedMetadata.map((entry) => ({
+      kind: entry.kind,
+      objectId: entry.objectId,
+      keyId: entry.keyId,
+      blobRef: entry.blobRef,
+      spaceId: entry.spaceId,
+      sealed: Buffer.from(entry.sealedMetadata, 'base64'),
+      ciphertextSha256: entry.ciphertext?.sha256 ?? null,
+      ciphertextBytes: entry.ciphertext?.bytes ?? null,
+    })),
+  );
+  assert.throws(() =>
+    buildScopedBackupManifest(manifest, [
+      {
+        kind: 'item',
+        objectId: 'photo',
+        keyId: 2,
+        blobRef,
+        spaceId: null,
+        sealed: itemEnvelope,
+        ciphertextSha256: null,
+        ciphertextBytes: null,
+      },
+    ]),
+  );
   assert.equal(backupManifestV17Schema.safeParse(candidate).success, true);
   assert.equal(
     backupManifestV17Schema.safeParse({ ...candidate, photos: [{ ...candidate.photos[0], fileName: 'private.jpg' }] }).success,

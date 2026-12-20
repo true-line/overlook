@@ -273,7 +273,8 @@ export class ScopedMetadataRepository {
     );
   }
 
-  recordVerifiedBlob(objectId: string, sha256: string, bytes: number): void {
+  recordVerifiedBlob(objectId: string, blobRef: string, sha256: string, bytes: number): void {
+    if (this.get('item', objectId)?.blobRef !== blobRef) throw new Error('scoped original changed during upload');
     run(
       this.db,
       `UPDATE scoped_metadata SET ciphertext_sha256 = ?, ciphertext_bytes = ?
