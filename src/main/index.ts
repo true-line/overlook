@@ -650,7 +650,7 @@ async function closeLibraryResources(mode: 'restore' | 'lock' | 'switch'): Promi
     libraryParts?.protected.drain() ?? Promise.resolve(),
     purgeRuntime?.drain() ?? Promise.resolve(),
     embeddingRuntime?.close() ?? Promise.resolve(),
-    startupMaintenance.drain(),
+    Promise.all([startupMaintenance.drain(), keyringService?.close() ?? Promise.resolve()]),
     custodyRoutingLifecycle?.close() ?? Promise.resolve(),
     Promise.allSettled([
       ...activeBackupRuns,

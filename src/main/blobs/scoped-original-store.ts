@@ -90,7 +90,15 @@ export class ScopedOriginalStore {
   }
 
   /** Authentication and plaintext address verification happen before promotion. */
-  async materialize(ref: string, blobs: BlobStore, contentHash: string, resolveKey: KeyResolver, photoId: string): Promise<void> {
-    await blobs.restoreOriginal(contentHash, createReadStream(this.path(ref)), resolveKey, photoId);
+  async materialize(
+    ref: string,
+    blobs: BlobStore,
+    contentHash: string,
+    resolveKey: KeyResolver,
+    photoId: string,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    signal?.throwIfAborted();
+    await blobs.restoreOriginal(contentHash, createReadStream(this.path(ref), { signal }), resolveKey, photoId, signal);
   }
 }

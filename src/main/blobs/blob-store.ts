@@ -328,7 +328,9 @@ export class BlobStore {
     const result = await this.put(plaintext, key, photoId, () => path);
     const resolver: KeyResolver = Object.assign((id: number) => (id === key.id ? key.key : undefined), {
       byReference: (reference: EnvelopeReference) =>
-        key.reference?.keyRef === reference.keyRef && key.reference.version === reference.version ? { id: key.id, key: key.key } : undefined,
+        key.reference?.keyRef === reference.keyRef && key.reference.version === reference.version
+          ? { id: key.id, key: key.key }
+          : undefined,
     });
     if (result.keyId !== key.id || !(await this.verifyEnvelopePath(path, result.contentHash, resolver, photoId))) {
       throw new BlobStoreError('scoped original conflicts with existing custody');
@@ -423,20 +425,28 @@ export class BlobStore {
   /** Rehydrate restore (#107): RAW ciphertext lands staged, links into the
    * store (no-replace), and MUST verify (decrypt + re-hash against the
    * content address) before it counts — a bad download never publishes. */
-  async restoreOriginal(contentHash: string, ciphertext: Readable, resolveKey: KeyResolver, photoId: string): Promise<void> {
+  async restoreOriginal(
+    contentHash: string,
+    ciphertext: Readable,
+    resolveKey: KeyResolver,
+    photoId: string,
+    signal?: AbortSignal,
+  ): Promise<void> {
     assertHash(contentHash);
+    signal?.throwIfAborted();
     const stagePath = join(this.tmpDir, `restore-${randomBytes(8).toString('hex')}`);
     try {
-      await pipeline(ciphertext, createWriteStream(stagePath, { flags: 'wx' }));
+      await pipeline(ciphertext, createWriteStream(stagePath, { flags: 'wx' }), { signal });
       // Same durability point as put(): the staged bytes themselves fsync
       // BEFORE publishing — a power loss never leaves a present-but-
       // incomplete blob behind a synced ledger row (PR #205 review).
       await syncFileData(stagePath);
-      if (!(await this.verifyEnvelopePath(stagePath, contentHash, resolveKey, photoId))) {
+      if (!(await this.verifyEnvelopePath(stagePath, contentHash, resolveKey, photoId, signal))) {
         throw new BlobStoreError(`restored blob ${contentHash} failed verification`);
       }
       const finalPath = this.originalPathForPhoto(contentHash, photoId);
       await mkdir(dirname(finalPath), { recursive: true });
+      signal?.throwIfAborted();
       let existed = false;
       try {
         await link(stagePath, finalPath);
@@ -447,7 +457,7 @@ export class BlobStore {
         existed = true;
       }
       await rm(stagePath, { force: true });
-      if (existed && !(await this.verifyOriginal(contentHash, resolveKey, photoId))) {
+      if (existed && !(await this.verifyOriginal(contentHash, resolveKey, photoId, signal))) {
         throw new BlobStoreError(`restored blob ${contentHash} failed verification`);
       }
       await syncDirectoryEntry(dirname(finalPath));
@@ -611,10 +621,17 @@ export class BlobStore {
     return hasher.digest('hex') === contentHash;
   }
 
-  private async verifyEnvelopePath(path: string, contentHash: string, resolveKey: KeyResolver, photoId: string): Promise<boolean> {
+  private async verifyEnvelopePath(
+    path: string,
+    contentHash: string,
+    resolveKey: KeyResolver,
+    photoId: string,
+    signal?: AbortSignal,
+  ): Promise<boolean> {
     const hasher = createHash('sha256');
     try {
-      const stream = createReadStream(path).pipe(createDecryptStream(resolveKey, { photoId }));
+      signal?.throwIfAborted();
+      const stream = composeStreams(createReadStream(path, { signal }), createDecryptStream(resolveKey, { photoId }), () => undefined);
       for await (const chunk of stream) {
         hasher.update(chunk as Buffer);
       }

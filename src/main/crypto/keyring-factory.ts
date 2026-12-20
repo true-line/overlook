@@ -5,6 +5,7 @@ import type BetterSqlite3 from 'better-sqlite3-multiple-ciphers';
 import { probeKeyAgainstStore, readKeyFile } from './keyring-probe.js';
 import { KeyringService } from './keyring-service.js';
 import { ScopedMetadataService } from './scoped-metadata-service.js';
+import { ScopedKeyringTasks } from './scoped-keyring-tasks.js';
 import type { KeyStore } from './keystore.js';
 import { pickKeyFileDestination, pickRecoveryKeyPath } from './recovery-key-picker.js';
 import type { BlobStore } from '../blobs/blob-store.js';
@@ -39,20 +40,26 @@ export function createKeyringService(options: KeyringFactoryOptions): KeyringSer
   const photos = new PhotosRepository(options.db);
   const scopedRepository = new ScopedMetadataRepository(options.db);
   const scoped = new ScopedMetadataService(options.libraryId, options.keyStore, repo, scopedRepository, options.db, photos);
+  const tasks = new ScopedKeyringTasks(() => console.error('[overlook] scoped metadata refresh failed'));
   const restored = options.scopedRecovery === undefined ? undefined : new ScopedOriginalStore(options.scopedRecovery.dataDir);
-  const materializeRestored = async (): Promise<readonly string[]> => {
+  const materializeRestored = async (signal: AbortSignal): Promise<readonly string[]> => {
+    signal.throwIfAborted();
     if (restored === undefined) return [];
     await options.scopedRecovery?.ready;
+    signal.throwIfAborted();
     const changed: string[] = [];
     for (const entry of scopedRepository.backupRows()) {
+      signal.throwIfAborted();
       if (entry.kind !== 'item' || entry.blobRef === null || !restored.has(entry.blobRef)) continue;
       const photo = photos.get(entry.objectId);
       if (photo === undefined || photo.locked) continue;
       try {
         const resolver = options.keyStore.resolver();
-        if (!(await options.blobStore.verifyOriginal(photo.contentHash, resolver, photo.id))) {
-          await restored.materialize(entry.blobRef, options.blobStore, photo.contentHash, resolver, photo.id);
+        if (!(await options.blobStore.verifyOriginal(photo.contentHash, resolver, photo.id, signal))) {
+          signal.throwIfAborted();
+          await restored.materialize(entry.blobRef, options.blobStore, photo.contentHash, resolver, photo.id, signal);
         }
+        signal.throwIfAborted();
         const current = photos.get(photo.id);
         if (options.keyStore.hasKey(entry.keyId) && current !== undefined && !current.locked && current.contentHash === photo.contentHash) {
           await restored.discard(entry.blobRef);
@@ -91,28 +98,27 @@ export function createKeyringService(options: KeyringFactoryOptions): KeyringSer
     keyAvailabilityChanged: (keyId, present) => {
       scopedRepository.dropKey(keyId);
       if (present && scopedRepository.byKey(keyId).length > 0) {
-        void scoped
-          .refreshKey(keyId)
-          .then(async () => {
-            await materializeRestored();
-            const ids = repo.photoIds(keyId);
-            if (ids.length > 0) custodyChanged(ids);
-          })
-          .catch(() => console.error('[overlook] scoped metadata refresh failed'));
+        tasks.run(async (signal) => {
+          await scoped.refreshKey(keyId, signal);
+          await materializeRestored(signal);
+          signal.throwIfAborted();
+          const ids = repo.photoIds(keyId);
+          if (ids.length > 0) custodyChanged(ids);
+        });
       }
     },
+    close: () => tasks.close(),
     custodyChanged,
     audit: (line) => console.info(`[overlook] ${line}`),
   });
   service.reconcile();
-  void scoped
-    .refreshAll()
-    .then(async (photoIds) => {
-      const materialized = await materializeRestored();
-      const changed = [...new Set([...photoIds, ...materialized])];
-      if (changed.length > 0) custodyChanged(changed);
-    })
-    .catch(() => console.error('[overlook] scoped metadata refresh failed'));
+  tasks.run(async (signal) => {
+    const photoIds = await scoped.refreshAll(signal);
+    const materialized = await materializeRestored(signal);
+    signal.throwIfAborted();
+    const changed = [...new Set([...photoIds, ...materialized])];
+    if (changed.length > 0) custodyChanged(changed);
+  });
   return service;
 }
 

@@ -66,6 +66,7 @@ export interface KeyringDeps {
   /** Rows whose custody just changed: caches drop, the renderer refetches. */
   readonly custodyChanged: (photoIds: readonly string[]) => void;
   readonly keyAvailabilityChanged?: (keyId: number, present: boolean) => void;
+  readonly close?: () => Promise<void>;
   readonly audit: (line: string) => void;
 }
 
@@ -84,6 +85,10 @@ function fingerprintAndWipe(key: Buffer | undefined): string | null {
 
 export class KeyringService {
   constructor(private readonly deps: KeyringDeps) {}
+
+  close(): Promise<void> {
+    return this.deps.close?.() ?? Promise.resolve();
+  }
 
   /** Mint and register independent item/space custody without rotating the library key. */
   mintScopedKey(kind: 'item' | 'space'): KeyringEntry {

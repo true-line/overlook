@@ -88,7 +88,10 @@ export class ScopedMetadataService {
       throw new Error('scoped metadata key changed while sealing');
     }
     const current = this.metadata.get(kind, objectId);
-    if ((previous === undefined) !== (current === undefined) || (previous !== undefined && current !== undefined && !previous.sealed.equals(current.sealed))) {
+    if (
+      (previous === undefined) !== (current === undefined) ||
+      (previous !== undefined && current !== undefined && !previous.sealed.equals(current.sealed))
+    ) {
       throw new Error('scoped metadata changed while sealing');
     }
     const blobRef = previous?.blobRef ?? (kind === 'item' ? randomBytes(32).toString('hex') : null);
@@ -147,22 +150,24 @@ export class ScopedMetadataService {
     })();
   }
 
-  async refreshKey(keyId: number): Promise<void> {
-    for (const row of this.metadata.byKey(keyId)) await this.refresh(row);
-    for (const row of this.metadata.itemsInSpacesByKey(keyId)) await this.refresh(row);
+  async refreshKey(keyId: number, signal?: AbortSignal): Promise<void> {
+    signal?.throwIfAborted();
+    for (const row of this.metadata.byKey(keyId)) await this.refresh(row, signal);
+    for (const row of this.metadata.itemsInSpacesByKey(keyId)) await this.refresh(row, signal);
   }
 
-  async refreshAll(): Promise<readonly string[]> {
+  async refreshAll(signal?: AbortSignal): Promise<readonly string[]> {
     const photoIds: string[] = [];
     let after: { kind: string; objectId: string } | null = null;
     for (;;) {
+      signal?.throwIfAborted();
       const rows = this.metadata.present(after, 16);
       for (const row of rows) {
-        if (!(await this.refresh(row))) continue;
+        if (!(await this.refresh(row, signal))) continue;
         if (row.kind === 'item') photoIds.push(row.objectId);
         else {
           for (const item of this.metadata.itemsInSpacesByKey(row.keyId, row.objectId)) {
-            if (await this.refresh(item)) photoIds.push(item.objectId);
+            if (await this.refresh(item, signal)) photoIds.push(item.objectId);
           }
         }
       }
@@ -173,7 +178,8 @@ export class ScopedMetadataService {
     return photoIds;
   }
 
-  private async refresh(row: ScopedMetadataRow): Promise<boolean> {
+  private async refresh(row: ScopedMetadataRow, signal?: AbortSignal): Promise<boolean> {
+    signal?.throwIfAborted();
     try {
       const key = this.store.resolver()(row.keyId);
       if (key === undefined) return false;
@@ -182,6 +188,7 @@ export class ScopedMetadataService {
         { libraryId: this.libraryId, kind: row.kind, objectId: row.objectId },
         row.sealed,
       );
+      signal?.throwIfAborted();
       if (this.store.resolver()(row.keyId) !== key) return false;
       this.metadata.project(row, projectionFor(row.kind, row.objectId, document));
       return this.metadata.projection(row.kind, row.objectId) !== undefined;
