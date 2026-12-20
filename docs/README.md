@@ -25,6 +25,7 @@ existing links resolve — never add content there.
 - [Activity History](./Activity-History.md) — encrypted per-library audit timeline, privacy, backup, and retention
 - [Undo and Redo](./Undo-Redo.md) — durable per-library command stacks, capability-aware replay, and the ADR-0025 contract
 - [Cloud library sync acceptance](./acceptance/Acceptance-Test-Cloud-Library-Sync.md) — same-library pCloud writes, review, custody and recovery evidence
+- [Held-key custody migration acceptance](./acceptance/Acceptance-Test-Held-Key-Rotation.md) — #1132 explicit re-sealing, interruption, shared owners, and retained recovery
 - [Library Management](./Library-Management.md) — multi-library registry, relocation, and disk-missing / interrupted-move repair
 - [Startup library recovery acceptance](./acceptance/Acceptance-Test-Startup-Library-Recovery.md) — Open/Create/Retry when the selected library is unavailable
 - [Original Preservation Policy](./Original-Preservation-Policy.md) — protected marker, deletion override, duplicate boundary, and custody invariants
