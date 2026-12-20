@@ -152,8 +152,22 @@ test('acknowledgement atomically saves the confirmed base and releases staging a
 
 test('old frontier paths require verified fresh staging, and streaming/listing verify actual remote custody', async (t) => {
   const root = mkdtempSync(join(tmpdir(), 'overlook-cloud-restage-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
   const provider = new MockProvider({ rootDir: root });
+  const opened: { stream: Readable; closed: Promise<void> }[] = [];
+  const getStream = provider.getStream.bind(provider);
+  t.mock.method(provider, 'getStream', async (...args: Parameters<MockProvider['getStream']>) => {
+    const stream = await getStream(...args);
+    const closed = new Promise<void>((resolve) => stream.once('close', resolve));
+    opened.push({ stream, closed });
+    return stream;
+  });
+  t.after(async () => {
+    // Corrupt reads reject before the upstream descriptor necessarily closes.
+    // Windows cannot remove its scratch directory until those handles retire.
+    for (const { stream } of opened) stream.destroy();
+    await Promise.all(opened.map(({ closed }) => closed));
+    rmSync(root, { recursive: true, force: true });
+  });
   const owned: Record<string, { logical: string; binding: CloudBundle['objects'][string] }> = {};
   const paths: string[] = [];
   const store = new CloudObjectStore({
