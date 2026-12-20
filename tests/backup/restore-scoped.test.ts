@@ -186,6 +186,7 @@ test('recovery retains scoped ciphertext and a locked catalog when the item key 
   ]);
   assert.equal(new PhotosRepository(recoveredDb).get('photo')?.fileName, 'private.jpg');
   assert.deepEqual(await buffer(recoveredBlobs.getStream(original.contentHash, recoveredKeys.resolver(), 'photo')), plain);
+  assert.equal(new ScopedOriginalStore(world.targetDir).has(blobRef), false);
   recoveredDb.close();
   recoveredKeys.close();
   db.close();

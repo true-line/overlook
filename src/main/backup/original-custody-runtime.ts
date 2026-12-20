@@ -44,6 +44,7 @@ export function createOriginalCustodyRuntime(options: OriginalCustodyRuntimeOpti
     options.stateChanged(state);
   };
   const offload = new OffloadService({
+    remoteRef: (id) => options.repo.scopedOriginalRef(id),
     ...(options.beforeOffload === undefined ? {} : { beforeOffload: options.beforeOffload }),
     provider: options.provider,
     providerConnected: options.connected,
@@ -72,6 +73,7 @@ export function createOriginalCustodyRuntime(options: OriginalCustodyRuntimeOpti
     audit: options.audit,
   });
   const ephemeral = createEphemeralRuntime({
+    remoteRef: (id) => options.repo.scopedOriginalRef(id),
     custody: options.custody,
     custodyStatus: options.custodyStatus,
     custodyChanged: options.custodyChanged,

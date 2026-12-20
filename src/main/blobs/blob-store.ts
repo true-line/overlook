@@ -430,10 +430,17 @@ export class BlobStore {
   /** Stores provider ciphertext in process-lifetime custody only. The
    * envelope is fully authenticated and its plaintext content address is
    * checked before the cache entry becomes visible. */
-  async stageEphemeralOriginal(contentHash: string, ciphertext: Readable, resolveKey: KeyResolver, photoId: string): Promise<number> {
+  async stageEphemeralOriginal(
+    contentHash: string,
+    ciphertext: Readable,
+    resolveKey: KeyResolver,
+    photoId: string,
+    cacheKey = contentHash,
+  ): Promise<number> {
     assertHash(contentHash);
+    assertHash(cacheKey);
     const stagePath = join(this.viewCacheDir, `stage-${randomBytes(8).toString('hex')}`);
-    const finalPath = join(this.viewCacheDir, contentHash);
+    const finalPath = join(this.viewCacheDir, cacheKey);
     try {
       await pipeline(ciphertext, createWriteStream(stagePath, { flags: 'wx' }));
       await syncFileData(stagePath);
@@ -468,9 +475,10 @@ export class BlobStore {
 
   /** Atomically adds an already verified ephemeral envelope to durable
    * custody. The cache link remains until its viewer releases it. */
-  async promoteEphemeralOriginal(contentHash: string): Promise<void> {
+  async promoteEphemeralOriginal(contentHash: string, cacheKey = contentHash): Promise<void> {
     assertHash(contentHash);
-    const source = join(this.viewCacheDir, contentHash);
+    assertHash(cacheKey);
+    const source = join(this.viewCacheDir, cacheKey);
     if (!existsSync(source)) throw new BlobStoreError(`ephemeral blob ${contentHash} is not available`);
     const destination = this.originalPath(contentHash);
     await mkdir(dirname(destination), { recursive: true });

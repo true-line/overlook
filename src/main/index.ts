@@ -269,7 +269,7 @@ function getThumbService(): ThumbService {
     const parts = requireParts('thumb service');
     const repo = new PhotosRepository(parts.db);
     thumbService = new ThumbService({
-      admit: (photoId) => repo.get(photoId) !== undefined,
+      admit: (photoId) => repo.get(photoId)?.locked === false,
       loadThumb: async (photoId, size) => {
         const photo = repo.get(photoId);
         if (photo === undefined) return null;

@@ -53,7 +53,11 @@ export function createKeyringService(options: KeyringFactoryOptions): KeyringSer
         if (!(await options.blobStore.verifyOriginal(photo.contentHash, resolver, photo.id))) {
           await restored.materialize(entry.blobRef, options.blobStore, photo.contentHash, resolver, photo.id);
         }
-        if (options.keyStore.hasKey(entry.keyId)) changed.push(photo.id);
+        const current = photos.get(photo.id);
+        if (options.keyStore.hasKey(entry.keyId) && current !== undefined && !current.locked && current.contentHash === photo.contentHash) {
+          await restored.discard(entry.blobRef);
+          changed.push(photo.id);
+        }
       } catch {
         // Leave the encrypted object staged for a later key import or retry.
       }
