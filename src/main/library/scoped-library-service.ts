@@ -30,7 +30,7 @@ export class ScopedLibraryService {
       readonly ready: Promise<void>;
       readonly tasks: ScopedKeyringTasks;
       readonly mint: (kind: ScopedMetadataKind) => { readonly id: number };
-      readonly changed: (photoIds: readonly string[]) => void;
+      readonly changed: (photoIds: readonly string[], membership?: 'library' | 'none') => void;
     },
   ) {}
 
@@ -69,7 +69,7 @@ export class ScopedLibraryService {
           );
           const photo = this.options.photos.get(input.id);
           if (photo === undefined) throw new Error('scoped item publication failed');
-          this.options.changed([input.id]);
+          this.options.changed([input.id], 'library');
           return photo;
         } finally {
           // A failed/late catalog commit is not proof that publication did not happen.

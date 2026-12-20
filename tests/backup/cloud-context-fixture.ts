@@ -168,6 +168,7 @@ export async function device(
     signal,
     publish,
     keyring,
+    runtime,
     parts,
     choose: (value: 'local' | 'cloud') => {
       choice = value;

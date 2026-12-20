@@ -25,6 +25,7 @@ test('production library storage retains identical ordinary and scoped originals
   const store = KeyStore.open({ dataDir: directory, safeStorage });
   const db = openLibraryDatabase({ path: join(directory, 'library.db'), dbKey: store.resolver()(1)! });
   const { store: blobs, ready } = openLibraryBlobStore(db, directory);
+  const memberships: string[] = [];
   const keyring = createKeyringService({
     db,
     libraryId: 'library',
@@ -35,7 +36,9 @@ test('production library storage retains identical ordinary and scoped originals
     invalidate: () => undefined,
     pendingCountChanged: () => undefined,
     schedulePreviewRepair: () => undefined,
-    libraryChanged: () => undefined,
+    libraryChanged: (event) => {
+      if (event.photoIds.length > 0) memberships.push(event.membership);
+    },
   });
   try {
     await ready;
@@ -73,6 +76,7 @@ test('production library storage retains identical ordinary and scoped originals
       assert.equal(photo.locked, false);
       assert.notEqual(metadata.get('item', id)?.blobRef, contentHash);
     }
+    assert.deepEqual(memberships, ['library', 'library'], 'main-created items invalidate gallery membership');
     const originalKeyId = photos.get('first')!.keyId;
     const originalIdentity = new KeyringRepository(db).get(originalKeyId)!;
     const originalCiphertext = await buffer(blobs.getEncryptedStream(contentHash, 'first'));

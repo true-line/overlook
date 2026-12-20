@@ -150,7 +150,7 @@ export function createKeyringService(options: KeyringFactoryOptions): LibraryKey
     ready: options.scopedRecovery?.ready ?? Promise.resolve(),
     tasks,
     mint: (kind) => service.mintScopedKey(kind),
-    changed: (ids) => custodyChanged(ids, 'none'),
+    changed: (ids, membership = 'none') => custodyChanged(ids, membership),
   });
   const refreshScopedKeys = (keyIds: readonly number[], notify = true): Promise<void> =>
     tasks.perform(async (signal) => {

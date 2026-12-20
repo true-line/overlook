@@ -32,7 +32,7 @@ export const backupScopedMetadataSchema = z
 
 export type BackupScopedMetadata = z.output<typeof backupScopedMetadataSchema>;
 
-/** Publication stays on schema 16 until scoped recovery is implemented. */
+/** Schema 17 preserves sealed scoped documents and verified opaque originals. */
 export function scopedManifestSchema(previousSchema: typeof backupManifestV16Schema) {
   return z
     .strictObject({
