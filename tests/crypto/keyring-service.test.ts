@@ -128,6 +128,21 @@ async function world() {
 }
 
 describe('keyring service (#517)', () => {
+  test('scoped custody is registered without replacing the library write key', async () => {
+    const w = await world();
+    try {
+      w.service.reconcile();
+      const item = w.service.mintScopedKey('item');
+      const space = w.service.mintScopedKey('space');
+      assert.equal(w.keyStore().currentKey().id, 1);
+      assert.equal(w.repo.byRef(item.keyRef, item.version)?.kind, 'item');
+      assert.equal(w.repo.byRef(space.keyRef, space.version)?.kind, 'space');
+      assert.notEqual(item.keyRef, space.keyRef);
+      assert.ok(item.fingerprint);
+    } finally {
+      w.db.close();
+    }
+  });
   test('recovered originals retain derivative custody through removal and key re-import (#1101)', async () => {
     const w = await world();
     const retired = w.keyStore().rotate();

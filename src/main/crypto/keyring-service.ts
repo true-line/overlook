@@ -49,7 +49,10 @@ export class KeyringAuthorizationError extends Error {
 }
 
 export interface KeyringDeps {
-  readonly keyStore: () => Pick<KeyStore, 'listKeys' | 'hasKey' | 'keyBytes' | 'adoptRegistryFacts' | 'importKey' | 'removeKey'>;
+  readonly keyStore: () => Pick<
+    KeyStore,
+    'listKeys' | 'hasKey' | 'keyBytes' | 'adoptRegistryFacts' | 'importKey' | 'removeKey' | 'mintScopedKey' | 'reserveKeyIdsThrough'
+  >;
   readonly repo: () => KeyringRepository;
   readonly now: () => string;
   /** Size-checked read of a candidate key file; rejects anything that is not exactly one. */
@@ -80,6 +83,32 @@ function fingerprintAndWipe(key: Buffer | undefined): string | null {
 
 export class KeyringService {
   constructor(private readonly deps: KeyringDeps) {}
+
+  /** Mint and register independent item/space custody without rotating the library key. */
+  mintScopedKey(kind: 'item' | 'space'): KeyringEntry {
+    const repo = this.deps.repo();
+    const store = this.deps.keyStore();
+    store.reserveKeyIdsThrough(repo.list().reduce((max, row) => Math.max(max, row.id), 0));
+    const key = store.mintScopedKey(kind);
+    const facts = store.listKeys().find((entry) => entry.id === key.id);
+    if (facts?.keyRef === undefined || facts.version === undefined) throw new KeyringError('scoped key has no registry identity');
+    repo.register([
+      {
+        id: key.id,
+        keyRef: facts.keyRef,
+        version: facts.version,
+        kind,
+        origin: 'local',
+        fingerprint: fingerprintAndWipe(store.keyBytes(key.id)),
+        createdAt: facts.createdAt,
+        retiredAt: facts.createdAt,
+        present: true,
+      },
+    ]);
+    const row = repo.get(key.id);
+    if (row === undefined) throw new KeyringError('scoped key could not be registered');
+    return this.entry(row);
+  }
 
   /** Registers every custody record and marks the rest absent. Pre-#517
    * records adopt the row's reference when the migration minted one, so a

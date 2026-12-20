@@ -30,6 +30,7 @@ export interface KeyringFactoryOptions {
  * locked from the first query. */
 export function createKeyringService(options: KeyringFactoryOptions): KeyringService {
   const repo = new KeyringRepository(options.db);
+  options.keyStore.reserveKeyIdsThrough(repo.list().reduce((max, row) => Math.max(max, row.id), 0));
   const photos = new PhotosRepository(options.db);
   const service = new KeyringService({
     keyStore: () => options.keyStore,

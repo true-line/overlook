@@ -743,6 +743,9 @@ export class RestoreEngine {
     }
     const recovered = KeyStore.open({ safeStorage: this.deps.safeStorage, dataDir: paths.stagingDir, recordMasterBackup: false });
     try {
+      if ('keyring' in candidate.manifest) {
+        recovered.reserveKeyIdsThrough(candidate.manifest.keyring.reduce((max, entry) => Math.max(max, entry.keyId), 0));
+      }
       // A synced copy and its source can keep writing independently.
       const currentGeneration = discovery.bootstrap.schema === 2 && candidate.generation === discovery.bootstrap.manifestGeneration;
       if (request.syncLibraryId !== undefined || !currentGeneration) {
@@ -753,7 +756,8 @@ export class RestoreEngine {
           if (request.syncLibraryId !== undefined) recovered.forkForSync();
           else recovered.rotate();
         } else {
-          const expectedRotatedId = Math.max(...discovery.bootstrap.keys.map((key) => key.id)) + 1;
+          const registryIds = 'keyring' in candidate.manifest ? candidate.manifest.keyring.map((key) => key.keyId) : [];
+          const expectedRotatedId = Math.max(...discovery.bootstrap.keys.map((key) => key.id), ...registryIds) + 1;
           if (activeId !== expectedRotatedId) {
             throw new RestoreError('corrupt', 'recovery staging has an unexpected active key');
           }
