@@ -2,6 +2,7 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { expect, fireEvent, fn, userEvent, waitFor, within } from 'storybook/test';
+import { waitForImageOverflow } from '../../../../.storybook/wait-for-image-overflow';
 
 import landscapePhoto from '../../../../tests/fixtures/photos/summer-landscape.jpg';
 import portraitPhoto from '../../../../tests/fixtures/photos/street-city.jpg';
@@ -420,9 +421,10 @@ export const KeyboardPanWhenZoomed: Story = {
     const canvas = within(canvasElement);
     const viewport = canvas.getByTestId('lightbox-viewport');
     await waitFor(() => expect(viewport).toHaveAttribute('data-load-state', 'decoded'));
+    const image = canvas.getByRole('img', { name: PHOTO.fileName });
     await userEvent.click(canvas.getByRole('button', { name: /^Fit image, currently/u }));
     await userEvent.keyboard('+');
-    await expect(viewport).toHaveAttribute('data-mode', 'custom');
+    await waitForImageOverflow(viewport, image);
 
     await userEvent.keyboard('{ArrowRight}{ArrowDown}');
     await waitFor(() => expect(Number(viewport.dataset['panX'])).toBeLessThan(0));
