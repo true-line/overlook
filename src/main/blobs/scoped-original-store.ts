@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { createReadStream, createWriteStream, existsSync } from 'node:fs';
-import { link, mkdir, rm } from 'node:fs/promises';
+import { link, mkdir, opendir, rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { Transform, type Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -29,6 +29,30 @@ export class ScopedOriginalStore {
 
   has(ref: string): boolean {
     return existsSync(this.path(ref));
+  }
+
+  encryptedStream(ref: string, signal?: AbortSignal): Readable {
+    return createReadStream(this.path(ref), { signal });
+  }
+
+  /** Scan actual staged objects, not every item in a large catalog. */
+  async *refs(signal?: AbortSignal): AsyncGenerator<string> {
+    signal?.throwIfAborted();
+    let root: Awaited<ReturnType<typeof opendir>>;
+    try {
+      root = await opendir(this.directory);
+    } catch (error) {
+      if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return;
+      throw error;
+    }
+    for await (const folder of root) {
+      signal?.throwIfAborted();
+      if (!folder.isDirectory() || !/^[a-f0-9]{2}$/u.test(folder.name)) continue;
+      for await (const file of await opendir(join(this.directory, folder.name))) {
+        signal?.throwIfAborted();
+        if (file.isFile() && REF.test(file.name) && file.name.startsWith(folder.name)) yield file.name;
+      }
+    }
   }
 
   private async digest(ref: string): Promise<{ sha256: string; bytes: number }> {
@@ -83,6 +107,8 @@ export class ScopedOriginalStore {
       }
       await rm(stage, { force: true });
       await syncDirectoryEntry(dirname(destination));
+      await syncDirectoryEntry(this.directory);
+      await syncDirectoryEntry(dirname(this.directory));
     } catch (error) {
       await rm(stage, { force: true });
       throw error;

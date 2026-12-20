@@ -18,6 +18,11 @@ import { queryGet, run } from '../../src/main/db/sql.js';
 import { openLibraryBlobStore } from '../../src/main/library/library-blob-store.js';
 import { LibraryService } from '../../src/main/library/library-service.js';
 
+function required<T>(value: T | undefined): T {
+  assert.ok(value !== undefined);
+  return value;
+}
+
 function photo(id: string) {
   return {
     id,
@@ -50,7 +55,7 @@ async function world() {
     decryptString: (bytes: Buffer) => bytes.toString(),
   };
   const keys = KeyStore.open({ dataDir: directory, safeStorage });
-  const db = openLibraryDatabase({ path: join(directory, 'library.db'), dbKey: keys.resolver()(1)! });
+  const db = openLibraryDatabase({ path: join(directory, 'library.db'), dbKey: required(keys.resolver()(1)) });
   const { store: blobs, ready } = openLibraryBlobStore(db, directory);
   const keyring = createKeyringService({
     db,
@@ -114,15 +119,15 @@ test('normal metadata API publishes sealed and ordinary edits together and repor
   assert.equal(w.photos.get('scoped')?.title, 'edited');
   assert.equal(queryGet<{ title: string | null }>(w.db, "SELECT user_title AS title FROM main.photos WHERE id = 'scoped'")?.title, null);
   assert.equal(queryGet<{ coverage: string }>(w.db, "SELECT coverage FROM sync_ledger WHERE photo_id = 'scoped'")?.coverage, 'excluded');
-  const originalKeyId = w.photos.get('scoped')!.keyId;
-  const metadataKeyId = w.metadata.get('item', 'scoped')!.keyId;
+  const originalKeyId = required(w.photos.get('scoped')).keyId;
+  const metadataKeyId = required(w.metadata.get('item', 'scoped')).keyId;
   assert.notEqual(originalKeyId, metadataKeyId);
   assert.equal((await w.library.manageTag({ operation: 'rename', source: 'Travel', target: 'Journey' })).updated, 2);
   assert.deepEqual(w.photos.get('scoped')?.tags, ['Imported', 'Journey']);
-  const meta = w.registry.get(metadataKeyId)!,
-    metaBytes = w.keys.keyBytes(metadataKeyId)!;
-  const original = w.registry.get(originalKeyId)!,
-    originalBytes = w.keys.keyBytes(originalKeyId)!;
+  const meta = required(w.registry.get(metadataKeyId)),
+    metaBytes = required(w.keys.keyBytes(metadataKeyId));
+  const original = required(w.registry.get(originalKeyId)),
+    originalBytes = required(w.keys.keyBytes(originalKeyId));
   try {
     w.keys.removeKey(metadataKeyId);
     w.registry.setPresent(metadataKeyId, false);
@@ -175,7 +180,7 @@ for (const phase of ['ordinary', 'scoped', 'cancel'] as const) {
       release.resolve();
       await w.close();
     });
-    const before = w.metadata.get('item', 'scoped')!.sealed;
+    const before = required(w.metadata.get('item', 'scoped')).sealed;
     // eslint-disable-next-line @typescript-eslint/unbound-method -- The original is explicitly rebound with apply(this, args) below.
     const prepare = ScopedMetadataService.prototype.preparePut;
     let first = true;

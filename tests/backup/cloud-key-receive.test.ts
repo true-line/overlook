@@ -105,6 +105,14 @@ test('two devices receive colliding numeric ids without sharing write authority 
     'synthetic original',
   );
   assert.deepEqual([...receiveCloudKeys(input)], [...mapped]);
+  // Deliberate local removal is not a request to reacquire a remote wrapped key.
+  repo.markRemoved(imported);
+  b.removeKey(imported);
+  repo.setPresent(imported, false);
+  assert.deepEqual([...receiveCloudKeys(input)], [...mapped]);
+  assert.equal(b.hasKey(imported), false);
+  assert.equal(repo.get(imported)?.present, false);
+  assert.equal(repo.wasRemoved(imported), true);
   assert.equal(keyringSnapshot(db).length, 3);
   assert.doesNotMatch(JSON.stringify(snapshotCloudCatalog(db, ID)), /wrappedKey|nonceHighWater/u);
   const own = b.keyBytes(before.id);

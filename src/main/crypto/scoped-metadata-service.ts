@@ -286,7 +286,7 @@ export class ScopedMetadataService {
   }
 
   /** Candidate imports are accepted only when they authenticate a document. */
-  async probe(keyId: number, candidate: Buffer): Promise<boolean> {
+  async probe(keyId: number, candidate: Buffer, signal?: AbortSignal): Promise<boolean> {
     const entry = this.keys.get(keyId);
     if (entry === undefined) return false;
     const resolver: KeyResolver = Object.assign((id: number) => (id === keyId ? candidate : undefined), {
@@ -296,10 +296,12 @@ export class ScopedMetadataService {
     for (const kind of ['space', 'item'] as const) {
       let after = '';
       for (;;) {
+        signal?.throwIfAborted();
         const rows = this.metadata.byKeyPage(keyId, kind, after, 16);
         for (const row of rows) {
           try {
             await openScopedMetadata(resolver, { libraryId: this.libraryId, kind: row.kind, objectId: row.objectId }, row.sealed);
+            signal?.throwIfAborted();
             return true;
           } catch {
             // Continue until a bounded page supplies an authentic document.

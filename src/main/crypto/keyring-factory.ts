@@ -1,3 +1,5 @@
+import { pipeline as composeStreams } from 'node:stream';
+import { createDecryptStream } from './envelope.js';
 import { rename, writeFile } from 'node:fs/promises';
 
 import type BetterSqlite3 from 'better-sqlite3-multiple-ciphers';
@@ -54,21 +56,22 @@ export function createKeyringService(options: KeyringFactoryOptions): LibraryKey
     await options.scopedRecovery?.ready;
     signal.throwIfAborted();
     const changed: string[] = [];
-    for (const entry of scopedRepository.backupRows()) {
-      signal.throwIfAborted();
-      if (entry.kind !== 'item' || entry.blobRef === null || !restored.has(entry.blobRef)) continue;
+    for await (const ref of restored.refs(signal)) {
+      const ownerId = scopedRepository.ownerForRef(ref);
+      const entry = ownerId === undefined ? undefined : scopedRepository.get('item', ownerId);
+      if (entry === undefined) continue;
       const photo = photos.get(entry.objectId);
       if (photo === undefined || photo.locked) continue;
       try {
         const resolver = options.keyStore.resolver();
         if (!(await options.blobStore.verifyOriginal(photo.contentHash, resolver, photo.id, signal))) {
           signal.throwIfAborted();
-          await restored.materialize(entry.blobRef, options.blobStore, photo.contentHash, resolver, photo.id, signal);
+          await restored.materialize(ref, options.blobStore, photo.contentHash, resolver, photo.id, signal);
         }
         signal.throwIfAborted();
         const current = photos.get(photo.id);
         if (options.keyStore.hasKey(entry.keyId) && current !== undefined && !current.locked && current.contentHash === photo.contentHash) {
-          await restored.discard(entry.blobRef);
+          await restored.discard(ref);
           changed.push(photo.id);
         }
       } catch {
@@ -100,18 +103,25 @@ export function createKeyringService(options: KeyringFactoryOptions): LibraryKey
     },
     pickExportDestination: (name) => pickKeyFileDestination(options.harnessEnv('OVERLOOK_KEY_EXPORT_DESTINATION'), name),
     pickImportSource: () => pickRecoveryKeyPath(options.harnessEnv('OVERLOOK_KEY_IMPORT_SOURCE')),
-    probe: async (keyId, key) => (await scoped.probe(keyId, key)) || probeKeyAgainstStore(options.db, options.blobStore, keyId, key),
-    keyAvailabilityChanged: (keyId, present) => {
+    perform: (work) => tasks.perform(work),
+    probe: async (keyId, key, signal) =>
+      (await scoped.probe(keyId, key, signal)) ||
+      probeKeyAgainstStore(options.db, options.blobStore, keyId, key, {
+        ...(signal === undefined ? {} : { signal }),
+        pendingOriginal: (id, resolveKey, scope) => {
+          const ref = photos.scopedOriginalRef(id);
+          return ref === undefined || restored === undefined || !restored.has(ref)
+            ? null
+            : composeStreams(restored.encryptedStream(ref, scope), createDecryptStream(resolveKey, { photoId: id }), () => undefined);
+        },
+      }),
+    keyAvailabilityChanged: (keyId, present, signal) => {
       scopedRepository.dropKey(keyId);
-      if (present) {
-        tasks.run(async (signal) => {
-          await scoped.refreshKey(keyId, signal);
-          await materializeRestored(signal);
-          signal.throwIfAborted();
-          const ids = repo.photoIds(keyId);
-          if (ids.length > 0) custodyChanged(ids);
+      if (present)
+        return scoped.refreshKey(keyId, signal).then(async () => {
+          signal?.throwIfAborted();
+          await materializeRestored(signal ?? new AbortController().signal);
         });
-      }
     },
     close: () => tasks.close(),
     custodyChanged,

@@ -1,6 +1,7 @@
 import type BetterSqlite3 from 'better-sqlite3-multiple-ciphers';
 
 import { queryAll, queryGet, run, runNamed } from './sql.js';
+import { PHOTO_KEY_PRESENT_SQL } from './retained-photo-keys.js';
 import type { KeyKind, KeyOrigin } from '../../shared/keyring/types.js';
 
 // The keyring registry (#517, ADR-0032 §2): non-secret facts about every key
@@ -145,6 +146,39 @@ export class KeyringRepository {
         id,
       )?.count ?? 0
     );
+  }
+
+  wasRemoved(id: number): boolean {
+    return queryGet(this.db, 'SELECT 1 FROM key_custody_removals WHERE key_id = ?', id) !== undefined;
+  }
+
+  markRemoved(id: number): void {
+    run(this.db, 'INSERT OR IGNORE INTO key_custody_removals (key_id) VALUES (?)', id);
+  }
+
+  clearRemoval(id: number): void {
+    run(this.db, 'DELETE FROM key_custody_removals WHERE key_id = ?', id);
+  }
+
+  /** Count usable objects, not merely rows naming one of several required keys. */
+  availableObjectCount(id: number): number {
+    const photos =
+      queryGet<{ count: number }>(
+        this.db,
+        `SELECT count(*) AS count FROM ordinary_visible_photos p LEFT JOIN keys k ON k.id = p.key_id
+       WHERE (${PHOTO_KEY_PRESENT_SQL}) = 1 AND p.id IN (SELECT value FROM json_each(?))`,
+        JSON.stringify(this.photoIds(id)),
+      )?.count ?? 0;
+    const metadata =
+      queryGet<{ count: number }>(
+        this.db,
+        `SELECT count(*) AS count FROM scoped_metadata s JOIN keys k ON k.id = s.key_id
+       JOIN temp.scoped_metadata_cache c ON c.kind = s.kind AND c.object_id = s.object_id
+       WHERE s.key_id = ? AND k.material_present = 1 AND (s.kind = 'space'
+         OR NOT EXISTS (SELECT 1 FROM photos p WHERE p.id = s.object_id))`,
+        id,
+      )?.count ?? 0;
+    return photos + metadata;
   }
 
   lockedIds(): readonly number[] {
