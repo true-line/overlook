@@ -17,7 +17,7 @@ components; their full license texts ship inside the Electron distribution at
 
 | Package | Version | License |
 | ------- | ------- | ------- |
-| `@anthropic-ai/sdk` | 1.18.0 | Apache-2.0 |
+| `@anthropic-ai/sdk` | 1.21.0 | Apache-2.0 |
 | `@babel/runtime` | 7.29.7 | MIT |
 | `@contentauth/c2pa-types` | 0.8.0 | UNKNOWN |
 | `@contentauth/c2pa-utilities` | 0.5.3 | MIT |
@@ -58,7 +58,7 @@ components; their full license texts ship inside the Electron distribution at
 | `define-data-property` | 1.1.4 | MIT |
 | `define-properties` | 1.2.1 | MIT |
 | `detect-libc` | 2.1.2 | Apache-2.0 |
-| `electron` | 45.6.2 | MIT |
+| `electron` | 45.7.0 | MIT |
 | `es-define-property` | 1.0.1 | MIT |
 | `es-errors` | 1.3.0 | MIT |
 | `es6-promise` | 4.2.8 | MIT |
@@ -78,7 +78,7 @@ components; their full license texts ship inside the Electron distribution at
 | `object-keys` | 1.1.1 | MIT |
 | `onnxruntime-common` | 1.31.1 | MIT |
 | `onnxruntime-node` | 1.31.1 | MIT |
-| `openai` | 7.71.0 | Apache-2.0 |
+| `openai` | 7.76.0 | Apache-2.0 |
 | `saxes` | 6.0.0 | ISC |
 | `semver` | 7.8.6 | ISC |
 | `serialize-error` | 8.1.0 | MIT |
@@ -101,7 +101,7 @@ components; their full license texts ship inside the Electron distribution at
 
 ---
 
-## @anthropic-ai/sdk 1.18.0
+## @anthropic-ai/sdk 1.21.0
 
 License: Apache-2.0
 
@@ -1357,7 +1357,7 @@ Apache License
 
 ---
 
-## electron 45.6.2
+## electron 45.7.0
 
 License: MIT
 
@@ -2040,7 +2040,7 @@ _Optional/platform-specific package; its full license text ships alongside the b
 
 ---
 
-## openai 7.71.0
+## openai 7.76.0
 
 License: Apache-2.0
 
