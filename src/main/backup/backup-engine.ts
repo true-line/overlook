@@ -120,7 +120,7 @@ export interface BackupEngineDeps {
   /** Device-local key custody; absent only for older/test compositions. */
   readonly unavailableKeyIdsForPhoto?: ((photoId: string) => readonly number[]) | undefined;
   /** RAW ciphertext for `contentHash` — uploaded as-is. */
-  readonly encryptedStream: (contentHash: string) => Readable;
+  readonly encryptedStream: (contentHash: string, photoId?: string) => Readable;
   readonly scopedOriginals?: ScopedBackupOriginals | undefined;
   /** Seals the manifest JSON (envelope, current key) → ciphertext bytes. */
   readonly sealManifest: (json: string) => Promise<Buffer>;
@@ -174,7 +174,7 @@ export interface BackupEngineDeps {
   /** Maps a preflight's missing blob hashes back to the rows that promise
    * them (#741) so locally available originals re-queue and upload. */
   readonly claimsForContentHashes?: ((hashes: readonly string[]) => readonly OrdinaryRemoteClaim[]) | undefined;
-  readonly hasLocalOriginal?: ((contentHash: string) => boolean) | undefined;
+  readonly hasLocalOriginal?: ((contentHash: string, photoId?: string) => boolean) | undefined;
   /** ADR-0033 §2: removes the provider copies of rows excluded from backup,
    * called only once the remote's latest generation records the exclusion. */
   readonly purgeCleanup?:
@@ -683,7 +683,7 @@ export class BackupEngine {
         remotePath,
         () => {
           requireCustody();
-          return this.deps.encryptedStream(item.contentHash);
+          return this.deps.encryptedStream(item.contentHash, item.id);
         },
         signal,
       );
@@ -691,7 +691,7 @@ export class BackupEngine {
       // Verify-after-upload (#106, ADR-0007): "backed up" is never a lie.
       // The LOCAL ciphertext hash is the truth the remote must match
       // before the row may go synced.
-      const local = await this.hashLocalCiphertext(item.contentHash);
+      const local = await this.hashLocalCiphertext(item.contentHash, item.id);
       requireCustody();
       const remote = await this.deps.provider.verify(remotePath, signal);
       requireCustody();
@@ -782,8 +782,8 @@ export class BackupEngine {
     }
   }
 
-  private async hashLocalCiphertext(contentHash: string): Promise<{ sha256: string; bytes: number }> {
-    return this.hashStream(this.deps.encryptedStream(contentHash));
+  private async hashLocalCiphertext(contentHash: string, photoId?: string): Promise<{ sha256: string; bytes: number }> {
+    return this.hashStream(this.deps.encryptedStream(contentHash, photoId));
   }
 
   private encryptedSidecar(sidecar: SidecarBackupObject): Readable {

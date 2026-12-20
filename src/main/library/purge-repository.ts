@@ -5,6 +5,7 @@ import type { PurgeDeps } from './purge-service.js';
 
 export function createPurgeRepository(repo: PhotosRepository, sidecars?: SidecarRepository): PurgeDeps['repo'] {
   return {
+    scopedOriginalRef: (id) => repo.scopedOriginalRef(id),
     getDeleted: (id) => repo.getDeleted(id),
     getAny: (id) => repo.get(id),
     purgeRow: (id) => repo.purgeRow(id),

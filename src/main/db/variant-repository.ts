@@ -65,6 +65,7 @@ export class VariantRepository {
       `SELECT p.*, l.status AS sync_state, l.coverage AS coverage, ${PHOTO_KEY_PRESENT_SQL} AS key_present, ${PHOTO_MISSING_KEY_SQL} AS missing_key_id, p.imported_at AS sort_key
          FROM ordinary_visible_photos p LEFT JOIN sync_ledger l ON l.photo_id = p.id LEFT JOIN keys k ON k.id = p.key_id
         WHERE p.content_hash = @contentHash AND p.deleted_at IS NULL
+        AND NOT EXISTS (SELECT 1 FROM scoped_metadata s WHERE s.kind = 'item' AND s.object_id = p.id)
         ORDER BY p.imported_at, p.id`,
       { contentHash },
     );

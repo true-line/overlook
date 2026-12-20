@@ -22,7 +22,8 @@ export interface ProviderSwitchGuardDeps {
   readonly target: { readonly providerId: string; readonly provider: StorageProvider };
   readonly ordinaryClaims: () => readonly OrdinarySwitchClaim[];
   readonly protectedClaims: () => readonly ProtectedRemoteObject[];
-  readonly hasLocalOriginal: (contentHash: string) => boolean;
+  readonly remoteRef?: ((photoId: string) => string | undefined) | undefined;
+  readonly hasLocalOriginal: (contentHash: string, photoId?: string) => boolean;
   readonly hasLocalProtected: (albumId: string, blobRef: string, kind: ProtectedRemoteObject['kind']) => boolean;
   readonly ledger: {
     readonly isDirty: (photoId: string) => boolean;
@@ -82,8 +83,8 @@ export async function guardProviderSwitch(deps: ProviderSwitchGuardDeps): Promis
   const requeueOrdinary: OrdinarySwitchClaim[] = [];
   const healOrdinary: OrdinarySwitchClaim[] = [];
   for (const claim of ordinary) {
-    const path = blobPath(claim.contentHash);
-    const local = deps.hasLocalOriginal(claim.contentHash);
+    const path = blobPath(deps.remoteRef?.(claim.id) ?? claim.contentHash);
+    const local = deps.hasLocalOriginal(claim.contentHash, claim.id);
     if (local) {
       // 'error' rows with a local original are the ordinary retry path's
       // work (dirty upload), not the guard's.

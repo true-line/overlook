@@ -112,9 +112,9 @@ export interface OffloadDeps {
   };
   readonly ledgerDirty: (photoId: string) => boolean;
   readonly blobs: {
-    readonly deleteOriginal: (contentHash: string) => Promise<void>;
-    readonly hasOriginal: (contentHash: string) => boolean;
-    readonly encryptedStream: (contentHash: string) => Readable;
+    readonly deleteOriginal: (contentHash: string, photoId?: string) => Promise<void>;
+    readonly hasOriginal: (contentHash: string, photoId?: string) => boolean;
+    readonly encryptedStream: (contentHash: string, photoId?: string) => Readable;
     /** Atomic restore of raw ciphertext; must verify before publishing. */
     readonly restoreOriginal: (contentHash: string, ciphertext: Readable, photoId: string) => Promise<void>;
   };
@@ -201,7 +201,7 @@ export class OffloadService {
       // local bytes. A crash can leave a harmless extra local copy, never an
       // unbound cloud-only row that startup repair cannot recover.
       try {
-        await this.deps.blobs.deleteOriginal(photo.contentHash);
+        await this.deps.blobs.deleteOriginal(photo.contentHash, photoId);
       } catch (error) {
         try {
           this.deps.ledger.setStatus(photoId, 'synced');
@@ -256,10 +256,10 @@ export class OffloadService {
     const reason = status === undefined ? 'missing-photo' : statusReason[status];
     if (reason !== undefined) return { photoId, bytes: photo.bytes, eligible: false, reason };
     if (this.deps.ledgerDirty(photoId)) return { photoId, bytes: photo.bytes, eligible: false, reason: 'dirty' };
-    if (!this.deps.blobs.hasOriginal(photo.contentHash)) {
+    if (!this.deps.blobs.hasOriginal(photo.contentHash, photoId)) {
       return { photoId, bytes: photo.bytes, eligible: false, reason: 'missing-original' };
     }
-    if (this.deps.repo.countByContentHash(photo.contentHash) > 1) {
+    if (this.deps.remoteRef?.(photoId) === undefined && this.deps.repo.countByContentHash(photo.contentHash) > 1) {
       return { photoId, bytes: photo.bytes, eligible: false, reason: 'shared-original' };
     }
     if (providerState === 'not-connected') {
@@ -285,7 +285,7 @@ export class OffloadService {
   private async verifyActiveRemote(photoId: string, contentHash: string): Promise<OffloadSkipReason | null> {
     let local: { readonly sha256: string; readonly bytes: number };
     try {
-      local = await this.hashLocalCiphertext(contentHash);
+      local = await this.hashLocalCiphertext(contentHash, photoId);
     } catch (error) {
       this.deps.audit(`OFFLOAD-VERIFY-FAIL photo=${photoId} side=local reason=${error instanceof Error ? error.message : String(error)}`);
       return 'missing-original';
@@ -315,10 +315,10 @@ export class OffloadService {
     }
   }
 
-  private async hashLocalCiphertext(contentHash: string): Promise<{ sha256: string; bytes: number }> {
+  private async hashLocalCiphertext(contentHash: string, photoId?: string): Promise<{ sha256: string; bytes: number }> {
     const hasher = createHash('sha256');
     let bytes = 0;
-    const stream = this.deps.blobs.encryptedStream(contentHash);
+    const stream = this.deps.blobs.encryptedStream(contentHash, photoId);
     stream.on('data', (chunk: Buffer) => {
       bytes += chunk.length;
     });
@@ -359,7 +359,7 @@ export class OffloadService {
       }
       throw new RehydrateError('custody is unavailable', 'custody-unavailable');
     }
-    if (!this.deps.blobs.hasOriginal(photo.contentHash)) {
+    if (!this.deps.blobs.hasOriginal(photo.contentHash, photoId)) {
       let ciphertext: Readable;
       try {
         ciphertext = await custody.provider.getStream(blobPath(ref ?? photo.contentHash));

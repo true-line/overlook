@@ -342,6 +342,7 @@ export class PhotosRepository {
       this.db,
       `${SELECT}
        WHERE p.deleted_at IS NULL
+         AND NOT EXISTS (SELECT 1 FROM scoped_metadata s WHERE s.kind = 'item' AND s.object_id = p.id)
          AND ((@photoIds IS NOT NULL AND p.file_kind IN ('jpeg', 'png', 'raw', 'heic', 'gif', 'webp')
            AND p.id IN (SELECT value FROM json_each(@photoIds))) OR
            (@photoIds IS NULL AND (EXISTS (SELECT 1 FROM photo_edit_bake_debt d WHERE d.photo_id = p.id) OR p.preview_repair_pending = 1 OR
@@ -488,8 +489,11 @@ export class PhotosRepository {
    *  filter — re-importing them is still "not new". */
   hasContentHash(contentHash: string): boolean {
     return (
-      queryGet<{ one: number }>(this.db, 'SELECT 1 AS one FROM ordinary_visible_photos WHERE content_hash = ? LIMIT 1', contentHash) !==
-      undefined
+      queryGet<{ one: number }>(
+        this.db,
+        'SELECT 1 AS one FROM main.ordinary_visible_photos WHERE content_hash = ? LIMIT 1',
+        contentHash,
+      ) !== undefined
     );
   }
 

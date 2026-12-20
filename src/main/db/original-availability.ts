@@ -44,7 +44,22 @@ export class OriginalAvailabilityRepository {
 
   /** Call only after authenticated, content-address-verified publication. A file
    * existing, or a preview decoding, is not evidence that the original returned. */
-  verifiedRestored(contentHash: string): readonly string[] {
+  verifiedRestored(contentHash: string, photoId?: string): readonly string[] {
+    if (photoId !== undefined) {
+      const scope = queryGet<{ ref: string }>(
+        this.db,
+        "SELECT blob_ref AS ref FROM scoped_metadata WHERE kind = 'item' AND object_id = ?",
+        photoId,
+      );
+      if (scope !== undefined)
+        return queryAll<{ id: string }>(
+          this.db,
+          `UPDATE photos SET original_failure = NULL, local_custody_failure = NULL, local_custody_fingerprint = NULL,
+         local_custody_verified_at = NULL WHERE id = @id AND content_hash = @ref
+         AND (original_failure IS NOT NULL OR local_custody_failure IS NOT NULL) RETURNING id`,
+          { id: photoId, ref: scope.ref },
+        ).map((row) => row.id);
+    }
     return queryAll<{ id: string }>(
       this.db,
       `UPDATE photos SET original_failure = NULL, local_custody_failure = NULL, local_custody_fingerprint = NULL,
@@ -132,10 +147,10 @@ export function createIntegrityAvailabilityNotifications(
 export function createOriginalRecoveryNotification(
   db: BetterSqlite3.Database,
   changed: (event: { photoIds: string[]; membership: 'library' }) => void,
-): (contentHash: string) => void {
+): (contentHash: string, photoId?: string) => void {
   const availability = new OriginalAvailabilityRepository(db);
-  return (hash) => {
-    const photoIds = availability.verifiedRestored(hash);
+  return (hash, id) => {
+    const photoIds = availability.verifiedRestored(hash, id);
     if (photoIds.length > 0) changed({ photoIds: [...photoIds], membership: 'library' });
   };
 }

@@ -489,7 +489,7 @@ function getBackupEngine(): BackupEngine {
       provider,
       ledger,
       dirtyPhotos: () => repo.dirtyPhotos(),
-      encryptedStream: (hash) => parts.blobStore.getEncryptedStream(hash),
+      encryptedStream: (hash, id) => parts.blobStore.getEncryptedStream(hash, id),
       sealManifest: (json) => sealManifestJson(json, parts.keyStore.currentKey()),
       sealRecoveryBootstrap: createRecoveryBootstrapSealer(parts.keyStore, () => getProviderRuntime().libraryId()),
       libraryId: () => getProviderRuntime().libraryId(),
@@ -543,7 +543,7 @@ function getBackupEngine(): BackupEngine {
     coverageService = createCoverageService(parts.db, getProviderRuntime, {
       ledger,
       restoreOriginals: (photoIds) => custody.offload.restoreOriginals(photoIds),
-      hasLocalOriginal: (hash) => parts.blobStore.hasOriginal(hash),
+      hasLocalOriginal: (hash, id) => parts.blobStore.hasOriginal(hash, id),
       remoteProvider: custodyRouting.remoteProvider,
       oweManifest: () => backupEngine?.oweManifest(),
       runBackup: () => getBackupEngine().run(),

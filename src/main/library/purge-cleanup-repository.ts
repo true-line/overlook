@@ -119,7 +119,7 @@ export class PurgeCleanupRepository {
     const row = queryGet<ExclusionClaim>(
       this.db,
       `SELECT p.content_hash AS contentHash, l.coverage, l.status, l.dirty, l.custody_authority_id AS authorityId
-      FROM ordinary_visible_photos p JOIN sync_ledger l ON l.photo_id = p.id WHERE p.id = ?`,
+      FROM main.ordinary_visible_photos p JOIN sync_ledger l ON l.photo_id = p.id WHERE p.id = ?`,
       photoId,
     );
     if (row?.coverage !== 'excluding') throw new Error('pending exclusion changed before purge');

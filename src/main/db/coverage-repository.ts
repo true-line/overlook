@@ -31,8 +31,9 @@ interface RawRow {
   local_custody_failure: LocalCustodyFailure | null;
 }
 
-const COLUMNS = `p.id, p.content_hash, p.bytes, p.file_name, l.status, l.dirty, l.coverage, p.deleted_at, p.local_custody_failure
-     FROM ordinary_visible_photos p JOIN sync_ledger l ON l.photo_id = p.id`;
+const COLUMNS = `p.id, coalesce(s.blob_ref, p.content_hash) AS content_hash, p.bytes, p.file_name, l.status, l.dirty, l.coverage, p.deleted_at, p.local_custody_failure
+     FROM ordinary_visible_photos p JOIN sync_ledger l ON l.photo_id = p.id
+     LEFT JOIN scoped_metadata s ON s.kind = 'item' AND s.object_id = p.id`;
 
 function toRow(row: RawRow): CoverageRow {
   return {

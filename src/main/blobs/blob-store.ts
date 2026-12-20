@@ -11,6 +11,7 @@ import { MAX_ENVELOPE_HEADER_BYTES, parseEnvelopeHeader, type EnvelopeReference 
 import { syncDirectoryEntry, syncFileData } from '../filesystem/durability.js';
 import type { EnvelopeKey, KeyResolver } from '../crypto/envelope.js';
 import { inspectLocalOriginal, type LocalOriginalInspection } from './local-original-inspection.js';
+import { ScopedOriginalStore } from './scoped-original-store.js';
 import { storedEnvelopeSchema, type StoredEnvelope } from './stored-envelope.js';
 
 // Content-addressed encrypted blob store per ADR-0005 (#70). Plaintext never
@@ -429,9 +430,9 @@ export class BlobStore {
     return existsSync(this.originalPathForPhoto(contentHash, photoId));
   }
 
-  inspectOriginal(contentHash: string): Promise<LocalOriginalInspection> {
+  inspectOriginal(contentHash: string, photoId?: string): Promise<LocalOriginalInspection> {
     assertHash(contentHash);
-    return inspectLocalOriginal(this.originalPath(contentHash));
+    return inspectLocalOriginal(this.originalPathForPhoto(contentHash, photoId));
   }
 
   /** Rehydrate restore (#107): RAW ciphertext lands staged, links into the
@@ -447,6 +448,9 @@ export class BlobStore {
     assertHash(contentHash);
     signal?.throwIfAborted();
     const stagePath = join(this.tmpDir, `restore-${randomBytes(8).toString('hex')}`);
+    const scopedRef = this.scopedRefForPhoto?.(photoId);
+    const finalPath = this.originalPathForPhoto(contentHash, photoId);
+    const current = (): boolean => this.scopedRefForPhoto?.(photoId) === scopedRef;
     try {
       await pipeline(ciphertext, createWriteStream(stagePath, { flags: 'wx' }), { signal });
       // Same durability point as put(): the staged bytes themselves fsync
@@ -456,9 +460,9 @@ export class BlobStore {
       if (!(await this.verifyEnvelopePath(stagePath, contentHash, resolveKey, photoId, signal))) {
         throw new BlobStoreError(`restored blob ${contentHash} failed verification`);
       }
-      const finalPath = this.originalPathForPhoto(contentHash, photoId);
       await mkdir(dirname(finalPath), { recursive: true });
       signal?.throwIfAborted();
+      if (!current()) throw new BlobStoreError('original custody changed during restoration');
       let existed = false;
       try {
         await link(stagePath, finalPath);
@@ -467,6 +471,10 @@ export class BlobStore {
           throw error;
         }
         existed = true;
+      }
+      if (!current()) {
+        if (!existed) await rm(finalPath, { force: true });
+        throw new BlobStoreError('original custody changed during restoration');
       }
       await rm(stagePath, { force: true });
       if (existed && !(await this.verifyOriginal(contentHash, resolveKey, photoId, signal))) {
@@ -610,6 +618,7 @@ export class BlobStore {
   /** Main-owned cleanup for a newly written opaque object without a catalog owner. */
   async deleteScopedOriginal(ref: string): Promise<void> {
     await rm(this.scopedOriginalPath(ref), { force: true });
+    await new ScopedOriginalStore(dirname(this.scopedBlobsDir)).discard(ref);
   }
 
   async deleteThumbs(originalHash: string): Promise<void> {

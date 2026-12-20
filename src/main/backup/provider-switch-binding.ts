@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { scopedBackupOriginals } from '../db/scoped-backup-runtime.js';
 
 import { createBackupAuditLogger } from './backup-audit.js';
 import { createManifestDebtStore } from './manifest-debt.js';
@@ -16,7 +17,7 @@ import type BetterSqlite3 from 'better-sqlite3-multiple-ciphers';
 
 export interface ProviderSwitchGuardParts {
   readonly db: BetterSqlite3.Database;
-  readonly blobStore: { hasOriginal(contentHash: string): boolean };
+  readonly blobStore: { hasOriginal(contentHash: string, photoId?: string): boolean };
   readonly protected: Pick<ProtectedRuntime, 'switchGuardBinding'>;
 }
 
@@ -42,9 +43,10 @@ export function createProviderSwitchGuard(deps: ProviderSwitchBindingDeps): NonN
     const audit = createBackupAuditLogger(path.join(deps.libraryDataDir(), 'backup-audit.log'));
     return guardProviderSwitch({
       target,
+      remoteRef: scopedBackupOriginals(parts.db).blobRef,
       ordinaryClaims: () => providerSwitchClaims(parts.db),
       protectedClaims: protectedGuard.claims,
-      hasLocalOriginal: (hash) => parts.blobStore.hasOriginal(hash),
+      hasLocalOriginal: (hash, id) => parts.blobStore.hasOriginal(hash, id),
       hasLocalProtected: protectedGuard.hasLocal,
       ledger: {
         isDirty: (photoId) => ledger.isDirty(photoId),

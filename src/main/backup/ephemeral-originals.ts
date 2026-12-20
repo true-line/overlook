@@ -42,7 +42,7 @@ export interface EphemeralOriginalDeps {
     ) => { readonly contentHash: string; readonly assetOwnerId?: string | null | undefined; readonly locked?: boolean } | undefined;
   };
   readonly blobs: {
-    readonly hasOriginal: (contentHash: string) => boolean;
+    readonly hasOriginal: (contentHash: string, photoId?: string) => boolean;
     readonly durableStream: (contentHash: string, photoId: string) => Readable;
     readonly hasEphemeral: (contentHash: string) => boolean;
     readonly stageEphemeral: (contentHash: string, ciphertext: Readable, photoId: string, cacheKey: string) => Promise<number>;
@@ -141,7 +141,7 @@ export class EphemeralOriginalService {
     if (photo === undefined) throw new EphemeralOriginalError(`photo ${photoId} does not exist`, 'not-found');
     if (photo.locked === true) throw new EphemeralOriginalError(`photo ${photoId} is locked`, 'not-found');
     if (!this.deps.ledger.requiresRemoteCustody(photoId)) {
-      if (!this.deps.blobs.hasOriginal(photo.contentHash)) {
+      if (!this.deps.blobs.hasOriginal(photo.contentHash, photoId)) {
         throw new EphemeralOriginalError(`photo ${photoId} has no local original`, 'not-found');
       }
       return 'durable';

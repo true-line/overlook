@@ -35,7 +35,7 @@ export function createEphemeralRuntime(options: EphemeralRuntimeOptions): Epheme
     ledger: options.ledger,
     repo: { get: (id) => options.repo.get(id) },
     blobs: {
-      hasOriginal: (hash) => options.blobs.hasOriginal(hash),
+      hasOriginal: (hash, id) => options.blobs.hasOriginal(hash, id),
       durableStream: (hash, photoId) => options.blobs.getStream(hash, options.resolveKey, photoId),
       hasEphemeral: (hash) => options.blobs.hasEphemeralOriginal(hash),
       stageEphemeral: async (hash, ciphertext, photoId, cacheKey) => {
@@ -44,7 +44,7 @@ export function createEphemeralRuntime(options: EphemeralRuntimeOptions): Epheme
       },
       ephemeralStream: (hash, photoId) => options.blobs.getEphemeralStream(hash, options.resolveKey, photoId),
       promoteEphemeral: async (hash, cacheKey, photoId) => {
-        await options.blobs.promoteEphemeralOriginal(hash, cacheKey);
+        await options.blobs.promoteEphemeralOriginal(hash, cacheKey, photoId);
         if (!(await options.blobs.verifyOriginal(hash, options.resolveKey, photoId)))
           throw new Error('promoted original failed verification');
       },

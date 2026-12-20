@@ -37,8 +37,8 @@ export interface BackupIntegrityScrubberDeps {
   readonly items: (page: { readonly afterId: string | null; readonly limit: number }) => readonly BackupIntegrityItem[];
   readonly isAvailable?: ((photoId: string) => boolean) | undefined;
   readonly remoteRef?: ((photoId: string) => string | undefined) | undefined;
-  readonly hasLocal: (contentHash: string) => boolean;
-  readonly encryptedStream: (contentHash: string) => Readable;
+  readonly hasLocal: (contentHash: string, photoId?: string) => boolean;
+  readonly encryptedStream: (contentHash: string, photoId?: string) => Readable;
   readonly verifyRemoteCiphertext: (item: BackupIntegrityItem, ciphertext: Readable) => Promise<boolean>;
   readonly markUnrecoverable: (photoId: string) => void;
   readonly markVerified?: ((photoId: string) => void) | undefined;
@@ -102,7 +102,7 @@ export class BackupIntegrityScrubber {
     for (const item of items) {
       if (!this.isAvailable(item)) continue;
       checked += 1;
-      if (this.deps.hasLocal(item.contentHash)) {
+      if (this.deps.hasLocal(item.contentHash, item.id)) {
         repaired += await this.checkLocalBacked(item);
       } else {
         unrecoverable += await this.checkRemoteOnly(item);
@@ -129,7 +129,7 @@ export class BackupIntegrityScrubber {
     const path = blobPath(ref);
     let local: { readonly sha256: string; readonly bytes: number };
     try {
-      local = await digest(this.deps.encryptedStream(item.contentHash));
+      local = await digest(this.deps.encryptedStream(item.contentHash, item.id));
     } catch (error) {
       if (!this.isAvailable(item)) return 0;
       throw error;
@@ -154,7 +154,7 @@ export class BackupIntegrityScrubber {
     }
 
     try {
-      await this.deps.provider.put(path, this.deps.encryptedStream(item.contentHash));
+      await this.deps.provider.put(path, this.deps.encryptedStream(item.contentHash, item.id));
       if (!this.isAvailable(item)) return 0;
       const repaired = await this.deps.provider.verify(path);
       if (!this.isAvailable(item)) return 0;

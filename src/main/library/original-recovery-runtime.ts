@@ -4,13 +4,13 @@ import type { LibraryParts } from './library-parts.js';
 import { OriginalRecoveryService } from './original-recovery-service.js';
 
 export function createOriginalRecoveryRuntime(
-  parts: LibraryParts,
+  parts: Pick<LibraryParts, 'db' | 'blobStore' | 'blobStoreReady' | 'keyStore'>,
   changed: (photoIds: readonly string[]) => void,
 ): OriginalRecoveryService {
   const repo = new PhotosRepository(parts.db);
   const availability = new OriginalAvailabilityRepository(parts.db);
   return new OriginalRecoveryService({
-    getPhoto: (id) => repo.get(id),
+    getPhoto: (id) => (repo.scopedOriginalRef(id) === undefined ? repo.get(id) : undefined),
     blobs: parts.blobStore,
     ready: parts.blobStoreReady,
     writeKey: () => {

@@ -1,5 +1,6 @@
 import { pipeline as composeStreams } from 'node:stream';
 import { createDecryptStream } from './envelope.js';
+import { keyResolverForId } from './envelope-key-resolver.js';
 import { rename, writeFile } from 'node:fs/promises';
 
 import type BetterSqlite3 from 'better-sqlite3-multiple-ciphers';
@@ -63,7 +64,7 @@ export function createKeyringService(options: KeyringFactoryOptions): LibraryKey
       const photo = photos.get(entry.objectId);
       if (photo === undefined || photo.locked) continue;
       try {
-        const resolver = options.keyStore.resolver();
+        const resolver = keyResolverForId(options.keyStore.resolver(), photo.keyId);
         if (!(await options.blobStore.verifyOriginal(photo.contentHash, resolver, photo.id, signal))) {
           signal.throwIfAborted();
           await restored.materialize(ref, options.blobStore, photo.contentHash, resolver, photo.id, signal);

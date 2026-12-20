@@ -29,7 +29,7 @@ export function reconcileMissing(
   const uploadNow: BackupItemPhoto[] = [];
   let blocked = 0;
   for (const claim of claims) {
-    if (canBackUp(claim) && claim.status === 'synced' && deps.hasLocalOriginal?.(claim.contentHash) === true) {
+    if (canBackUp(claim) && claim.status === 'synced' && deps.hasLocalOriginal?.(claim.contentHash, claim.id) === true) {
       if (!claim.deleted && !deps.ledger.isDirty(claim.id)) deps.ledger.markDirty(claim.id);
       uploadNow.push({ id: claim.id, contentHash: claim.contentHash, bytes: claim.bytes, fileName: claim.fileName, keyId: claim.keyId });
     } else {

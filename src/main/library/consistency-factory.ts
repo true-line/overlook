@@ -33,15 +33,16 @@ export function createConsistencyChecker(deps: ConsistencyFactoryDeps): Consiste
       listThumbHashes: async () => deps.blobStore.listThumbHashes(),
       listSidecarEntries: async () => deps.blobStore.listSidecarEntries(),
       listStaged: async () => deps.blobStore.listStaged(),
-      hasOriginal: (hash) => deps.blobStore.hasOriginal(hash),
-      deleteOriginal: async (hash) => deps.blobStore.deleteOriginal(hash),
+      hasOriginal: (hash, id) => deps.blobStore.hasOriginal(hash, id),
+      deleteOriginal: async (hash, id) => deps.blobStore.deleteOriginal(hash, id),
       deleteThumbs: async (hash) => deps.blobStore.deleteThumbs(hash),
       deleteSidecars: async (photoId) => deps.blobStore.deleteSidecars(photoId),
       removeStaged: async (name) => deps.blobStore.removeStaged(name),
     },
-    remoteHas: async (hash) => {
+    remoteHas: async (hash, id) => {
+      const ref = id === undefined ? hash : (deps.repo.scopedOriginalRef(id) ?? hash);
       try {
-        await deps.provider.verify(`blobs/${hash.slice(0, 2)}/${hash}`);
+        await deps.provider.verify(`blobs/${ref.slice(0, 2)}/${ref}`);
         return true;
       } catch {
         return false;
