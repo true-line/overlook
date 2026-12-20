@@ -16,7 +16,7 @@ function required<T>(value: T | undefined): T {
   assert.ok(value !== undefined);
   return value;
 }
-export async function scopedWorld() {
+export async function scopedWorld(libraryId = 'library') {
   const root = await mkdtemp(join(tmpdir(), 'overlook-scoped-key-return-'));
   const keys = KeyStore.open({
     dataDir: root,
@@ -35,7 +35,7 @@ export async function scopedWorld() {
     db,
     keyStore: keys,
     blobStore: blobs,
-    libraryId: 'library',
+    libraryId,
     scopedRecovery: { dataDir: root, ready },
     harnessEnv: () => undefined,
     invalidate: () => undefined,

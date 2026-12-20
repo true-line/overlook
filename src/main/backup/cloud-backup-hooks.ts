@@ -1,12 +1,12 @@
 import { CloudHeadConflict } from './cloud-publication.js';
 import { StaleCloudReview } from './cloud-reconciler.js';
-import type { BackupManifestV16 } from './backup-manifest.js';
+import type { CloudBackupManifest } from './cloud-manifest.js';
 
 export interface CloudBackupHooks {
   readonly active: () => boolean;
   readonly collect?: (signal?: AbortSignal) => Promise<void>;
   readonly beforeRun: (interactive: boolean, signal?: AbortSignal) => Promise<'ready' | 'conflict'>;
-  readonly publish: (manifest: BackupManifestV16, signal: AbortSignal) => Promise<void>;
+  readonly publish: (manifest: CloudBackupManifest, signal: AbortSignal) => Promise<void>;
 }
 
 /** Collection failure leaves durable debt; it does not undo a committed catalog. */

@@ -1,5 +1,5 @@
 import type BetterSqlite3 from 'better-sqlite3-multiple-ciphers';
-import type { BackupManifestV16 } from './backup-manifest.js';
+import type { CloudBackupManifest } from './cloud-manifest.js';
 import { isExcludedManifestPhoto } from './backup-manifest-coverage.js';
 import { queryAll, queryGet, run, runNamed } from '../db/sql.js';
 import type { SyncStatus } from '../../shared/library/types.js';
@@ -17,7 +17,7 @@ interface LocalPhoto {
  * envelope owner for it. The caller owns the enclosing catalog transaction. */
 export function applyCloudPhotos(options: {
   readonly db: BetterSqlite3.Database;
-  readonly manifest: BackupManifestV16;
+  readonly manifest: CloudBackupManifest;
   readonly hasLocalOriginal: (hash: string) => boolean;
   readonly authorityId: number;
   /** Only produced after authenticated no-replace local materialization. */

@@ -9,13 +9,13 @@ import { CloudReconciler, StaleCloudReview } from './cloud-reconciler.js';
 import type { CloudReview, createCloudSyncStateStore } from './cloud-sync-state.js';
 import type { CloudBundle } from './cloud-sync-format.js';
 import type { CloudObjectStore } from './cloud-object-store.js';
-import type { BackupManifestV16 } from './backup-manifest.js';
+import type { CloudBackupManifest } from './cloud-manifest.js';
 
 export interface CloudRemoteCatalog {
   readonly head: CloudHead;
   readonly bundle: CloudBundle;
   readonly contents: CloudValue;
-  readonly manifest: BackupManifestV16;
+  readonly manifest: CloudBackupManifest;
 }
 type Store = ReturnType<typeof createCloudSyncStateStore>;
 export interface CloudSyncCoordinatorOptions {
@@ -31,7 +31,7 @@ export interface CloudSyncCoordinatorOptions {
   readonly acknowledgeStorage: (objects: CloudBundle['objects']) => void;
   readonly epoch: () => number;
   readonly snapshot: () => CloudValue;
-  readonly emptyManifest: () => BackupManifestV16;
+  readonly emptyManifest: () => CloudBackupManifest;
   readonly legacy: (signal: AbortSignal) => Promise<CloudRemoteCatalog | null>;
   readonly legacyUnchanged: (remote: CloudRemoteCatalog, signal: AbortSignal) => Promise<boolean>;
   readonly receive: (head: CloudHead, bundle: CloudBundle, signal: AbortSignal) => Promise<CloudRemoteCatalog>;
@@ -44,12 +44,12 @@ export interface CloudSyncCoordinatorOptions {
   ) => Promise<{ readonly apply: () => void; readonly committed: () => void }>;
   readonly review: (review: CloudReview, signal: AbortSignal) => Promise<Readonly<Record<string, CloudChoice>> | null>;
   readonly seal: (
-    manifest: BackupManifestV16,
+    manifest: CloudBackupManifest,
     objects: CloudBundle['objects'],
     parent: CloudRemoteCatalog | null,
     signal: AbortSignal,
   ) => Promise<
-    Pick<CloudBundle, 'bootstrap' | 'manifest' | 'objects'> & { readonly contents: CloudValue; readonly compiled: BackupManifestV16 }
+    Pick<CloudBundle, 'bootstrap' | 'manifest' | 'objects'> & { readonly contents: CloudValue; readonly compiled: CloudBackupManifest }
   >;
 }
 
@@ -177,11 +177,11 @@ export class CloudSyncCoordinator {
       this.apply = undefined;
     }
   }
-  async publish(manifest: BackupManifestV16, signal: AbortSignal): Promise<void> {
+  async publish(manifest: CloudBackupManifest, signal: AbortSignal): Promise<void> {
     this.parent = await this.publishVersion(manifest, this.options.objects.snapshot(), this.parent, signal);
   }
   private async publishVersion(
-    manifest: BackupManifestV16,
+    manifest: CloudBackupManifest,
     objects: CloudBundle['objects'],
     parent: CloudRemoteCatalog | null,
     signal: AbortSignal,

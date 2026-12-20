@@ -30,9 +30,9 @@ async function reviewCloudChanges(review: CloudReview, signal: AbortSignal): Pro
   }
   for (const conflict of review.conflicts) {
     signal.throwIfAborted();
-    const protectedRecord = conflict.path[0]?.startsWith('protected') === true;
+    const protectedRecord = conflict.path[0]?.startsWith('protected') === true || conflict.path[0] === 'scopedFamilies';
     const summary = (value: unknown, present: boolean): string =>
-      !present ? '(removed)' : protectedRecord ? '(encrypted protected records)' : JSON.stringify(value).slice(0, 1500);
+      !present ? '(removed)' : protectedRecord ? '(encrypted records; choose the complete version)' : JSON.stringify(value).slice(0, 1500);
     const result = await raceWithAbort(
       dialog.showMessageBox({
         type: 'question',

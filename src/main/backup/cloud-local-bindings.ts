@@ -26,7 +26,7 @@ export function cloudLocalIdentity(
           )
       : queryGet<{ ownerId: string; keyRef: string; keyVersion: number }>(
           db,
-          `SELECT coalesce(p.asset_owner_id, p.id) AS ownerId, k.key_ref AS keyRef, k.version AS keyVersion FROM ordinary_visible_photos p
+          `SELECT coalesce(p.asset_owner_id, p.id) AS ownerId, k.key_ref AS keyRef, k.version AS keyVersion FROM main.ordinary_visible_photos p
        JOIN keys k ON k.id = p.key_id JOIN sync_ledger l ON l.photo_id = p.id
        WHERE p.content_hash = ? AND l.status != 'offloaded' ORDER BY p.id LIMIT 1`,
           original[1],

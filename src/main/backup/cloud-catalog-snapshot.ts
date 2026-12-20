@@ -1,4 +1,5 @@
 import type BetterSqlite3 from 'better-sqlite3-multiple-ciphers';
+import { ScopedMetadataRepository } from '../db/scoped-metadata-repository.js';
 import { activityBackupSnapshot } from '../activity/activity-publication.js';
 import { albumTreeSnapshot } from '../db/album-tree-repository.js';
 import { boardsSnapshot } from '../db/board-repository.js';
@@ -18,12 +19,26 @@ import type { CloudValue } from '../../shared/backup/cloud-sync-merge.js';
 export function snapshotCloudCatalog(db: BetterSqlite3.Database, libraryId: string): CloudValue {
   return db.transaction(() => {
     const repo = new PhotosRepository(db);
-    const base = repo.manifestSnapshot();
+    const scoped = new ScopedMetadataRepository(db).backupRows();
+    const base = scoped.length === 0 ? repo.manifestSnapshot() : repo.scopedManifestSnapshot();
     const ids = new Set(base.photos.map((photo) => photo.id));
     const included = new Set(base.photos.filter((photo) => !('coverage' in photo)).map((photo) => photo.id));
     return projectCloudCatalog({
       ...base,
-      schema: 16,
+      schema: scoped.length === 0 ? 16 : 17,
+      ...(scoped.length === 0
+        ? {}
+        : {
+            scopedMetadata: scoped.map((entry) => ({
+              kind: entry.kind,
+              objectId: entry.objectId,
+              keyId: entry.keyId,
+              blobRef: entry.blobRef,
+              spaceId: entry.spaceId,
+              sealedMetadata: entry.sealed.toString('base64'),
+              ciphertext: null,
+            })),
+          }),
       libraryId,
       generatedAt: new Date().toISOString(),
       coverage: coverageTotals(base.photos),

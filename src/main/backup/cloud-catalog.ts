@@ -1,11 +1,9 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import {
-  backupManifestV16Schema,
-  protectedBackupObjectV3Schema,
-  protectedBackupPhotoV3Schema,
-  type BackupManifestV16,
-} from './backup-manifest.js';
+import { backupManifestV16Schema, protectedBackupObjectV3Schema, protectedBackupPhotoV3Schema } from './backup-manifest.js';
+import type { BackupManifestV16 } from './backup-manifest.js';
+import type { CloudBackupManifest } from './cloud-manifest.js';
+import { backupScopedMetadataSchema, scopedManifestSchema, type BackupScopedMetadata } from './backup-manifest-scoped.js';
 import { backupManifestAlbumV2Schema, backupManifestPhotoV13Schema } from './backup-manifest-photo.js';
 import { backupManifestSidecarV16Schema } from './backup-manifest-sidecars.js';
 import { backupManifestKeyringEntryV15Schema } from './backup-manifest-keyring.js';
@@ -20,6 +18,10 @@ const photoSchema = backupManifestPhotoV13Schema
   .extend({ coverage: z.literal('excluded').optional(), encryptionDomain: z.string().min(1) });
 const sidecarSchema = backupManifestSidecarV16Schema
   .omit({ keyId: true, blobPath: true, ciphertext: true })
+  .extend({ keyRef: z.string().regex(/^[a-f0-9]{32}$/u), version: z.number().int().positive() });
+const scopedMetadataSchema = z
+  .strictObject(backupScopedMetadataSchema.shape)
+  .omit({ keyId: true, ciphertext: true })
   .extend({ keyRef: z.string().regex(/^[a-f0-9]{32}$/u), version: z.number().int().positive() });
 export const cloudCatalogSchema = z
   .strictObject(backupManifestV16Schema.shape)
@@ -36,6 +38,7 @@ export const cloudCatalogSchema = z
     editRevisions: true,
   })
   .extend({
+    scopedMetadata: z.array(scopedMetadataSchema).optional(),
     photos: z.array(photoSchema),
     sidecars: z.array(sidecarSchema),
     protectedPhotos: z.array(
@@ -55,7 +58,8 @@ export type CloudCatalog = z.output<typeof cloudCatalogSchema>;
 /** Compare user facts, not local handles, counters, preview addresses, or
  * a different device's offload state. Stable references identify keys. */
 export function projectCloudCatalog(
-  manifest: Omit<BackupManifestV16, 'sidecars'> & {
+  manifest: Omit<CloudBackupManifest, 'sidecars'> & {
+    readonly scopedMetadata?: readonly BackupScopedMetadata[];
     readonly sidecars: readonly Omit<BackupManifestV16['sidecars'][number], 'blobPath' | 'ciphertext'>[];
   },
 ): CloudValue {
@@ -64,6 +68,18 @@ export function projectCloudCatalog(
   return cloudValueSchema.parse(
     cloudCatalogSchema.strip().parse({
       ...manifest,
+      ...(manifest.scopedMetadata === undefined
+        ? {}
+        : {
+            scopedMetadata: [...manifest.scopedMetadata]
+              .sort((a, b) => a.kind.localeCompare(b.kind) || a.objectId.localeCompare(b.objectId))
+              .map((entry) => {
+                const key = keys.get(entry.keyId);
+                if (key === undefined || key.kind !== entry.kind) throw new Error('Cloud scoped metadata key is missing.');
+                const { keyId: _keyId, ciphertext: _ciphertext, ...sealed } = entry;
+                return { ...sealed, keyRef: key.keyRef, version: key.version };
+              }),
+          }),
       protectedAlbums: byId(manifest.protectedAlbums),
       protectedPhotos: byId(manifest.protectedPhotos).map((photo) => ({
         ...photo,
@@ -111,17 +127,21 @@ export function projectCloudCatalog(
 /** Compile actual envelope owner/key from verified immutable bindings. All
  * variants of one original name the same physical ciphertext. */
 export function materializeCloudCatalog(
-  value: CloudValue,
+  value: CloudValue | CloudCatalog,
   options: {
-    readonly template: Pick<BackupManifestV16, 'databaseSchema' | 'keyring' | 'photos'>;
+    readonly template: Pick<CloudBackupManifest, 'databaseSchema' | 'keyring' | 'photos'>;
     readonly objects: CloudBundle['objects'];
     readonly generatedAt: string;
     /** Apply may preserve an existing local original before it is uploaded. */
     readonly localApply?: boolean;
+    readonly localScopedCiphertexts?: ReadonlyMap<string, { readonly sha256: string; readonly bytes: number }>;
     readonly localSidecars?: ReadonlyMap<string, { readonly sha256: string; readonly bytes: number }>;
   },
-): BackupManifestV16 {
+): CloudBackupManifest {
   const catalog = cloudCatalogSchema.parse(value);
+  const scopedItems = new Map(
+    (catalog.scopedMetadata ?? []).filter((entry) => entry.kind === 'item').map((entry) => [entry.objectId, entry]),
+  );
   const local = new Map(options.template.photos.map((photo) => [photo.id, photo]));
   const keys = new Map(options.template.keyring.map((key) => [`${key.keyRef}:${String(key.version)}`, key]));
   const keyById = new Map(options.template.keyring.map((key) => [key.keyId, key]));
@@ -130,6 +150,7 @@ export function materializeCloudCatalog(
   const photos = catalog.photos.map((photo) => {
     const { encryptionDomain, ...metadata } = photo;
     const original = local.get(photo.id);
+    const scoped = scopedItems.get(photo.id);
     const logical = `blobs/${photo.contentHash.slice(0, 2)}/${photo.contentHash}`;
     const binding = options.objects[logical];
     const localOnly = options.localApply === true && original?.contentHash === photo.contentHash && binding === undefined;
@@ -147,6 +168,9 @@ export function materializeCloudCatalog(
     const actualDomain =
       heldKey?.kind === 'library' ? 'library' : heldKey === undefined ? null : `${heldKey.keyRef}:${String(heldKey.version)}`;
     if (actualDomain !== encryptionDomain) throw new Error('Cloud original key crosses its encryption domain.');
+    if ((heldKey?.kind === 'item') !== (scoped !== undefined)) throw new Error('Cloud item has no sealed metadata binding.');
+    if (scoped !== undefined && (scoped.blobRef !== photo.contentHash || (binding !== undefined && binding.ownerId !== photo.id)))
+      throw new Error('Cloud scoped original identity changed.');
     const derivativeKey =
       original?.contentHash === photo.contentHash && original.derivativeKey !== undefined
         ? original.derivativeKey
@@ -154,8 +178,8 @@ export function materializeCloudCatalog(
     return {
       ...metadata,
       keyId,
-      derivativeKey,
-      assetOwnerId: binding?.ownerId ?? original?.assetOwnerId ?? photo.id,
+      derivativeKey: scoped?.blobRef ?? derivativeKey,
+      assetOwnerId: scoped === undefined ? (binding?.ownerId ?? original?.assetOwnerId ?? photo.id) : null,
       ...(photo.coverage === 'excluded' ? {} : { blobPath: logical }),
     };
   });
@@ -173,7 +197,7 @@ export function materializeCloudCatalog(
       throw new Error('Cloud companion ciphertext identity changed.');
     return { ...metadata, keyId: key.keyId, blobPath, ciphertext: { sha256: binding.sha256, bytes: binding.bytes } };
   });
-  const { editHeads, collectionOrder, ...fields } = catalog;
+  const { editHeads, collectionOrder, scopedMetadata: scopedDocuments, ...fields } = catalog;
   const collectionIds = new Set([...catalog.albums, ...catalog.folders, ...catalog.smartAlbums].map((row) => row.id));
   const ordered = [...new Set(collectionOrder)].filter((id) => collectionIds.has(id));
   const seen = new Set(ordered);
@@ -183,7 +207,7 @@ export function materializeCloudCatalog(
       seen.add(id);
     }
   const positions = new Map(ordered.map((id, position) => [id, position]));
-  return backupManifestV16Schema.parse({
+  const manifest = {
     ...fields,
     schema: 16,
     databaseSchema: options.template.databaseSchema,
@@ -214,5 +238,27 @@ export function materializeCloudCatalog(
     totals: { photos: photos.length, bytes: photos.reduce((sum, photo) => sum + photo.bytes, 0), albums: catalog.albums.length },
     coverage: coverageTotals(photos),
     editRevisions: catalog.editRevisions.map((revision) => ({ ...revision, current: editHeads[revision.photoId] === revision.id })),
+  };
+  if (scopedDocuments === undefined) return backupManifestV16Schema.parse(manifest);
+  const byPhoto = new Map(photos.map((photo) => [photo.id, photo]));
+  const scopedMetadata = scopedDocuments.map((entry) => {
+    const { keyRef, version, ...document } = entry;
+    const key = keys.get(`${keyRef}:${String(version)}`);
+    if (key === undefined || key.kind !== entry.kind) throw new Error('Cloud scoped metadata key was not reconciled.');
+    const photo = byPhoto.get(entry.objectId);
+    const binding = entry.blobRef === null ? undefined : options.objects[`blobs/${entry.blobRef.slice(0, 2)}/${entry.blobRef}`];
+    const claim =
+      binding ?? (options.localApply === true && entry.blobRef !== null ? options.localScopedCiphertexts?.get(entry.blobRef) : undefined);
+    if (entry.kind === 'item' && photo?.coverage !== 'excluded' && claim === undefined)
+      throw new Error('Cloud scoped original has no verified ciphertext claim.');
+    return {
+      ...document,
+      keyId: key.keyId,
+      ciphertext:
+        entry.kind === 'item' && photo?.coverage !== 'excluded' && claim !== undefined
+          ? { sha256: claim.sha256, bytes: claim.bytes }
+          : null,
+    };
   });
+  return scopedManifestSchema(backupManifestV16Schema).parse({ ...manifest, schema: 17, scopedMetadata });
 }
