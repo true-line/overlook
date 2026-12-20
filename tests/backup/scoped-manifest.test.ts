@@ -5,14 +5,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
-import { buildBackupManifestV16 } from '../../src/main/backup/backup-manifest.js';
-import { backupManifestV17Schema } from '../../src/main/backup/backup-manifest-scoped.js';
+import { backupManifestV16Schema, buildBackupManifestV16, parseBackupManifest } from '../../src/main/backup/backup-manifest.js';
+import { scopedManifestSchema } from '../../src/main/backup/backup-manifest-scoped.js';
 import { openLibraryDatabase } from '../../src/main/db/database.js';
 import { KeyringRepository } from '../../src/main/db/keyring-repository.js';
 import { PhotosRepository } from '../../src/main/db/photos-repository.js';
 import { sealScopedMetadata } from '../../src/main/crypto/scoped-metadata.js';
 
 test('scoped manifest keeps metadata sealed and rejects unredacted or unlinked records', async () => {
+  const backupManifestV17Schema = scopedManifestSchema(backupManifestV16Schema);
   const db = openLibraryDatabase({
     path: join(mkdtempSync(join(tmpdir(), 'overlook-scoped-manifest-')), 'library.db'),
     dbKey: randomBytes(32),
@@ -132,5 +133,18 @@ test('scoped manifest keeps metadata sealed and rejects unredacted or unlinked r
     }).success,
     false,
   );
+  const parsed = parseBackupManifest(candidate);
+  assert.equal(parsed.restorable, true);
+  if (!parsed.restorable) throw new Error('scoped manifest is not restorable');
+  const restoredDb = openLibraryDatabase({
+    path: join(mkdtempSync(join(tmpdir(), 'overlook-scoped-restored-')), 'library.db'),
+    dbKey: randomBytes(32),
+  });
+  const restored = new PhotosRepository(restoredDb);
+  restored.restoreManifest(parsed.manifest, []);
+  assert.equal(restored.get('photo')?.locked, true);
+  assert.equal(restored.get('photo')?.fileName, '[locked]');
+  assert.equal(restored.scopedManifestSnapshot().photos[0]?.contentHash, blobRef);
+  restoredDb.close();
   db.close();
 });

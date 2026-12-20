@@ -9,10 +9,10 @@ export const ORDERINGS = {
   name: { expr: 'lower(p.file_name)', dir: 'ASC', cmp: '>' },
   size: { expr: 'p.bytes', dir: 'DESC', cmp: '<' },
 } as const;
-export function select(order: keyof typeof ORDERINGS): string {
+export function select(order: keyof typeof ORDERINGS, raw = false): string {
   return `
   SELECT p.*, l.status AS sync_state, l.coverage AS coverage, ${PHOTO_KEY_PRESENT_SQL} AS key_present, ${PHOTO_MISSING_KEY_SQL} AS missing_key_id, ${ORDERINGS[order].expr} AS sort_key
-  FROM ordinary_visible_photos p
+  FROM ${raw ? 'main.ordinary_visible_photos' : 'ordinary_visible_photos'} p
   LEFT JOIN sync_ledger l ON l.photo_id = p.id
   LEFT JOIN keys k ON k.id = p.key_id
 `;

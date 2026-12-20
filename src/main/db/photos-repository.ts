@@ -813,6 +813,11 @@ export class PhotosRepository {
     return readManifestSnapshot(this.db, toRecord);
   }
 
+  /** Snapshot sealed items as their durable placeholders, never their projection. */
+  scopedManifestSnapshot(): ReturnType<typeof readManifestSnapshot> {
+    return readManifestSnapshot(this.db, toRecord, true);
+  }
+
   /** Rebuilds a fresh catalog from a verified manifest (#288). The staged
    * DB must be empty: merge semantics could retain local-only rows and turn
    * disaster recovery into silent data loss. All restored originals are

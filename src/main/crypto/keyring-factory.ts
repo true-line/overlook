@@ -8,6 +8,7 @@ import { ScopedMetadataService } from './scoped-metadata-service.js';
 import type { KeyStore } from './keystore.js';
 import { pickKeyFileDestination, pickRecoveryKeyPath } from './recovery-key-picker.js';
 import type { BlobStore } from '../blobs/blob-store.js';
+import { ScopedOriginalStore } from '../blobs/scoped-original-store.js';
 import { KeyringRepository } from '../db/keyring-repository.js';
 import { PhotosRepository } from '../db/photos-repository.js';
 import { ScopedMetadataRepository } from '../db/scoped-metadata-repository.js';
@@ -17,6 +18,7 @@ export interface KeyringFactoryOptions {
   readonly libraryId: string;
   readonly keyStore: KeyStore;
   readonly blobStore: BlobStore;
+  readonly scopedRecovery?: { readonly dataDir: string; readonly ready: Promise<void> };
   readonly harnessEnv: (name: string) => string | undefined;
   readonly schedulePreviewRepair: (contentHashes: readonly string[]) => void;
   readonly pendingCountChanged: (count: number) => void;
@@ -37,6 +39,27 @@ export function createKeyringService(options: KeyringFactoryOptions): KeyringSer
   const photos = new PhotosRepository(options.db);
   const scopedRepository = new ScopedMetadataRepository(options.db);
   const scoped = new ScopedMetadataService(options.libraryId, options.keyStore, repo, scopedRepository, options.db, photos);
+  const restored = options.scopedRecovery === undefined ? undefined : new ScopedOriginalStore(options.scopedRecovery.dataDir);
+  const materializeRestored = async (): Promise<readonly string[]> => {
+    if (restored === undefined) return [];
+    await options.scopedRecovery?.ready;
+    const changed: string[] = [];
+    for (const entry of scopedRepository.backupRows()) {
+      if (entry.kind !== 'item' || entry.blobRef === null || !restored.has(entry.blobRef)) continue;
+      const photo = photos.get(entry.objectId);
+      if (photo === undefined || photo.locked) continue;
+      try {
+        const resolver = options.keyStore.resolver();
+        if (!(await options.blobStore.verifyOriginal(photo.contentHash, resolver, photo.id))) {
+          await restored.materialize(entry.blobRef, options.blobStore, photo.contentHash, resolver, photo.id);
+        }
+        if (options.keyStore.hasKey(entry.keyId)) changed.push(photo.id);
+      } catch {
+        // Leave the encrypted object staged for a later key import or retry.
+      }
+    }
+    return changed;
+  };
   const custodyChanged = (photoIds: readonly string[]): void => {
     for (const id of photoIds) options.invalidate(id);
     options.libraryChanged({ photoIds: [...photoIds], membership: 'library' });
@@ -66,7 +89,8 @@ export function createKeyringService(options: KeyringFactoryOptions): KeyringSer
       if (present && scopedRepository.byKey(keyId).length > 0) {
         void scoped
           .refreshKey(keyId)
-          .then(() => {
+          .then(async () => {
+            await materializeRestored();
             const ids = repo.photoIds(keyId);
             if (ids.length > 0) custodyChanged(ids);
           })
@@ -79,8 +103,10 @@ export function createKeyringService(options: KeyringFactoryOptions): KeyringSer
   service.reconcile();
   void scoped
     .refreshAll()
-    .then((photoIds) => {
-      if (photoIds.length > 0) custodyChanged(photoIds);
+    .then(async (photoIds) => {
+      const materialized = await materializeRestored();
+      const changed = [...new Set([...photoIds, ...materialized])];
+      if (changed.length > 0) custodyChanged(changed);
     })
     .catch(() => console.error('[overlook] scoped metadata refresh failed'));
   return service;

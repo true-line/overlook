@@ -107,10 +107,9 @@ const registryRuntime = new LibraryRegistryRuntime({
   lockHolder: (dir) => readLockHolder(dir, instanceId),
 });
 const libraryDataDir = configureSettingsLibrary(() => registryRuntime.dataDir());
-let resetAppearance: () => void;
 
 const instanceId = ulid();
-let libraryParts: LibraryParts | undefined, releasedMaster: Buffer | undefined;
+let resetAppearance: () => void, libraryParts: LibraryParts | undefined, releasedMaster: Buffer | undefined;
 
 function getLibraryService(): LibraryService {
   getRelocationRuntime().requireContentAccess();
@@ -134,6 +133,7 @@ function getLibraryService(): LibraryService {
     const libraryId = getProviderRuntime().libraryId();
     keyringService = createKeyringService({
       ...{ db, keyStore, libraryId, blobStore: store, harnessEnv, libraryChanged: applicationEvents.libraryChanged },
+      scopedRecovery: { dataDir, ready: blobStoreReady },
       invalidate: (id) => [thumbService, fullService].forEach((service) => service?.invalidate(id)),
       pendingCountChanged: (count) => emitPendingCount({ count }),
       schedulePreviewRepair: (hashes) => ensureMaintenanceServices().rawRepair.schedule(hashes),

@@ -37,15 +37,19 @@ export function keyringSnapshot(db: BetterSqlite3.Database): readonly BackupMani
   }));
 }
 
-export function manifestSnapshot(db: BetterSqlite3.Database, toRecord: (row: PhotoRow) => PhotoRecord): ManifestSnapshotWithKeyring {
+export function manifestSnapshot(
+  db: BetterSqlite3.Database,
+  toRecord: (row: PhotoRow) => PhotoRecord,
+  rawScoped = false,
+): ManifestSnapshotWithKeyring {
   return db.transaction(() => {
     // Schema 16 has no sealed scoped documents. Refuse publication rather
     // than serialize the temporary projection under library-key custody.
-    if (queryGet<{ found: number }>(db, 'SELECT 1 AS found FROM scoped_metadata LIMIT 1') !== undefined) {
+    if (!rawScoped && queryGet<{ found: number }>(db, 'SELECT 1 AS found FROM scoped_metadata LIMIT 1') !== undefined) {
       throw new Error('scoped metadata requires a backup manifest that preserves its custody');
     }
     const recoverable = `(p.deleted_at IS NULL OR (p.deleted_at IS NOT NULL AND l.status IN ('synced', 'offloaded')))`;
-    const photos = queryAll<PhotoRow>(db, `${select('date')} WHERE ${recoverable} ORDER BY p.imported_at, p.id`).map(
+    const photos = queryAll<PhotoRow>(db, `${select('date', rawScoped)} WHERE ${recoverable} ORDER BY p.imported_at, p.id`).map(
       (row): BackupManifestPhotoV14 => {
         const {
           previewFailure: _previewFailure,
@@ -171,6 +175,22 @@ export function restoreManifest(
         },
       );
     }
+    if (manifest.schema === 17) {
+      for (const entry of manifest.scopedMetadata) {
+        run(
+          db,
+          `INSERT INTO scoped_metadata(kind, object_id, key_id, blob_ref, sealed, ciphertext_sha256, ciphertext_bytes)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          entry.kind,
+          entry.objectId,
+          entry.keyId,
+          entry.blobRef,
+          Buffer.from(entry.sealedMetadata, 'base64'),
+          entry.ciphertext?.sha256 ?? null,
+          entry.ciphertext?.bytes ?? null,
+        );
+      }
+    }
     for (const photo of manifest.photos) {
       const excluded = isExcludedManifestPhoto(photo);
       const absent = excluded || missingPhotoIds.has(photo.id);
@@ -232,6 +252,13 @@ export function restoreManifest(
         excluded ? 'user' : null,
         excluded ? manifest.generatedAt : null,
       );
+    }
+    if (manifest.schema === 17) {
+      for (const entry of manifest.scopedMetadata) {
+        if (entry.kind === 'item' && entry.spaceId !== null) {
+          run(db, 'INSERT INTO scoped_item_spaces(photo_id, space_id) VALUES (?, ?)', entry.objectId, entry.spaceId);
+        }
+      }
     }
     for (const album of manifest.albums) {
       runNamed(db, `INSERT INTO albums (id, name, created_at, position) VALUES (@id, @name, @createdAt, @position)`, album);

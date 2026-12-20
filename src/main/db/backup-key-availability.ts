@@ -48,15 +48,15 @@ export function lockedDirtySnapshot(db: BetterSqlite3.Database): { photoIds: rea
       JOIN keys k ON k.id = r.key_id WHERE k.material_present = 0
     UNION
     SELECT d.id AS photoId, k.id AS keyId FROM dirty d JOIN photo_sidecars s ON s.photo_id = d.id
-      JOIN keys k ON k.id = s.key_id
+      JOIN keys k ON k.id = s.key_id WHERE k.material_present = 0
     UNION
     SELECT d.id AS photoId, k.id AS keyId FROM dirty d JOIN scoped_metadata s ON s.kind = 'item' AND s.object_id = d.id
-      JOIN keys k ON k.id = s.key_id LEFT JOIN temp.scoped_metadata_cache c ON c.kind = s.kind AND c.object_id = s.object_id
-      WHERE k.material_present = 0 OR c.object_id IS NULL
+      JOIN keys k ON k.id = s.key_id
     UNION
     SELECT d.id AS photoId, k.id AS keyId FROM dirty d JOIN scoped_item_spaces link ON link.photo_id = d.id
       JOIN scoped_metadata s ON s.kind = 'space' AND s.object_id = link.space_id
-      JOIN keys k ON k.id = s.key_id WHERE k.material_present = 0
+      JOIN keys k ON k.id = s.key_id LEFT JOIN temp.scoped_metadata_cache c ON c.kind = s.kind AND c.object_id = s.object_id
+      WHERE k.material_present = 0 OR c.object_id IS NULL
   ) SELECT json_group_array(DISTINCT photoId) AS photoIds, group_concat(DISTINCT keyId) AS keyIds FROM locked`,
   )[0];
   return { photoIds: JSON.parse(row?.photoIds ?? '[]') as string[], keyIds: row?.keyIds?.split(',').map(Number) ?? [] };

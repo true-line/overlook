@@ -11,6 +11,10 @@ import type { KeyResolver } from '../crypto/envelope.js';
 
 const REF = /^[0-9a-f]{64}$/u;
 
+export class ScopedOriginalError extends Error {
+  override readonly name = 'ScopedOriginalError';
+}
+
 /** Durable ciphertext waiting for its item key after recovery. */
 export class ScopedOriginalStore {
   private readonly directory: string;
@@ -38,6 +42,16 @@ export class ScopedOriginalStore {
     return { sha256: hash.digest('hex'), bytes };
   }
 
+  async verify(ref: string, expected: { readonly sha256: string; readonly bytes: number }): Promise<boolean> {
+    if (!this.has(ref)) return false;
+    const actual = await this.digest(ref);
+    return actual.sha256 === expected.sha256 && actual.bytes === expected.bytes;
+  }
+
+  async discard(ref: string): Promise<void> {
+    await rm(this.path(ref), { force: true });
+  }
+
   async restore(ref: string, ciphertext: Readable, expected: { readonly sha256: string; readonly bytes: number }): Promise<void> {
     const destination = this.path(ref);
     if (!REF.test(expected.sha256) || !Number.isSafeInteger(expected.bytes) || expected.bytes < 0)
@@ -49,7 +63,7 @@ export class ScopedOriginalStore {
     const verify = new Transform({
       transform(chunk: Buffer, _encoding, callback) {
         bytes += chunk.length;
-        if (bytes > expected.bytes) return callback(new Error('scoped ciphertext exceeds manifest size'));
+        if (bytes > expected.bytes) return callback(new ScopedOriginalError('scoped ciphertext exceeds manifest size'));
         hash.update(chunk);
         callback(null, chunk);
       },
@@ -57,14 +71,15 @@ export class ScopedOriginalStore {
     try {
       await pipeline(ciphertext, verify, createWriteStream(stage, { flags: 'wx' }));
       await syncFileData(stage);
-      if (hash.digest('hex') !== expected.sha256 || bytes !== expected.bytes) throw new Error('scoped ciphertext failed verification');
+      if (hash.digest('hex') !== expected.sha256 || bytes !== expected.bytes)
+        throw new ScopedOriginalError('scoped ciphertext failed verification');
       try {
         await link(stage, destination);
       } catch (error) {
         if (!(error instanceof Error) || (error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
         const existing = await this.digest(ref);
         if (existing.sha256 !== expected.sha256 || existing.bytes !== expected.bytes)
-          throw new Error('scoped ciphertext conflicts with existing object', { cause: error });
+          throw new ScopedOriginalError('scoped ciphertext conflicts with existing object', { cause: error });
       }
       await rm(stage, { force: true });
       await syncDirectoryEntry(dirname(destination));

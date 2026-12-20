@@ -4,7 +4,7 @@ import type { BackupManifestPhotoV14 } from './backup-manifest-coverage.js';
 import type { BackupManifestKeyringEntryV15 } from './backup-manifest-keyring.js';
 import { sha256Schema } from './backup-manifest-photo.js';
 import { parseEnvelopeHeader } from '../crypto/envelope-header.js';
-import { backupManifestV16Schema, buildBackupManifestV16 } from './backup-manifest.js';
+import type { backupManifestV16Schema } from './backup-manifest.js';
 
 const sealedEnvelope = z.string().refine((value) => {
   if (value.length > 6 * 1024 * 1024) return false;
@@ -33,37 +33,33 @@ export const backupScopedMetadataSchema = z
 export type BackupScopedMetadata = z.output<typeof backupScopedMetadataSchema>;
 
 /** Publication stays on schema 16 until scoped recovery is implemented. */
-export const backupManifestV17Schema = z
-  .strictObject({
-    ...backupManifestV16Schema.shape,
-    schema: z.literal(17),
-    scopedMetadata: z.array(backupScopedMetadataSchema).readonly(),
-  })
-  .superRefine((manifest, context) => {
-    const { scopedMetadata: _scoped, ...previous } = manifest;
-    const parsed = backupManifestV16Schema.safeParse({ ...previous, schema: 16 });
-    if (!parsed.success)
-      context.addIssue({ code: 'custom', message: `schema-16 records are inconsistent: ${z.prettifyError(parsed.error)}` });
-    checkScopedMetadataLinks(manifest, context);
-    const ids = new Set(manifest.scopedMetadata.filter((entry) => entry.kind === 'item').map((entry) => entry.objectId));
-    if (
-      manifest.albums.some((album) => album.photoIds.some((id) => ids.has(id))) ||
-      manifest.sidecars.some((sidecar) => ids.has(sidecar.photoId)) ||
-      manifest.editRevisions.some((revision) => ids.has(revision.photoId)) ||
-      manifest.provenance.some((record) => ids.has(record.photoId)) ||
-      manifest.variantFamilies.some((family) => ids.has(family.representativeId)) ||
-      manifest.boards.some((board) => board.placements.some((placement) => ids.has(placement.photoId)))
-    )
-      context.addIssue({ code: 'custom', message: 'scoped item associations must not appear in public manifest fields' });
-  });
-
-export type BackupManifestV17 = z.output<typeof backupManifestV17Schema>;
-
-export function buildBackupManifestV17(
-  input: Parameters<typeof buildBackupManifestV16>[0] & { readonly scopedMetadata: readonly BackupScopedMetadata[] },
-): BackupManifestV17 {
-  return backupManifestV17Schema.parse({ ...buildBackupManifestV16(input), schema: 17, scopedMetadata: input.scopedMetadata });
+export function scopedManifestSchema(previousSchema: typeof backupManifestV16Schema) {
+  return z
+    .strictObject({
+      ...previousSchema.shape,
+      schema: z.literal(17),
+      scopedMetadata: z.array(backupScopedMetadataSchema).readonly(),
+    })
+    .superRefine((manifest, context) => {
+      const { scopedMetadata: _scoped, ...previous } = manifest;
+      const parsed = previousSchema.safeParse({ ...previous, schema: 16 });
+      if (!parsed.success)
+        context.addIssue({ code: 'custom', message: `schema-16 records are inconsistent: ${z.prettifyError(parsed.error)}` });
+      checkScopedMetadataLinks(manifest, context);
+      const ids = new Set(manifest.scopedMetadata.filter((entry) => entry.kind === 'item').map((entry) => entry.objectId));
+      if (
+        manifest.albums.some((album) => album.photoIds.some((id) => ids.has(id))) ||
+        manifest.sidecars.some((sidecar) => ids.has(sidecar.photoId)) ||
+        manifest.editRevisions.some((revision) => ids.has(revision.photoId)) ||
+        manifest.provenance.some((record) => ids.has(record.photoId)) ||
+        manifest.variantFamilies.some((family) => ids.has(family.representativeId)) ||
+        manifest.boards.some((board) => board.placements.some((placement) => ids.has(placement.photoId)))
+      )
+        context.addIssue({ code: 'custom', message: 'scoped item associations must not appear in public manifest fields' });
+    });
 }
+
+export type BackupManifestV17 = z.output<ReturnType<typeof scopedManifestSchema>>;
 
 /** Verify that a public manifest has only placeholder facts for scoped items. */
 export function checkScopedMetadataLinks(
