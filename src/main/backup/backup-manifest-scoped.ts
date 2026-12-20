@@ -74,6 +74,7 @@ export function checkScopedMetadataLinks(
   const photos = new Map(manifest.photos.map((photo) => [photo.id, photo]));
   const entries = new Set<string>();
   const blobRefs = new Set<string>();
+  const ordinaryHashes = new Set(manifest.photos.filter((photo) => keys.get(photo.keyId)?.kind !== 'item').map((photo) => photo.contentHash));
   const spaces = new Set(manifest.scopedMetadata.filter((entry) => entry.kind === 'space').map((entry) => entry.objectId));
   for (const [index, entry] of manifest.scopedMetadata.entries()) {
     const identity = JSON.stringify([entry.kind, entry.objectId]);
@@ -99,6 +100,8 @@ export function checkScopedMetadataLinks(
     if (entry.blobRef !== null) {
       if (blobRefs.has(entry.blobRef))
         context.addIssue({ code: 'custom', path: ['scopedMetadata', index, 'blobRef'], message: 'scoped blob reference is duplicated' });
+      if (ordinaryHashes.has(entry.blobRef))
+        context.addIssue({ code: 'custom', path: ['scopedMetadata', index, 'blobRef'], message: 'scoped blob reference overlaps an ordinary original' });
       blobRefs.add(entry.blobRef);
     }
     if (entry.spaceId !== null && !spaces.has(entry.spaceId)) {

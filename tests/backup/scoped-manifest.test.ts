@@ -147,6 +147,12 @@ test('scoped manifest keeps metadata sealed and rejects unredacted or unlinked r
     ]),
   );
   assert.equal(backupManifestV17Schema.safeParse(candidate).success, true);
+  const ordinary = { ...candidate.photos[0]!, id: 'ordinary', keyId: 1, fileName: 'ordinary.jpg', importSource: 'camera' };
+  const overlapping = { ...candidate, photos: [...candidate.photos, ordinary] };
+  const overlappingResult = backupManifestV17Schema.safeParse(overlapping);
+  assert.equal(overlappingResult.success, false);
+  if (overlappingResult.success) throw new Error('overlapping scoped reference was accepted');
+  assert.ok(overlappingResult.error.issues.some((issue) => issue.message === 'scoped blob reference overlaps an ordinary original'));
   assert.equal(
     backupManifestV17Schema.safeParse({ ...candidate, photos: [{ ...candidate.photos[0], fileName: 'private.jpg' }] }).success,
     false,
