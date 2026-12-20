@@ -12,6 +12,7 @@ import { KeyringRepository } from '../../src/main/db/keyring-repository.js';
 import { ScopedMetadataRepository } from '../../src/main/db/scoped-metadata-repository.js';
 import { PhotosRepository } from '../../src/main/db/photos-repository.js';
 import { queryGet } from '../../src/main/db/sql.js';
+import { createManifestDebtStore } from '../../src/main/backup/manifest-debt.js';
 import type { PhotoInsert } from '../../src/shared/library/types.js';
 
 test('scoped documents rebuild only while custody is available and authenticate imported keys', async () => {
@@ -95,6 +96,14 @@ test('scoped documents rebuild only while custody is available and authenticate 
     [photo.id],
   );
   await service.put('item', 'photo', key.id, document);
+  const debt = createManifestDebtStore(db);
+  debt.save(false);
+  await service.put('item', 'photo', key.id, document);
+  assert.equal(debt.load(), true);
+  await assert.rejects(
+    service.put('item', 'photo', key.id, { ...document, contentHash: 'b'.repeat(64) }),
+    /changing a scoped original requires a separate custody operation/u,
+  );
   assert.equal(keys.usage(key.id).metadata, 2);
   assert.deepEqual(keys.photoIds(key.id), [photo.id]);
   assert.equal(keys.standaloneMetadataCount(key.id), 1);

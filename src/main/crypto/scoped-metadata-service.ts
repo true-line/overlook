@@ -9,6 +9,7 @@ import type { KeyResolver } from './envelope.js';
 import type { KeyringRepository } from '../db/keyring-repository.js';
 import type { ScopedMetadataKind, ScopedMetadataRepository, ScopedMetadataRow } from '../db/scoped-metadata-repository.js';
 import type { PhotosRepository } from '../db/photos-repository.js';
+import { createManifestDebtStore } from '../backup/manifest-debt.js';
 
 const nullableText = z.string().nullable();
 const itemProjectionSchema = z.object({
@@ -73,16 +74,30 @@ export class ScopedMetadataService {
     const entry = this.keys.get(keyId);
     const key = this.store.migrationKey(keyId);
     if (entry?.kind !== kind || !entry.present || key === undefined) throw new Error('scoped metadata key is unavailable for writing');
+    const previous = this.metadata.get(kind, objectId);
+    if (previous !== undefined && kind === 'item') {
+      const old = await openScopedMetadata(this.store.resolver(), { libraryId: this.libraryId, kind, objectId }, previous.sealed);
+      if (itemProjectionSchema.parse(old).contentHash !== itemProjectionSchema.parse(document).contentHash) {
+        throw new Error('changing a scoped original requires a separate custody operation');
+      }
+    }
     const sealed = await sealScopedMetadata(key, { libraryId: this.libraryId, kind, objectId }, document);
     // A key can be removed during the asynchronous seal. Do not publish work
     // made under revoked custody, even if the same identity was reimported.
     if (this.store.migrationKey(keyId)?.key !== key.key || this.keys.get(keyId)?.present !== true) {
       throw new Error('scoped metadata key changed while sealing');
     }
-    const blobRef = this.metadata.get(kind, objectId)?.blobRef ?? (kind === 'item' ? randomBytes(32).toString('hex') : null);
+    const current = this.metadata.get(kind, objectId);
+    if ((previous === undefined) !== (current === undefined) || (previous !== undefined && current !== undefined && !previous.sealed.equals(current.sealed))) {
+      throw new Error('scoped metadata changed while sealing');
+    }
+    const blobRef = previous?.blobRef ?? (kind === 'item' ? randomBytes(32).toString('hex') : null);
     const row = { kind, objectId, keyId, blobRef, sealed };
-    this.metadata.put(row);
-    this.metadata.project(row, projection);
+    this.db.transaction(() => {
+      this.metadata.put(row);
+      this.metadata.project(row, projection);
+      createManifestDebtStore(this.db).save(true);
+    })();
   }
 
   /** New scoped items never pass their plaintext metadata through photos or FTS. */
@@ -128,6 +143,7 @@ export class ScopedMetadataService {
       this.photos.insert(placeholder);
       if (spaceId !== undefined) this.metadata.assignSpace(photo.id, spaceId);
       this.metadata.project(row, projection);
+      createManifestDebtStore(this.db).save(true);
     })();
   }
 
