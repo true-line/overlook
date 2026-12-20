@@ -2,6 +2,7 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { expect, fireEvent, fn, userEvent, waitFor, within } from 'storybook/test';
+import { waitForImageOverflow } from '../../../../.storybook/wait-for-image-overflow';
 
 import landscapePhoto from '../../../../tests/fixtures/photos/summer-landscape.jpg';
 import portraitPhoto from '../../../../tests/fixtures/photos/street-city.jpg';
@@ -423,17 +424,7 @@ export const KeyboardPanWhenZoomed: Story = {
     const image = canvas.getByRole('img', { name: PHOTO.fileName });
     await userEvent.click(canvas.getByRole('button', { name: /^Fit image, currently/u }));
     await userEvent.keyboard('+');
-    // #1337: zoom mode can commit before ResizeObserver sizes the fitted image.
-    await waitFor(() => {
-      expect(viewport).toHaveAttribute('data-mode', 'custom');
-      expect(viewport).toHaveAttribute('data-zoom', '1.250');
-      const frame = viewport.getBoundingClientRect();
-      const rendered = image.getBoundingClientRect();
-      expect(frame.width).toBeGreaterThan(0);
-      expect(frame.height).toBeGreaterThan(0);
-      expect(rendered.width).toBeGreaterThan(frame.width + 1);
-      expect(rendered.height).toBeGreaterThan(frame.height + 1);
-    });
+    await waitForImageOverflow(viewport, image);
 
     await userEvent.keyboard('{ArrowRight}{ArrowDown}');
     await waitFor(() => expect(Number(viewport.dataset['panX'])).toBeLessThan(0));

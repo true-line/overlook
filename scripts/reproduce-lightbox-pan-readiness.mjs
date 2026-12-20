@@ -12,8 +12,8 @@ const { values } = parseArgs({ options: { 'executable-path': { type: 'string' } 
 const repo = resolve(import.meta.dirname, '..');
 const fixture = resolve(repo, 'tests/fixtures/lightbox-pan-readiness');
 const storyPath = resolve(repo, 'src/renderer/src/lightbox/Lightbox.stories.tsx');
-const readinessWait =
-  /    \/\/ #1337: zoom mode can commit before ResizeObserver sizes the fitted image\.\n    await waitFor\(\(\) => \{[\s\S]*?\n    \}\);/gu;
+const readinessWait = 'await waitForImageOverflow(viewport, image);';
+const panKeys = "await userEvent.keyboard('{ArrowRight}{ArrowDown}');";
 const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.ttf': 'font/ttf' };
 
 async function bundle(mutant) {
@@ -24,6 +24,18 @@ async function bundle(mutant) {
     logLevel: 'error',
     define: { 'process.env.NODE_ENV': '"production"' },
     plugins: [
+      {
+        name: 'control-key-dispatch-timing-in-memory',
+        enforce: 'pre',
+        transform(source, id) {
+          if (id.split('?')[0] !== storyPath) return;
+          assert.equal(source.split(panKeys).length, 2, 'expected one pan-key sequence');
+          return source.replace(
+            panKeys,
+            "await userEvent.keyboard('{ArrowRight}{ArrowDown}', { delay: Number(new URLSearchParams(window.location.search).get('keyDelay') ?? '0') });",
+          );
+        },
+      },
       ...(mutant
         ? [
             {
@@ -31,8 +43,8 @@ async function bundle(mutant) {
               enforce: 'pre',
               transform(source, id) {
                 if (id.split('?')[0] !== storyPath) return;
-                assert.equal([...source.matchAll(readinessWait)].length, 1, 'expected one readiness wait to replace');
-                return source.replace(readinessWait, "    await expect(viewport).toHaveAttribute('data-mode', 'custom');");
+                assert.equal(source.split(readinessWait).length, 2, 'expected one readiness wait to replace');
+                return source.replace(readinessWait, "await expect(viewport).toHaveAttribute('data-mode', 'custom');");
               },
             },
           ]
@@ -64,12 +76,12 @@ async function serve(directory) {
   return server;
 }
 
-async function run(browser, directory, fault) {
+async function run(browser, directory, fault, keyDelay = 0) {
   const server = await serve(directory);
   let page;
   try {
     page = await browser.newPage();
-    await page.goto(`http://127.0.0.1:${server.address().port}/`);
+    await page.goto(`http://127.0.0.1:${server.address().port}/?keyDelay=${keyDelay}`);
     await page.waitForFunction('typeof window.runCase === "function"', null, { timeout: 15_000 });
     await page.evaluate(`void window.runCase(${fault}).then(result => { window.reproResult = result; });`);
     await page.waitForFunction('window.reproResult !== undefined', null, { timeout: 15_000 });
@@ -89,30 +101,36 @@ const browser = await chromium.launch({ executablePath: values['executable-path'
 try {
   const normal = await run(browser, current, false);
   assert.equal(normal.ok, true, JSON.stringify(normal));
-  const controlled = await run(browser, current, true);
-  assert.equal(controlled.ok, true, JSON.stringify(controlled));
-  assert.ok(controlled.events.some((event) => event.kind === 'measurement queued'));
-  assert.ok(controlled.events.some((event) => event.kind === 'measurement released'));
-  const arrows = controlled.events.filter((event) => event.key?.startsWith('Arrow'));
-  assert.deepEqual(
-    arrows.map((event) => event.key),
-    ['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp'],
-  );
-  for (const { state } of arrows) {
-    assert.equal(state.zoom, '1.250');
-    assert.ok(state.width > 0 && state.height > 0);
-    assert.ok(state.imageWidth > state.width + 1 && state.imageHeight > state.height + 1);
+  const results = { normal };
+  for (const keyDelay of [0, 150]) {
+    const controlled = await run(browser, current, true, keyDelay);
+    assert.equal(controlled.ok, true, JSON.stringify(controlled));
+    assert.ok(controlled.events.some((event) => event.kind === 'measurement queued'));
+    assert.ok(controlled.events.some((event) => event.kind === 'measurement released'));
+    assert.ok(controlled.events.some((event) => event.kind === 'release scheduled after viewport read'));
+    const arrows = controlled.events.filter((event) => event.key?.startsWith('Arrow'));
+    assert.deepEqual(
+      arrows.map((event) => event.key),
+      ['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp'],
+    );
+    for (const { state } of arrows) {
+      assert.equal(state.zoom, '1.250');
+      assert.ok(state.width > 0 && state.height > 0);
+      assert.ok(state.imageWidth > state.width + 1 && state.imageHeight > state.height + 1);
+    }
+    assert.equal(controlled.state.x, '0.0');
+    assert.equal(controlled.state.y, '0.0');
+    const before = await run(browser, mutant, true, keyDelay);
+    assert.equal(before.ok, false, 'restoring the original mode-only assertion must reproduce the race');
+    assert.match(before.error, /expected 0 to be less than 0/u);
+    const premature = before.events.find((event) => event.key === 'ArrowRight');
+    assert.equal(premature?.state.zoom, '1.250');
+    assert.equal(premature?.state.imageWidth, 0);
+    assert.equal(premature?.state.imageHeight, 0);
+    assert.ok(before.events.some((event) => event.kind === 'release scheduled after ArrowRight'));
+    results[`keyDelay${keyDelay}`] = { controlled, withoutReadinessWait: before };
   }
-  assert.equal(controlled.state.x, '0.0');
-  assert.equal(controlled.state.y, '0.0');
-  const before = await run(browser, mutant, true);
-  assert.equal(before.ok, false, 'restoring the original mode-only assertion must reproduce the race');
-  assert.match(before.error, /expected 0 to be less than 0/u);
-  const premature = before.events.find((event) => event.key === 'ArrowRight');
-  assert.equal(premature?.state.zoom, '1.250');
-  assert.equal(premature?.state.imageWidth, 0);
-  assert.equal(premature?.state.imageHeight, 0);
-  console.log(JSON.stringify({ normal, controlled, withoutReadinessWait: before }, null, 2));
+  console.log(JSON.stringify(results, null, 2));
 } finally {
   await browser.close();
 }

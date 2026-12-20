@@ -20,23 +20,37 @@ const state = () => {
 type Event = { kind: string; key?: string; state: ReturnType<typeof state> };
 
 // Delay only native viewport measurements. The actual story, geometry, styles,
-// focus and keyboard handlers are unchanged. Release after the shared zoom action,
-// independently of whether the story waits for overflow before pressing arrows.
+// focus and keyboard handlers are unchanged. After zoom, release in a microtask
+// following either a viewport geometry read or the first arrow dispatch. The same
+// schedule applies to both stories; no elapsed timer can let a slow mutant pass.
 function delayedMeasurement(events: Event[]): () => void {
   const NativeObserver = window.ResizeObserver;
+  const nativeBounds = Element.prototype.getBoundingClientRect;
   const pending = new Map<ResizeObserver, () => void>();
   let released = false;
-  let timer: number | undefined;
-  const observer = new MutationObserver(() => {
-    if (timer !== undefined || state().mode !== 'custom') return;
-    timer = window.setTimeout(() => {
+  let queued = false;
+  let active = true;
+  const releaseAfter = (trigger: string): void => {
+    if (released || queued || state().mode !== 'custom') return;
+    queued = true;
+    events.push({ kind: `release scheduled after ${trigger}`, state: state() });
+    queueMicrotask(() => {
+      if (!active) return;
       released = true;
       events.push({ kind: 'measurement released', state: state() });
       for (const deliver of pending.values()) deliver();
       pending.clear();
-    }, 100);
-  });
-  observer.observe(document.body, { subtree: true, attributes: true, attributeFilter: ['data-mode'] });
+    });
+  };
+  Element.prototype.getBoundingClientRect = function (): DOMRect {
+    const bounds = nativeBounds.call(this);
+    if (this.getAttribute('data-testid') === 'lightbox-viewport') releaseAfter('viewport read');
+    return bounds;
+  };
+  const afterArrow = (event: KeyboardEvent): void => {
+    if (event.key.startsWith('Arrow')) releaseAfter(event.key);
+  };
+  window.addEventListener('keydown', afterArrow, true);
   window.ResizeObserver = class implements ResizeObserver {
     private readonly native: ResizeObserver;
     constructor(callback: ResizeObserverCallback) {
@@ -65,8 +79,9 @@ function delayedMeasurement(events: Event[]): () => void {
     }
   };
   return () => {
-    window.clearTimeout(timer);
-    observer.disconnect();
+    active = false;
+    window.removeEventListener('keydown', afterArrow, true);
+    Element.prototype.getBoundingClientRect = nativeBounds;
     pending.clear();
     window.ResizeObserver = NativeObserver;
   };

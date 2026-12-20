@@ -307,14 +307,18 @@ node scripts/reproduce-lightbox-pan-readiness.mjs --executable-path=/usr/bin/chr
 ```
 
 It bundles the actual story and preview with production React, first with native
-measurement timing and then with viewport measurements delivered 100 ms after
-the common zoom-mode transition. Only delivery timing varies; measurement values,
-styles, focus, geometry and inputs stay fixed. The delay is fault injection in
-the fixture, not a sleep added to the story. An in-memory negative control
+measurement timing and then with viewport measurements held until a microtask
+after the first post-zoom viewport geometry read or arrow dispatch. The same
+event-controlled schedule applies to the corrected story and negative control;
+it does not depend on an elapsed timer. Both are checked with normal key timing
+and a 150 ms user-event dispatch delay, which exposed the original timer-based
+fixture's false negative during review. Measurement values, styles, focus,
+geometry and key inputs stay fixed. Fault injection lives in the fixture; no
+sleep is added to the story. An in-memory negative control
 restores the original mode-only assertion and must fail with zero pan while
 125% zoom is already committed. The corrected story must pass and show overflow
 at every arrow key, then return both offsets to zero. The script restores its
-observer hooks and closes each browser page and server.
+observer and geometry-read hooks and closes each browser page and server.
 
 This narrow regression is not the full Storybook runner or accessibility lane.
 Use the ordinary hosted complete suite for that qualification; do not dispatch
