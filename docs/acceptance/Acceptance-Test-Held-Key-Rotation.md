@@ -107,3 +107,17 @@ evidence satisfy this plan.
 Hosted E2E/Storybook results belong to the PR's checked head. Mock-provider
 assertions do not claim a live pCloud run. Physical power-loss timing and
 unbounded OS stalls remain manual observations, not automated latency claims.
+
+### Review regressions
+
+- A live foreign `library.lock` leaves an active migration journal and staging
+  untouched. Recovery retains the acquired process lock through activation and
+  fences same-process content reads until reconciliation finishes.
+- Previously backed-up Trash keeps its historical backup time and enters the
+  replacement-ciphertext queue with an honest local/error state. Upload failure
+  retains that debt and the manifest record; retry verifies and republishes it.
+  Never-backed Trash and excluded originals do not enter that queue.
+- Offloaded originals belonging to any affected owner, including companion-only
+  source-key custody, refuse before migration changes bytes or custody authority.
+- A listed sidecar lost before verification is repaired on `not-found`; auth and
+  transport failures propagate without selecting an upload fallback.

@@ -1,5 +1,6 @@
 import { join } from 'node:path';
 import { test, expect, _electron as electron } from '@playwright/test';
+import { REMOVE_CLOUD_COPY_AUTHORIZATION } from '../../src/shared/destructive-actions.js';
 import type { OverlookApi } from '../../src/shared/ipc/api.js';
 import { mkE2eTmpDir } from './support/tmp-dir.js';
 
@@ -21,6 +22,9 @@ test('held-key migration uses real IPC, survives reopening and permits separate 
   try {
     const page = await app.firstWindow();
     await page.getByTestId('virtual-grid').waitFor();
+    await page.evaluate(() =>
+      (globalThis as unknown as { overlook: OverlookApi }).overlook.settings.set({ patch: { autoBackupOnImport: false } }),
+    );
     await page.getByRole('button', { name: 'Settings' }).click();
     await page.getByRole('tab', { name: 'Privacy' }).click();
     await page.getByTestId('keyring-export-2').click();
@@ -42,6 +46,26 @@ test('held-key migration uses real IPC, survives reopening and permits separate 
     await expect(page.getByTestId('keyring-done')).toContainText('KEY #2 imported', { timeout: 30_000 });
     await page.getByTestId('keyring-dialog-done').click();
 
+    // The seed's two source-key rows claim remote copies. Mock is a
+    // mutable provider, so the real preflight must refuse those claims.
+    await page.getByTestId('keyring-migrate-2').click();
+    await expect(page.getByRole('alert')).toContainText('This backup provider cannot preserve the required ciphertext generations');
+    await expect(page.getByTestId('keyring-migration-start')).toHaveCount(0);
+    await page.getByTestId('keyring-migration-close').click();
+    const sourceIds = await page.evaluate(async () => {
+      const { photos } = await (globalThis as unknown as { overlook: OverlookApi }).overlook.library.page({ source: 'all', limit: 20 });
+      return photos.filter((photo) => photo.keyId === 2).map((photo) => photo.id);
+    });
+    expect(sourceIds).toHaveLength(2);
+    // Explicitly choose local-only custody through the production coverage
+    // ceremony; do not spoof immutable-provider support or edit the database.
+    const exclusion = await page.evaluate(
+      ({ ids, authorization }) =>
+        (globalThis as unknown as { overlook: OverlookApi }).overlook.coverage.exclude({ photoIds: ids, authorization }),
+      { ids: sourceIds, authorization: REMOVE_CLOUD_COPY_AUTHORIZATION },
+    );
+    expect(exclusion.failed).toBe(0);
+    expect(exclusion.excluded).toBe(2);
     await page.getByTestId('keyring-migrate-2').click();
     await expect(page.getByRole('dialog', { name: 'Migrate imported key custody' })).toContainText('KEY #2 → KEY #3');
     await page.getByTestId('keyring-migration-start').click();
@@ -68,6 +92,11 @@ test('held-key migration uses real IPC, survives reopening and permits separate 
     );
     expect(pageResult.photos).toHaveLength(4);
     expect(pageResult.photos.filter((photo) => photo.keyId === 2)).toHaveLength(0);
+    expect(
+      pageResult.photos
+        .filter((photo) => sourceIds.includes(photo.id))
+        .every((photo) => photo.keyId === 3 && photo.coverage === 'excluded'),
+    ).toBe(true);
   } finally {
     await app.close();
   }

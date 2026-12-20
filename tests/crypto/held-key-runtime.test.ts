@@ -10,11 +10,19 @@ import { BlobStore } from '../../src/main/blobs/blob-store.js';
 import { HeldKeyJournalStore, type HeldKeyJournal } from '../../src/main/crypto/held-key-journal.js';
 import { recoverHeldKeyMigrations } from '../../src/main/crypto/held-key-startup.js';
 import { heldKeyWorld, expectPresent } from './held-key-test-world.js';
+import { BackupEngine, sidecarBackupDeps } from '../../src/main/backup/backup-engine.js';
+import { MockProvider } from '../../src/main/backup/mock-provider.js';
+import { ProviderError } from '../../src/main/backup/provider.js';
+import { SyncLedger } from '../../src/main/backup/sync-ledger.js';
+import { createBackupClaimDeps } from '../../src/main/db/backup-claims.js';
 import { KeyStore } from '../../src/main/crypto/keystore.js';
 import { KeyringService } from '../../src/main/crypto/keyring-service.js';
 import { registerHeldKeyHandlers } from '../../src/main/crypto/held-key-ipc.js';
 import { channels } from '../../src/shared/ipc/channels.js';
 import { fakeRegistrar, INVALID_REQUEST } from '../ipc/fake-registrar.js';
+import { parseBackupManifest } from '../../src/main/backup/backup-manifest.js';
+import { HeldKeyMigrationRepository } from '../../src/main/db/held-key-migration-repository.js';
+import { HeldKeyEnvelopeMigration } from '../../src/main/crypto/held-key-envelope-migration.js';
 import { HeldKeyRuntime } from '../../src/main/crypto/held-key-runtime.js';
 import { heldKeyAdmission } from '../../src/main/crypto/held-key-admission.js';
 import { openLibraryDatabase } from '../../src/main/db/database.js';
@@ -409,6 +417,139 @@ test('bounded discovery crosses photo pages and migrates a shared original only 
     assert.equal(new KeyringRepository(w.db).usage(w.source.id).photos, 0);
     assert.equal(new PhotosRepository(w.db).get('sibling-064')?.keyId, w.target.id);
     assert.ok(new PhotosRepository(w.db).get('sibling-064')?.deletedAt);
+  } finally {
+    await w.cleanup();
+  }
+});
+
+test('migrated previously backed-up Trash remains recoverable through failed backup and retry; never-backed Trash stays out', async () => {
+  const w = await fixture();
+  try {
+    run(w.db, "UPDATE photos SET deleted_at = '2026-12-20T00:00:00Z' WHERE id = 'variant'");
+    const plan = w.runtime.preflight(w.source.id);
+    w.runtime.start(expectPresent(plan.token));
+    await w.runtime.drain();
+    assert.equal(w.runtime.snapshot().status, 'complete');
+    const photos = new PhotosRepository(w.db);
+    const migrated = expectPresent(photos.get('variant'));
+    photos.insert({ ...migrated, id: 'never-backed-trash', derivativeKey: createHash('sha256').update('never-backed').digest('hex') });
+    run(w.db, "UPDATE photos SET deleted_at = '2026-12-20T00:00:00Z' WHERE id = 'never-backed-trash'");
+    assert.deepEqual(
+      photos.dirtyPhotos().map((photo) => photo.id),
+      ['variant'],
+    );
+    assert.equal(photos.pendingCount(), 1);
+    assert.deepEqual(
+      photos
+        .manifestSnapshot()
+        .photos.map((photo) => photo.id)
+        .sort(),
+      ['owner', 'variant'],
+    );
+    const ledger = new SyncLedger(w.db);
+    const provider = new MockProvider({ rootDir: join(w.dir, 'remote') });
+    const put = provider.put.bind(provider);
+    let fail = true;
+    provider.put = (path, bytes) => {
+      if (fail && path.startsWith('blobs/')) {
+        bytes.destroy();
+        return Promise.reject(new ProviderError('injected failure', 'auth'));
+      }
+      return put(path, bytes);
+    };
+    const deps = {
+      provider,
+      ledger,
+      dirtyPhotos: () => photos.dirtyPhotos(),
+      encryptedStream: (hash: string) => w.blobs.getEncryptedStream(hash),
+      sealManifest: (json: string) => Promise.resolve(Buffer.from(json)),
+      sealRecoveryBootstrap: () => Buffer.from('recovery-bootstrap'),
+      libraryId: () => '01JZZZZZZZZZZZZZZZZZZZZZZZ',
+      manifestSnapshot: () => photos.manifestSnapshot(),
+      ...sidecarBackupDeps(w.db, w.blobs),
+      ...createBackupClaimDeps(w.db, w.blobs),
+      settings: () => ({ throttlePercent: null, wifiOnly: false, autoBackupOnImport: false }),
+      network: () => 'wifi' as const,
+      events: { progress: () => undefined },
+      now: () => Date.now(),
+      sleep: () => Promise.resolve(),
+      pendingCountChanged: () => undefined,
+      pendingCount: () => photos.pendingCount(),
+      syncStateChanged: () => undefined,
+      audit: () => undefined,
+      integrityScrub: () => Promise.resolve({ checked: 0, repaired: 0, unrecoverable: 0, cycleComplete: false }),
+      recoveryGenerationHealthy: () => Promise.resolve(true),
+    };
+    assert.equal((await new BackupEngine(deps).run()).failed, 1);
+    assert.deepEqual(
+      photos.dirtyPhotos().map((photo) => photo.id),
+      ['variant'],
+    );
+    assert.ok(photos.manifestSnapshot().photos.some((photo) => photo.id === 'variant'));
+    fail = false;
+    const result = await new BackupEngine(deps).run();
+    assert.equal(result.uploaded, 1);
+    assert.equal(result.manifestUploaded, true);
+    assert.equal(photos.pendingCount(), 0);
+    assert.equal(ledger.status('variant'), 'synced');
+    assert.ok(photos.get('variant')?.deletedAt);
+    const generations = await provider.list('manifest');
+    const latest = expectPresent(generations.at(-1));
+    const manifest: unknown = JSON.parse((await buffer(await provider.getStream(latest.path))).toString());
+    const parsed = parseBackupManifest(manifest);
+    assert.ok(parsed.restorable);
+    assert.deepEqual(parsed.manifest.photos.map((photo) => photo.id).sort(), ['owner', 'variant']);
+    assert.deepEqual(
+      photos
+        .manifestSnapshot()
+        .photos.map((photo) => photo.id)
+        .sort(),
+      ['owner', 'variant'],
+    );
+    assert.equal(photos.get('owner')?.coverage, 'excluded');
+  } finally {
+    await w.cleanup();
+  }
+});
+
+test('companion-only source custody refuses an offloaded original under another key without changing its ledger or bytes', async () => {
+  const w = await fixture();
+  try {
+    const migrate = new HeldKeyEnvelopeMigration({ ...w.options, catalog: new HeldKeyMigrationRepository(w.db) });
+    for (const object of w.objects.filter((object) => object.kind !== 'sidecar')) await migrate.migrate(object, w.source);
+    run(w.db, 'DELETE FROM retained_photo_keys WHERE key_id = ?', w.source.id);
+    assert.equal(new KeyringRepository(w.db).usage(w.source.id).photos, 0);
+    assert.equal(new KeyringRepository(w.db).usage(w.source.id).sidecars, 2);
+    run(w.db, "UPDATE sync_ledger SET status = 'offloaded' WHERE photo_id = 'variant'");
+    const before = queryGet(w.db, "SELECT * FROM sync_ledger WHERE photo_id = 'variant'");
+    const companion = expectPresent(w.objects.find((object) => object.kind === 'sidecar'));
+    const ciphertext = await readFile(w.blobs.migrationPath(companion));
+    const plan = w.runtime.preflight(w.source.id);
+    assert.equal(plan.allowed, false);
+    assert.equal(plan.reason, 'originals-not-local');
+    assert.equal(plan.token, null);
+    assert.deepEqual(queryGet(w.db, "SELECT * FROM sync_ledger WHERE photo_id = 'variant'"), before);
+    assert.deepEqual(await readFile(w.blobs.migrationPath(companion)), ciphertext);
+  } finally {
+    await w.cleanup();
+  }
+});
+
+test('explicit local-only custody permits migration with a mutable selected provider while retaining exclusion', async () => {
+  const w = await fixture();
+  try {
+    w.provider('mock');
+    assert.equal(w.runtime.preflight(w.source.id).reason, 'provider-versioning');
+    run(w.db, "UPDATE sync_ledger SET coverage = 'excluded', status = 'local', last_backup_at = NULL, dirty = 0");
+    const plan = w.runtime.preflight(w.source.id);
+    assert.equal(plan.allowed, true);
+    w.runtime.start(expectPresent(plan.token));
+    await w.runtime.drain();
+    assert.equal(w.runtime.snapshot().status, 'complete');
+    const photos = new PhotosRepository(w.db);
+    assert.equal(photos.get('owner')?.coverage, 'excluded');
+    assert.equal(photos.get('variant')?.coverage, 'excluded');
+    assert.deepEqual(photos.dirtyPhotos(), []);
   } finally {
     await w.cleanup();
   }

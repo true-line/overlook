@@ -1845,7 +1845,7 @@
     "defaultMessage": "Move these files to this device’s write key. Library work pauses during migration. The imported key stays on this device."
   },
   "keyMigration.offloaded": {
-    "defaultMessage": "Restore this key’s offloaded originals before migrating it."
+    "defaultMessage": "Restore the affected photos’ offloaded originals before migrating."
   },
   "keyMigration.partial": {
     "defaultMessage": "{migrated} files migrated; {failed} files need attention. Try again to resume."

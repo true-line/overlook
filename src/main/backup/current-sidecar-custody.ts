@@ -17,7 +17,14 @@ export async function ensureCurrentSidecar(options: {
   options.admit();
   const local = await options.hash(options.stream());
   options.admit();
-  let remote = (await options.listed()) ? await options.provider.verify(options.path, options.signal) : null;
+  let remote: Awaited<ReturnType<StorageProvider['verify']>> | null = null;
+  if (await options.listed()) {
+    try {
+      remote = await options.provider.verify(options.path, options.signal);
+    } catch (error) {
+      if (!(error instanceof ProviderError && error.kind === 'not-found')) throw error;
+    }
+  }
   options.admit();
   if (remote === null || remote.sha256 !== local.sha256 || remote.bytes !== local.bytes) {
     await options.upload(() => {

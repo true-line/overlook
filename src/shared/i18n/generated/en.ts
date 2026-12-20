@@ -621,7 +621,7 @@ export const en = {
   "keyMigration.domain": "Protected and scoped items require their own custody migration.",
   "keyMigration.io": "Migration encountered a file error. Completed files stay migrated; try again to resume.",
   "keyMigration.note": "Move these files to this device’s write key. Library work pauses during migration. The imported key stays on this device.",
-  "keyMigration.offloaded": "Restore this key’s offloaded originals before migrating it.",
+  "keyMigration.offloaded": "Restore the affected photos’ offloaded originals before migrating.",
   "keyMigration.partial": "{migrated} files migrated; {failed} files need attention. Try again to resume.",
   "keyMigration.plan": "KEY #{source} → KEY #{target}: {photos, plural, one {# photo} other {# photos}} and {sidecars, plural, one {# sidecar reference} other {# sidecar references}}.",
   "keyMigration.provider": "This backup provider cannot preserve the required ciphertext generations. The migration did not start.",

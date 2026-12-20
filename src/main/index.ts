@@ -14,7 +14,7 @@ import { broadcast, registerWindowAllClosedQuit, reloadContentWindowsForLock, re
 import { createAppLockRuntime, registerAppLockIpc } from './crypto/app-lock-runtime.js';
 import { heldKeyAdmission } from './crypto/held-key-admission.js';
 import { AuthorizedLibraryActivation } from './crypto/authorized-library-activation.js';
-import { drainWithCancellationFence, releaseLibraryLockAfter } from './crypto/library-shutdown.js';
+import { drainWithCancellationFence } from './crypto/library-shutdown.js';
 import { TestFileCredentialAnchorStore } from './crypto/test-credential-anchor.js';
 import { RecoveryExportReceipt } from './crypto/recovery-export-receipt.js';
 import { pickSafeStorage } from './crypto/safe-storage-runtime.js';
@@ -64,6 +64,7 @@ import { backupSettingsOf } from '../shared/settings/settings.js';
 import { LibraryService } from './library/library-service.js';
 import { LibraryRegistryRuntime } from './library/library-registry-runtime.js';
 import { clearLibraryCustodyBlock, takeLibraryKeyStore } from './library/library-custody.js';
+import { LibraryLockSlot } from './library/library-lock-slot.js';
 import { acquireLibraryLock, readLockHolder } from './library/library-lock.js';
 import { createLibraryLifecycle } from './library/library-lifecycle-wiring.js';
 import { pickLibraryCreateLocation, pickLibraryDirectory } from './library/library-picker.js';
@@ -103,7 +104,7 @@ const startupMode = nativeDragProbe !== undefined ? 'drag-probe' : productionInt
 const externalOpen = registerStartupIntake(startupMode, userDataOverride);
 
 // Lazy bootstrap: no keychain or database access before the renderer's first library call.
-let libraryService: LibraryService | undefined, releaseLibraryLock: (() => void) | undefined;
+let libraryService: LibraryService | undefined;
 const registryRuntime = new LibraryRegistryRuntime({
   userDataDir: () => app.getPath('userData'),
   lockHolder: (dir) => readLockHolder(dir, instanceId),
@@ -112,6 +113,7 @@ const libraryDataDir = configureSettingsLibrary(() => registryRuntime.dataDir())
 let resetAppearance: () => void;
 
 const instanceId = ulid();
+const libraryLock = new LibraryLockSlot(libraryDataDir, instanceId);
 let libraryParts: LibraryParts | undefined;
 const masterSlot = new AuthorizedLibraryActivation(productionInterop.unlockDesktop, () => egressRuntime.activateLibrary(getLibraryService));
 
@@ -121,8 +123,8 @@ function getLibraryService(): LibraryService {
   if (libraryService === undefined) {
     const dataDir = registryRuntime.healActiveId().path;
     activateSettingsLibrary();
-    const opened = takeLibraryKeyStore(dataDir, instanceId, pickSafeStorage(), masterSlot.key, releaseLibraryLock, acquireLibraryLock);
-    releaseLibraryLock = opened.release;
+    const opened = takeLibraryKeyStore(dataDir, instanceId, pickSafeStorage(), masterSlot.key, libraryLock.release, acquireLibraryLock);
+    libraryLock.release = opened.release;
     const keyStore = opened.keyStore;
     // The DB key is KEY #1: stable across rotation (rotation only moves the
     // blob WRITE key), wrapped by the master key per ADR-0004. A dedicated
@@ -693,9 +695,7 @@ async function closeLibraryResources(mode: 'restore' | 'lock' | 'switch'): Promi
 }
 
 async function closeLibrary(mode: 'restore' | 'lock' | 'switch'): Promise<void> {
-  const release = releaseLibraryLock ?? (() => undefined);
-  await releaseLibraryLockAfter(() => closeLibraryResources(mode), release);
-  releaseLibraryLock = undefined;
+  await libraryLock.close(() => closeLibraryResources(mode));
 }
 
 configureReleaseImportSmoke(getImportService, requireParts, () => libraryService && closeLibrary('lock'));
@@ -725,7 +725,7 @@ const recoveryExportReceipt = new RecoveryExportReceipt();
 function buildAppLockController(): ReturnType<typeof createAppLockRuntime> {
   return createAppLockRuntime({
     dataDir: libraryDataDir(),
-    libraryId: registryRuntime.resolveActive().id,
+    library: { id: registryRuntime.resolveActive().id, claim: libraryLock.claim },
     safeStorage: pickSafeStorage(),
     ...(harnessEnv('OVERLOOK_APP_LOCK_TEST_ANCHOR') === '1'
       ? { anchorStore: new TestFileCredentialAnchorStore(path.join(app.getPath('userData'), 'app-lock-test-anchor.json')) }

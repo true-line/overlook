@@ -15,6 +15,7 @@ import { buffer } from 'node:stream/consumers';
 
 import { BlobStore } from '../../src/main/blobs/blob-store.js';
 import { BackupEngine, sidecarBackupDeps, type BackupEngineDeps } from '../../src/main/backup/backup-engine.js';
+import { ProviderError } from '../../src/main/backup/provider.js';
 import { MockProvider } from '../../src/main/backup/mock-provider.js';
 import { createBackupClaimDeps } from '../../src/main/db/backup-claims.js';
 import { openLibraryDatabase } from '../../src/main/db/database.js';
@@ -131,6 +132,41 @@ async function world(separateSidecarKey = false) {
 }
 
 describe('sidecar backup round trip (#484)', () => {
+  for (const failure of ['not-found', 'auth', 'transient'] as const) {
+    test(`a listed sidecar verify ${failure} ${failure === 'not-found' ? 'repairs the missing copy' : 'propagates without an upload fallback'} (#1132)`, async () => {
+      const w = await world();
+      const hash = await w.addPhoto('P0', 1, true);
+      assert.ok(hash);
+      assert.equal((await w.engine.run()).manifestUploaded, true);
+      const path = `sidecars/P0/${hash}`;
+      const expected = await buffer(w.store.getEncryptedSidecarStream('P0', hash));
+      w.ledger.markDirty('P0');
+      const verify = w.provider.verify.bind(w.provider);
+      const put = w.provider.put.bind(w.provider);
+      let failOnce = true,
+        uploads = 0;
+      w.provider.verify = async (remote) => {
+        if (remote === path && failOnce) {
+          failOnce = false;
+          if (failure === 'not-found') await w.provider.delete(path);
+          throw new ProviderError('injected verify failure', failure);
+        }
+        return verify(remote);
+      };
+      w.provider.put = (remote, bytes) => {
+        if (remote === path) uploads += 1;
+        return put(remote, bytes);
+      };
+      const result = await new BackupEngine(w.deps).run();
+      assert.equal(result.failed, failure === 'not-found' ? 0 : 1);
+      assert.equal(uploads, failure === 'not-found' ? 1 : 0);
+      if (failure === 'not-found') {
+        assert.equal(result.manifestUploaded, true);
+        assert.deepEqual(await buffer(await w.provider.getStream(path)), expected);
+      }
+    });
+  }
+
   test('an absent companion key locks counts, uploads, integrity selection and reconciliation (#1134)', async () => {
     const w = await world(true);
     const hash = await w.addPhoto('P0', 1, true);

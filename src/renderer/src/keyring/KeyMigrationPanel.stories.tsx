@@ -86,7 +86,7 @@ export const RestoreRequired: Story = {
     const canvas = within(canvasElement);
     const body = within(canvasElement.ownerDocument.body);
     await userEvent.click(canvas.getByTestId('keyring-migrate-2'));
-    await expect(body.getByRole('alert')).toHaveTextContent('Restore this key’s offloaded originals before migrating it.');
+    await expect(body.getByRole('alert')).toHaveTextContent('Restore the affected photos’ offloaded originals before migrating.');
     await expect(body.queryByTestId('keyring-migration-start')).not.toBeInTheDocument();
     await userEvent.click(body.getByTestId('keyring-migration-close'));
   },

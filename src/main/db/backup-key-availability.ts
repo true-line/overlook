@@ -1,3 +1,4 @@
+import { BACKUP_UPLOAD_OWNER_SQL } from './backup-replacement-debt.js';
 import type BetterSqlite3 from 'better-sqlite3-multiple-ciphers';
 
 import { queryAll } from './sql.js';
@@ -30,7 +31,7 @@ export function lockedDirtySnapshot(db: BetterSqlite3.Database): { photoIds: rea
     db,
     `WITH dirty AS (
     SELECT p.id, p.key_id FROM ordinary_visible_photos p JOIN sync_ledger l ON l.photo_id = p.id
-    WHERE l.dirty = 1 AND l.coverage = 'included' AND p.deleted_at IS NULL
+    WHERE l.dirty = 1 AND l.coverage = 'included' AND ${BACKUP_UPLOAD_OWNER_SQL}
   ), locked AS (
     SELECT d.id AS photoId, k.id AS keyId FROM dirty d JOIN keys k ON k.id = d.key_id WHERE k.material_present = 0
     UNION

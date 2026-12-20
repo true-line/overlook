@@ -104,7 +104,7 @@ export class HeldKeyMigrationRepository implements EnvelopeMigrationCatalog {
       if (object.kind === 'original' || object.kind === 'sidecar') {
         run(
           this.db,
-          `UPDATE sync_ledger SET status = 'local', dirty = 1, last_backup_at = NULL, custody_authority_id = NULL
+          `UPDATE sync_ledger SET status = 'local', dirty = 1, custody_authority_id = NULL
           WHERE photo_id IN (SELECT p.id FROM photos p WHERE ${owners})`,
           params,
         );
@@ -161,8 +161,8 @@ export class HeldKeyMigrationRepository implements EnvelopeMigrationCatalog {
       queryGet<{ n: number }>(
         this.db,
         `SELECT count(*) AS n FROM photos p JOIN sync_ledger l ON l.photo_id = p.id
-      WHERE p.key_id = ? AND l.status = 'offloaded'`,
-        source,
+      WHERE ${CANDIDATE} AND l.status = 'offloaded'`,
+        { source },
       )?.n ?? 0
     );
   }

@@ -37,7 +37,7 @@ const messages = defineMessages({
     id: 'keyMigration.provider',
     defaultMessage: 'This backup provider cannot preserve the required ciphertext generations. The migration did not start.',
   },
-  offloaded: { id: 'keyMigration.offloaded', defaultMessage: 'Restore this key’s offloaded originals before migrating it.' },
+  offloaded: { id: 'keyMigration.offloaded', defaultMessage: 'Restore the affected photos’ offloaded originals before migrating.' },
   io: { id: 'keyMigration.io', defaultMessage: 'Migration encountered a file error. Completed files stay migrated; try again to resume.' },
   recovery: {
     id: 'keyMigration.recovery',
