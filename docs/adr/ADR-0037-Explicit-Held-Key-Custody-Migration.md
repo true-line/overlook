@@ -2,9 +2,9 @@
 
 ## Status
 
-Accepted by merging this decision for
-[#1132](https://github.com/true-line/overlook/issues/1132). Implementation must
-start from a default branch containing this accepted decision.
+Accepted (2026-12-20) for the explicit re-seal operation requested by
+[#1132](https://github.com/true-line/overlook/issues/1132). This amendment is
+recorded before its implementation; ordinary write-key rotation is unchanged.
 
 Extends the historical re-encryption deferral in
 [ADR-0004](./ADR-0004-Encryption-And-Key-Management.md) and the rotation ceremony

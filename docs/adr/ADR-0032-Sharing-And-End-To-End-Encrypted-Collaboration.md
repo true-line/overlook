@@ -516,3 +516,8 @@ Main rechecks identity, policy and custody before and during delivery. Drops
 into Overlook albums carry only the internal selection token. Activity
 records the format and any disclosed field names. The signed Mac receiver
 acceptance requirement from #1028 applies to original and Baked drops.
+
+## Explicit held-key custody migration (#1132)
+
+Follow [ADR-0037](./ADR-0037-Explicit-Held-Key-Custody-Migration.md) for held-key
+migration ceremonies, shared-envelope transitions and registry-version handling.

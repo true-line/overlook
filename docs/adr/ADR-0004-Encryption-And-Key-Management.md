@@ -210,3 +210,9 @@ that binding; a mismatched staged companion is discarded and fetched again,
 and a mismatched remote companion is reported unavailable rather than entered
 under the wrong key. Key-removal accounting therefore includes every retained
 companion under its authenticating key.
+
+## Explicit held-key custody migration (#1132)
+
+Historical custody migration is specified by
+[ADR-0037](./ADR-0037-Explicit-Held-Key-Custody-Migration.md); it is an explicit
+user operation rather than ordinary write-key rotation.
