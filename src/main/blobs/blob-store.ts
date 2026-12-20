@@ -11,6 +11,7 @@ import { MAX_ENVELOPE_HEADER_BYTES, parseEnvelopeHeader, type EnvelopeReference 
 import { syncDirectoryEntry, syncFileData } from '../filesystem/durability.js';
 import type { EnvelopeKey, KeyResolver } from '../crypto/envelope.js';
 import { inspectLocalOriginal, type LocalOriginalInspection } from './local-original-inspection.js';
+import { storedEnvelopeSchema, type StoredEnvelope } from './stored-envelope.js';
 
 // Content-addressed encrypted blob store per ADR-0005 (#70). Plaintext never
 // touches disk: bytes stream through the #67 envelope into tmp/, are fsynced,
@@ -107,6 +108,14 @@ export class BlobStore {
 
   private originalPath(contentHash: string): string {
     return join(this.blobsDir, contentHash.slice(0, 2), contentHash.slice(2, 4), contentHash);
+  }
+
+  /** Main-only journal seam. A renderer never supplies a path or storage owner. */
+  migrationPath(object: StoredEnvelope): string {
+    const parsed = storedEnvelopeSchema.parse(object);
+    if (parsed.kind === 'original') return this.originalPath(parsed.address);
+    if (parsed.kind === 'sidecar') return this.sidecarPath(parsed.ownerId, parsed.address);
+    return this.thumbPath(parsed.address, parsed.kind);
   }
 
   /** Consistency-scan surface (#125): every original hash on disk, with
