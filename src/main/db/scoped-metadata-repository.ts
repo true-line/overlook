@@ -197,11 +197,15 @@ function installScopedPhotoView(db: BetterSqlite3.Database): void {
     SELECT ${projection} FROM main.ordinary_visible_photos p
     LEFT JOIN main.scoped_metadata s ON s.kind = 'item' AND s.object_id = p.id
     LEFT JOIN main.keys sk ON sk.id = s.key_id
+    LEFT JOIN main.keys original_key ON original_key.id = p.key_id
     LEFT JOIN main.scoped_item_spaces link ON link.photo_id = p.id
     LEFT JOIN main.scoped_metadata space ON space.kind = 'space' AND space.object_id = link.space_id
     LEFT JOIN main.keys space_key ON space_key.id = space.key_id
     LEFT JOIN temp.scoped_metadata_cache space_cache ON space_cache.kind = 'space' AND space_cache.object_id = link.space_id
     LEFT JOIN temp.scoped_metadata_cache c ON c.kind = 'item' AND c.object_id = p.id AND sk.material_present = 1
+      AND original_key.material_present = 1
+      AND NOT EXISTS (SELECT 1 FROM main.retained_photo_keys retained JOIN main.keys held ON held.id = retained.key_id
+        WHERE retained.photo_id = p.id AND held.material_present = 0)
       AND (link.photo_id IS NULL OR (space_key.material_present = 1 AND space_cache.object_id IS NOT NULL))`);
   db.exec(`CREATE TEMP TRIGGER IF NOT EXISTS scoped_photo_fts_insert AFTER INSERT ON main.photos BEGIN
     INSERT INTO scoped_photos_fts(rowid, file_name, place, camera, user_title, user_description, metadata_tags_search)
@@ -220,10 +224,30 @@ export class ScopedMetadataRepository {
   constructor(private readonly db: BetterSqlite3.Database) {}
 
   put(row: ScopedMetadataRow): void {
+    this.save(row);
+  }
+
+  /** Called only after main authenticated the previous document and sealed its replacement. */
+  replaceAuthenticated(row: ScopedMetadataRow, expected: ScopedMetadataRow): void {
+    this.save(row, expected);
+  }
+
+  private save(row: ScopedMetadataRow, expected?: ScopedMetadataRow): void {
     this.db.transaction(() => {
       const previous = this.get(row.kind, row.objectId);
+      if (
+        expected !== undefined &&
+        (previous === undefined ||
+          previous.keyId !== expected.keyId ||
+          expected.kind !== row.kind ||
+          expected.objectId !== row.objectId ||
+          !previous.sealed.equals(expected.sealed))
+      ) {
+        throw new Error('scoped metadata changed before publication');
+      }
       if (previous !== undefined && previous.blobRef !== row.blobRef) throw new Error('scoped blob reference is immutable');
-      if (previous !== undefined && previous.keyId !== row.keyId) throw new Error('changing scoped metadata custody requires rotation');
+      if (previous !== undefined && previous.keyId !== row.keyId && expected === undefined)
+        throw new Error('changing scoped metadata custody requires rotation');
       run(this.db, 'DELETE FROM temp.scoped_metadata_cache WHERE kind = ? AND object_id = ?', row.kind, row.objectId);
       runNamed(
         this.db,
@@ -244,34 +268,45 @@ export class ScopedMetadataRepository {
     );
   }
 
-  byKey(keyId: number): readonly ScopedMetadataRow[] {
+  ownerForRef(blobRef: string): string | undefined {
+    return queryGet<{ objectId: string }>(
+      this.db,
+      "SELECT object_id AS objectId FROM scoped_metadata WHERE kind = 'item' AND blob_ref = ?",
+      blobRef,
+    )?.objectId;
+  }
+
+  byKeyPage(keyId: number, kind: ScopedMetadataKind, after: string, limit: number): readonly ScopedMetadataRow[] {
     return queryAll<ScopedMetadataRow>(
       this.db,
-      'SELECT kind, object_id AS objectId, key_id AS keyId, blob_ref AS blobRef, sealed FROM scoped_metadata WHERE key_id = @keyId ORDER BY kind, object_id',
-      { keyId },
+      `SELECT kind, object_id AS objectId, key_id AS keyId, blob_ref AS blobRef, sealed FROM scoped_metadata
+       WHERE key_id = @keyId AND kind = @kind AND object_id > @after ORDER BY object_id LIMIT @limit`,
+      { keyId, kind, after, limit },
     );
   }
 
-  itemsInSpacesByKey(keyId: number, spaceId?: string): readonly ScopedMetadataRow[] {
+  affectedByKey(keyId: number, kind: ScopedMetadataKind, after: string, limit: number): readonly ScopedMetadataRow[] {
     return queryAll<ScopedMetadataRow>(
       this.db,
-      `SELECT item.kind, item.object_id AS objectId, item.key_id AS keyId, item.blob_ref AS blobRef, item.sealed
-       FROM scoped_metadata space JOIN scoped_item_spaces link ON link.space_id = space.object_id
-       JOIN scoped_metadata item ON item.kind = 'item' AND item.object_id = link.photo_id
-       WHERE space.kind = 'space' AND space.key_id = @keyId AND (@spaceId IS NULL OR space.object_id = @spaceId)
-       ORDER BY item.object_id`,
-      { keyId, spaceId: spaceId ?? null },
+      `SELECT s.kind, s.object_id AS objectId, s.key_id AS keyId, s.blob_ref AS blobRef, s.sealed FROM scoped_metadata s
+       WHERE s.kind = @kind AND s.object_id > @after AND
+       (s.key_id = @keyId OR (s.kind = 'item' AND (
+         EXISTS (SELECT 1 FROM photos p WHERE p.id = s.object_id AND p.key_id = @keyId) OR
+         EXISTS (SELECT 1 FROM retained_photo_keys r WHERE r.photo_id = s.object_id AND r.key_id = @keyId) OR
+         EXISTS (SELECT 1 FROM scoped_item_spaces link JOIN scoped_metadata space
+           ON space.kind = 'space' AND space.object_id = link.space_id WHERE link.photo_id = s.object_id AND space.key_id = @keyId))))
+       ORDER BY s.object_id LIMIT @limit`,
+      { keyId, kind, after, limit },
     );
   }
 
-  present(after: { readonly kind: string; readonly objectId: string } | null, limit: number): readonly ScopedMetadataRow[] {
+  presentPage(kind: ScopedMetadataKind, after: string, limit: number): readonly ScopedMetadataRow[] {
     return queryAll<ScopedMetadataRow>(
       this.db,
       `SELECT s.kind, s.object_id AS objectId, s.key_id AS keyId, s.blob_ref AS blobRef, s.sealed
        FROM scoped_metadata s JOIN keys k ON k.id = s.key_id WHERE k.material_present = 1
-         AND (s.kind > @kind OR (s.kind = @kind AND s.object_id > @objectId))
-       ORDER BY s.kind, s.object_id LIMIT @limit`,
-      { kind: after?.kind ?? '', objectId: after?.objectId ?? '', limit },
+         AND s.kind = @kind AND s.object_id > @after ORDER BY s.object_id LIMIT @limit`,
+      { kind, after, limit },
     );
   }
 
@@ -305,6 +340,11 @@ export class ScopedMetadataRepository {
        SELECT s.kind, s.object_id, @projection FROM scoped_metadata s JOIN keys k ON k.id = s.key_id
        WHERE s.kind = @kind AND s.object_id = @objectId AND s.key_id = @keyId
          AND s.sealed = @sealed AND k.material_present = 1
+         AND (s.kind <> 'item' OR NOT EXISTS (SELECT 1 FROM photos p WHERE p.id = s.object_id) OR
+           EXISTS (SELECT 1 FROM photos p JOIN keys original_key ON original_key.id = p.key_id
+             WHERE p.id = s.object_id AND original_key.material_present = 1
+             AND NOT EXISTS (SELECT 1 FROM retained_photo_keys r JOIN keys held ON held.id = r.key_id
+               WHERE r.photo_id = p.id AND held.material_present = 0)))
          AND (s.kind <> 'item' OR NOT EXISTS (SELECT 1 FROM scoped_item_spaces link WHERE link.photo_id = s.object_id)
            OR EXISTS (SELECT 1 FROM scoped_item_spaces link JOIN scoped_metadata space
              ON space.kind = 'space' AND space.object_id = link.space_id JOIN keys sk ON sk.id = space.key_id
@@ -330,7 +370,11 @@ export class ScopedMetadataRepository {
       `DELETE FROM temp.scoped_metadata_cache WHERE (kind, object_id) IN
       (SELECT kind, object_id FROM scoped_metadata WHERE key_id = ?
        UNION SELECT 'item', link.photo_id FROM scoped_item_spaces link JOIN scoped_metadata space
-         ON space.kind = 'space' AND space.object_id = link.space_id WHERE space.key_id = ?)`,
+         ON space.kind = 'space' AND space.object_id = link.space_id WHERE space.key_id = ?
+       UNION SELECT 'item', p.id FROM photos p WHERE p.key_id = ?
+       UNION SELECT 'item', r.photo_id FROM retained_photo_keys r WHERE r.key_id = ?)`,
+      keyId,
+      keyId,
       keyId,
       keyId,
     );

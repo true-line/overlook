@@ -13,6 +13,7 @@ import { ScopedOriginalStore } from '../blobs/scoped-original-store.js';
 import { KeyringRepository } from '../db/keyring-repository.js';
 import { PhotosRepository } from '../db/photos-repository.js';
 import { ScopedMetadataRepository } from '../db/scoped-metadata-repository.js';
+import { ScopedLibraryService } from '../library/scoped-library-service.js';
 
 export interface KeyringFactoryOptions {
   readonly db: BetterSqlite3.Database;
@@ -26,15 +27,20 @@ export interface KeyringFactoryOptions {
   /** Drops one photo's decrypted derivatives when its custody changes. */
   readonly invalidate: (photoId: string) => void;
   /** Tells the renderer which rows to refetch as locked or unlocked. */
-  readonly libraryChanged: (event: { photoIds: string[]; membership: 'library' }) => void;
+  readonly libraryChanged: (event: { photoIds: string[]; membership: 'library' | 'none' }) => void;
 }
+
+export type LibraryKeyringService = KeyringService & {
+  readonly scoped: ScopedLibraryService;
+  readonly refreshScopedKeys: (keyIds: readonly number[]) => Promise<void>;
+};
 
 /** Composition-root wiring for the keyring (#517): registry, custody, the
  * blob-store probe and the file pickers over the open library's parts. The
  * registry is reconciled before the service is handed out, so the current
  * key's row exists ahead of the first import (#90) and absent keys read as
  * locked from the first query. */
-export function createKeyringService(options: KeyringFactoryOptions): KeyringService {
+export function createKeyringService(options: KeyringFactoryOptions): LibraryKeyringService {
   const repo = new KeyringRepository(options.db);
   options.keyStore.reserveKeyIdsThrough(repo.list().reduce((max, row) => Math.max(max, row.id), 0));
   const photos = new PhotosRepository(options.db);
@@ -71,9 +77,9 @@ export function createKeyringService(options: KeyringFactoryOptions): KeyringSer
     }
     return changed;
   };
-  const custodyChanged = (photoIds: readonly string[]): void => {
+  const custodyChanged = (photoIds: readonly string[], membership: 'library' | 'none' = 'library'): void => {
     for (const id of photoIds) options.invalidate(id);
-    options.libraryChanged({ photoIds: [...photoIds], membership: 'library' });
+    options.libraryChanged({ photoIds: [...photoIds], membership });
     options.pendingCountChanged(photos.pendingCount());
     const hashes = new Set<string>();
     for (const id of photoIds) {
@@ -97,7 +103,7 @@ export function createKeyringService(options: KeyringFactoryOptions): KeyringSer
     probe: async (keyId, key) => (await scoped.probe(keyId, key)) || probeKeyAgainstStore(options.db, options.blobStore, keyId, key),
     keyAvailabilityChanged: (keyId, present) => {
       scopedRepository.dropKey(keyId);
-      if (present && scopedRepository.byKey(keyId).length > 0) {
+      if (present) {
         tasks.run(async (signal) => {
           await scoped.refreshKey(keyId, signal);
           await materializeRestored(signal);
@@ -119,7 +125,32 @@ export function createKeyringService(options: KeyringFactoryOptions): KeyringSer
     const changed = [...new Set([...photoIds, ...materialized])];
     if (changed.length > 0) custodyChanged(changed);
   });
-  return service;
+  const scopedLibrary = new ScopedLibraryService({
+    db: options.db,
+    keys: options.keyStore,
+    metadata: scoped,
+    repository: scopedRepository,
+    photos,
+    blobs: options.blobStore,
+    ready: options.scopedRecovery?.ready ?? Promise.resolve(),
+    tasks,
+    mint: (kind) => service.mintScopedKey(kind),
+    changed: (ids) => custodyChanged(ids, 'none'),
+  });
+  return Object.assign(service, {
+    scoped: scopedLibrary,
+    refreshScopedKeys: (keyIds: readonly number[]) =>
+      tasks.perform(async (signal) => {
+        const ids = new Set<string>();
+        for (const id of new Set(keyIds)) {
+          await scoped.refreshKey(id, signal);
+          for (const photoId of repo.photoIds(id)) ids.add(photoId);
+        }
+        await materializeRestored(signal);
+        signal.throwIfAborted();
+        if (ids.size > 0) custodyChanged([...ids]);
+      }),
+  });
 }
 
 /** The IPC accessor: opening the library builds the service, so ensure it first. */

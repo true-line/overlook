@@ -10,6 +10,7 @@ import type { KeyringRepository } from '../db/keyring-repository.js';
 import type { ScopedMetadataKind, ScopedMetadataRepository, ScopedMetadataRow } from '../db/scoped-metadata-repository.js';
 import type { PhotosRepository } from '../db/photos-repository.js';
 import { createManifestDebtStore } from '../backup/manifest-debt.js';
+import { markDirty } from '../backup/sync-ledger.js';
 
 const nullableText = z.string().nullable();
 const itemProjectionSchema = z.object({
@@ -66,57 +67,138 @@ export class ScopedMetadataService {
     private readonly keys: KeyringRepository,
     private readonly metadata: ScopedMetadataRepository,
     private readonly db: BetterSqlite3.Database,
-    private readonly photos: Pick<PhotosRepository, 'insert'>,
+    private readonly photos: Pick<PhotosRepository, 'insert' | 'get'>,
   ) {}
 
-  async put(kind: ScopedMetadataKind, objectId: string, keyId: number, document: ScopedMetadata): Promise<void> {
-    const projection = projectionFor(kind, objectId, document);
+  async put(kind: ScopedMetadataKind, objectId: string, keyId: number, document: ScopedMetadata, signal?: AbortSignal): Promise<void> {
+    const publish = await this.preparePut(kind, objectId, keyId, document, signal);
+    publish();
+  }
+
+  async read(kind: ScopedMetadataKind, objectId: string, signal?: AbortSignal): Promise<ScopedMetadata> {
+    return (await this.readBound(kind, objectId, signal)).document;
+  }
+
+  async readBound(
+    kind: ScopedMetadataKind,
+    objectId: string,
+    signal?: AbortSignal,
+  ): Promise<{ readonly row: ScopedMetadataRow; readonly document: ScopedMetadata }> {
+    signal?.throwIfAborted();
+    const row = this.metadata.get(kind, objectId);
+    const key = row === undefined ? undefined : this.store.resolver()(row.keyId);
+    if (row === undefined || key === undefined || (kind === 'item' && this.photos.get(objectId)?.locked === true))
+      throw new Error('scoped metadata custody is unavailable');
+    const document = await openScopedMetadata(this.store.resolver(), { libraryId: this.libraryId, kind, objectId }, row.sealed);
+    signal?.throwIfAborted();
+    if (this.store.resolver()(row.keyId) !== key || !this.metadata.get(kind, objectId)?.sealed.equals(row.sealed))
+      throw new Error('scoped metadata changed while reading');
+    projectionFor(kind, objectId, document);
+    return { row, document };
+  }
+
+  /** Seal before entering a batch's synchronous publication transaction. */
+  async preparePut(
+    kind: ScopedMetadataKind,
+    objectId: string,
+    keyId: number,
+    document: ScopedMetadata,
+    signal?: AbortSignal,
+    expected?: ScopedMetadataRow,
+  ): Promise<() => void> {
+    signal?.throwIfAborted();
+    projectionFor(kind, objectId, document);
     const entry = this.keys.get(keyId);
     const key = this.store.migrationKey(keyId);
     if (entry?.kind !== kind || !entry.present || key === undefined) throw new Error('scoped metadata key is unavailable for writing');
     const previous = this.metadata.get(kind, objectId);
+    if (
+      expected !== undefined &&
+      (previous === undefined ||
+        previous.kind !== expected.kind ||
+        previous.objectId !== expected.objectId ||
+        previous.keyId !== expected.keyId ||
+        !previous.sealed.equals(expected.sealed))
+    )
+      throw new Error('scoped metadata changed before sealing');
+    let nextDocument = document;
+    const previousKey = previous === undefined ? undefined : this.store.resolver()(previous.keyId);
+    if (previous !== undefined && previousKey === undefined) throw new Error('scoped metadata custody is unavailable');
     if (previous !== undefined && kind === 'item') {
-      const old = await openScopedMetadata(this.store.resolver(), { libraryId: this.libraryId, kind, objectId }, previous.sealed);
-      if (itemProjectionSchema.parse(old).contentHash !== itemProjectionSchema.parse(document).contentHash) {
+      const old = itemProjectionSchema.parse(await this.read(kind, objectId, signal));
+      const next = itemProjectionSchema.parse(document);
+      nextDocument = { ...z.record(z.string(), z.json()).parse(document), metadataVersion: (old.metadataVersion ?? 1) + 1 };
+      if (
+        old.contentHash !== next.contentHash ||
+        (old.derivativeKey ?? old.contentHash) !== (next.derivativeKey ?? next.contentHash) ||
+        (old.assetOwnerId ?? null) !== (next.assetOwnerId ?? null) ||
+        (old.variantSourceId ?? null) !== (next.variantSourceId ?? null)
+      ) {
         throw new Error('changing a scoped original requires a separate custody operation');
       }
+    } else if (previous !== undefined) {
+      await this.read(kind, objectId, signal);
     }
-    const sealed = await sealScopedMetadata(key, { libraryId: this.libraryId, kind, objectId }, document);
+    const projection = projectionFor(kind, objectId, nextDocument);
+    const sealed = await sealScopedMetadata(key, { libraryId: this.libraryId, kind, objectId }, nextDocument);
     // A key can be removed during the asynchronous seal. Do not publish work
     // made under revoked custody, even if the same identity was reimported.
-    if (this.store.migrationKey(keyId)?.key !== key.key || this.keys.get(keyId)?.present !== true) {
-      throw new Error('scoped metadata key changed while sealing');
-    }
-    const current = this.metadata.get(kind, objectId);
-    if (
-      (previous === undefined) !== (current === undefined) ||
-      (previous !== undefined && current !== undefined && !previous.sealed.equals(current.sealed))
-    ) {
-      throw new Error('scoped metadata changed while sealing');
-    }
     const blobRef = previous?.blobRef ?? (kind === 'item' ? randomBytes(32).toString('hex') : null);
     const row = { kind, objectId, keyId, blobRef, sealed };
-    this.db.transaction(() => {
-      this.metadata.put(row);
-      this.metadata.project(row, projection);
-      createManifestDebtStore(this.db).save(true);
-    })();
+    return () => {
+      signal?.throwIfAborted();
+      if (
+        this.store.migrationKey(keyId)?.key !== key.key ||
+        this.keys.get(keyId)?.present !== true ||
+        (previous !== undefined && this.store.resolver()(previous.keyId) !== previousKey)
+      ) {
+        throw new Error('scoped metadata key changed while sealing');
+      }
+      const current = this.metadata.get(kind, objectId);
+      if (
+        (previous === undefined) !== (current === undefined) ||
+        (previous !== undefined && (current?.keyId !== previous.keyId || !current.sealed.equals(previous.sealed))) ||
+        (kind === 'item' && this.photos.get(objectId)?.locked === true)
+      ) {
+        throw new Error('scoped metadata changed while sealing');
+      }
+      this.db.transaction(() => {
+        if (previous === undefined) this.metadata.put(row);
+        else this.metadata.replaceAuthenticated(row, previous);
+        this.metadata.project(row, projection);
+        if (kind === 'item') markDirty(this.db, objectId);
+        createManifestDebtStore(this.db).save(true);
+      })();
+    };
   }
 
   /** New scoped items never pass their plaintext metadata through photos or FTS. */
-  async insertPhoto(photo: PhotoInsert, metadataKeyId: number, spaceId?: string): Promise<void> {
+  async insertPhoto(
+    photo: PhotoInsert,
+    metadataKeyId: number,
+    spaceId?: string,
+    options: { readonly blobRef?: string; readonly signal?: AbortSignal } = {},
+  ): Promise<void> {
+    const { signal } = options;
+    signal?.throwIfAborted();
     if (photo.keyId !== metadataKeyId) throw new Error('scoped photo and metadata must use the same item key');
-    const document = z.json().parse(JSON.parse(JSON.stringify(photo)) as unknown);
+    if (photo.variantSourceId != null || (photo.assetOwnerId != null && photo.assetOwnerId !== photo.id))
+      throw new Error('scoped item associations require their own sealed custody operation');
+    const blobRef = z
+      .string()
+      .regex(/^[0-9a-f]{64}$/u)
+      .parse(options.blobRef ?? randomBytes(32).toString('hex'));
+    const document = z.json().parse(JSON.parse(JSON.stringify({ ...photo, derivativeKey: blobRef })) as unknown);
     const projection = projectionFor('item', photo.id, document);
     const entry = this.keys.get(metadataKeyId);
     const key = this.store.migrationKey(metadataKeyId);
     if (entry?.kind !== 'item' || !entry.present || key === undefined) throw new Error('scoped metadata key is unavailable for writing');
     const sealed = await sealScopedMetadata(key, { libraryId: this.libraryId, kind: 'item', objectId: photo.id }, document);
+    signal?.throwIfAborted();
     if (this.store.migrationKey(metadataKeyId)?.key !== key.key || this.keys.get(metadataKeyId)?.present !== true) {
       throw new Error('scoped metadata key changed while sealing');
     }
     if (this.metadata.get('item', photo.id) !== undefined) throw new Error('scoped item already exists');
-    const blobRef = randomBytes(32).toString('hex');
     const row = { kind: 'item' as const, objectId: photo.id, keyId: metadataKeyId, blobRef, sealed };
     const placeholder: PhotoInsert = {
       id: photo.id,
@@ -151,29 +233,33 @@ export class ScopedMetadataService {
   }
 
   async refreshKey(keyId: number, signal?: AbortSignal): Promise<void> {
-    signal?.throwIfAborted();
-    for (const row of this.metadata.byKey(keyId)) await this.refresh(row, signal);
-    for (const row of this.metadata.itemsInSpacesByKey(keyId)) await this.refresh(row, signal);
+    for (const kind of ['space', 'item'] as const) {
+      let after = '';
+      for (;;) {
+        signal?.throwIfAborted();
+        const rows = this.metadata.affectedByKey(keyId, kind, after, 16);
+        for (const row of rows) await this.refresh(row, signal);
+        const last = rows.at(-1);
+        if (last === undefined || rows.length < 16) break;
+        after = last.objectId;
+      }
+    }
   }
 
   async refreshAll(signal?: AbortSignal): Promise<readonly string[]> {
     const photoIds: string[] = [];
-    let after: { kind: string; objectId: string } | null = null;
-    for (;;) {
-      signal?.throwIfAborted();
-      const rows = this.metadata.present(after, 16);
-      for (const row of rows) {
-        if (!(await this.refresh(row, signal))) continue;
-        if (row.kind === 'item') photoIds.push(row.objectId);
-        else {
-          for (const item of this.metadata.itemsInSpacesByKey(row.keyId, row.objectId)) {
-            if (await this.refresh(item, signal)) photoIds.push(item.objectId);
-          }
+    for (const kind of ['space', 'item'] as const) {
+      let after = '';
+      for (;;) {
+        signal?.throwIfAborted();
+        const rows = this.metadata.presentPage(kind, after, 16);
+        for (const row of rows) {
+          if ((await this.refresh(row, signal)) && kind === 'item') photoIds.push(row.objectId);
         }
+        const last = rows.at(-1);
+        if (last === undefined || rows.length < 16) break;
+        after = last.objectId;
       }
-      const last = rows.at(-1);
-      if (last === undefined || rows.length < 16) break;
-      after = { kind: last.kind, objectId: last.objectId };
     }
     return photoIds;
   }
@@ -207,12 +293,21 @@ export class ScopedMetadataService {
       byReference: (ref: { keyRef: string; version: number }) =>
         ref.keyRef === entry.keyRef && ref.version === entry.version ? { id: keyId, key: candidate } : undefined,
     });
-    for (const row of this.metadata.byKey(keyId)) {
-      try {
-        await openScopedMetadata(resolver, { libraryId: this.libraryId, kind: row.kind, objectId: row.objectId }, row.sealed);
-        return true;
-      } catch {
-        // Continue until a document authenticates.
+    for (const kind of ['space', 'item'] as const) {
+      let after = '';
+      for (;;) {
+        const rows = this.metadata.byKeyPage(keyId, kind, after, 16);
+        for (const row of rows) {
+          try {
+            await openScopedMetadata(resolver, { libraryId: this.libraryId, kind: row.kind, objectId: row.objectId }, row.sealed);
+            return true;
+          } catch {
+            // Continue until a bounded page supplies an authentic document.
+          }
+        }
+        const last = rows.at(-1);
+        if (last === undefined || rows.length < 16) break;
+        after = last.objectId;
       }
     }
     return false;

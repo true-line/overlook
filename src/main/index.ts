@@ -55,8 +55,7 @@ import { StartupMaintenance } from './library/startup-maintenance.js';
 import { SyncLedger } from './backup/sync-ledger.js';
 import { createBackupClaimDeps } from './db/backup-claims.js';
 import { pickRecoveryKeyPath } from './crypto/recovery-key-picker.js';
-import { createKeyringService, requireKeyringService } from './crypto/keyring-factory.js';
-import type { KeyringService } from './crypto/keyring-service.js';
+import { createKeyringService, requireKeyringService, type LibraryKeyringService } from './crypto/keyring-factory.js';
 import { pickExportDestination } from './export/export-destination.js';
 import { registerIpcHandlers, registerRelocationHandlers } from './ipc.js';
 import { activateSettingsLibrary, configureSettingsLibrary, getSettingsStore } from './settings/settings-runtime.js';
@@ -381,7 +380,7 @@ function markManifestDebt(): void {
   getBackupEngine();
   manifestSyncTrigger?.();
 }
-let coverageService: CoverageService | undefined, keyringService: KeyringService | undefined;
+let coverageService: CoverageService | undefined, keyringService: LibraryKeyringService | undefined;
 let purgeService: PurgeService | undefined,
   purgeRuntime: DrainablePurgeFacade | undefined,
   consistencyChecker: ConsistencyChecker | undefined;

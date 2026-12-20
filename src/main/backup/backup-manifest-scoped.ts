@@ -74,7 +74,9 @@ export function checkScopedMetadataLinks(
   const photos = new Map(manifest.photos.map((photo) => [photo.id, photo]));
   const entries = new Set<string>();
   const blobRefs = new Set<string>();
-  const ordinaryHashes = new Set(manifest.photos.filter((photo) => keys.get(photo.keyId)?.kind !== 'item').map((photo) => photo.contentHash));
+  const ordinaryHashes = new Set(
+    manifest.photos.filter((photo) => keys.get(photo.keyId)?.kind !== 'item').map((photo) => photo.contentHash),
+  );
   const spaces = new Set(manifest.scopedMetadata.filter((entry) => entry.kind === 'space').map((entry) => entry.objectId));
   for (const [index, entry] of manifest.scopedMetadata.entries()) {
     const identity = JSON.stringify([entry.kind, entry.objectId]);
@@ -101,14 +103,23 @@ export function checkScopedMetadataLinks(
       if (blobRefs.has(entry.blobRef))
         context.addIssue({ code: 'custom', path: ['scopedMetadata', index, 'blobRef'], message: 'scoped blob reference is duplicated' });
       if (ordinaryHashes.has(entry.blobRef))
-        context.addIssue({ code: 'custom', path: ['scopedMetadata', index, 'blobRef'], message: 'scoped blob reference overlaps an ordinary original' });
+        context.addIssue({
+          code: 'custom',
+          path: ['scopedMetadata', index, 'blobRef'],
+          message: 'scoped blob reference overlaps an ordinary original',
+        });
       blobRefs.add(entry.blobRef);
     }
     if (entry.spaceId !== null && !spaces.has(entry.spaceId)) {
       context.addIssue({ code: 'custom', path: ['scopedMetadata', index, 'spaceId'], message: 'scoped item names an absent space' });
     }
     const photo = photos.get(entry.objectId);
-    if (photo === undefined || photo.keyId !== entry.keyId || photo.contentHash !== entry.blobRef || !isScopedPlaceholder(photo)) {
+    if (
+      photo === undefined ||
+      keys.get(photo.keyId)?.kind !== 'item' ||
+      photo.contentHash !== entry.blobRef ||
+      !isScopedPlaceholder(photo)
+    ) {
       context.addIssue({ code: 'custom', path: ['scopedMetadata', index], message: 'scoped item must have a redacted photo placeholder' });
     } else if ('blobPath' in photo !== (entry.ciphertext !== null)) {
       context.addIssue({

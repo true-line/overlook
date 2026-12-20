@@ -109,10 +109,19 @@ test('scoped documents rebuild only while custody is available and authenticate 
   assert.equal(keys.standaloneMetadataCount(key.id), 1);
   const space = store.mintScopedKey('space');
   const spaceFacts = store.listKeys().find((entry) => entry.id === space.id)!;
-  keys.register([{
-    id: space.id, keyRef: spaceFacts.keyRef!, version: spaceFacts.version!, kind: 'space', origin: 'local',
-    fingerprint: null, createdAt: spaceFacts.createdAt, retiredAt: spaceFacts.createdAt, present: true,
-  }]);
+  keys.register([
+    {
+      id: space.id,
+      keyRef: spaceFacts.keyRef!,
+      version: spaceFacts.version!,
+      kind: 'space',
+      origin: 'local',
+      fingerprint: null,
+      createdAt: spaceFacts.createdAt,
+      retiredAt: spaceFacts.createdAt,
+      present: true,
+    },
+  ]);
   await service.put('space', 'space', space.id, { name: 'private space' });
   metadata.assignSpace(photo.id, 'space');
   assert.equal(metadata.projection('item', photo.id), undefined);
@@ -148,6 +157,41 @@ test('scoped documents rebuild only while custody is available and authenticate 
   await service.refreshKey(key.id);
   assert.equal((JSON.parse(metadata.projection('item', 'photo')!) as { fileName: string }).fileName, document.fileName);
   assert.equal(photos.get(photo.id)?.fileName, 'private.jpg');
+  const writer = store.mintScopedKey('item');
+  const writerFacts = store.listKeys().find((entry) => entry.id === writer.id)!;
+  keys.register([
+    {
+      id: writer.id,
+      keyRef: writerFacts.keyRef!,
+      version: writerFacts.version!,
+      kind: 'item',
+      origin: 'local',
+      fingerprint: null,
+      createdAt: writerFacts.createdAt,
+      retiredAt: writerFacts.createdAt,
+      present: true,
+    },
+  ]);
+  const beforeEdit = await service.read('item', photo.id);
+  assert.ok(beforeEdit !== null && typeof beforeEdit === 'object' && !Array.isArray(beforeEdit));
+  const publish = await service.preparePut('item', photo.id, writer.id, { ...beforeEdit, title: 'sealed edit' });
+  publish();
+  assert.equal(metadata.get('item', photo.id)?.keyId, writer.id);
+  assert.equal(photos.get(photo.id)?.keyId, key.id);
+  assert.equal(photos.get(photo.id)?.title, 'sealed edit');
+  assert.equal(queryGet<{ user_title: string | null }>(db, 'SELECT user_title FROM main.photos WHERE id = ?', photo.id)?.user_title, null);
+  store.removeKey(key.id);
+  keys.setPresent(key.id, false);
+  metadata.dropKey(key.id);
+  await service.refreshKey(writer.id);
+  assert.equal(photos.get(photo.id)?.locked, true);
+  assert.equal(photos.get(photo.id)?.fileName, '[locked]');
+  assert.equal(metadata.projection('item', photo.id), undefined);
+  store.importKey(key.id, candidate, { keyRef: facts.keyRef!, version: facts.version!, kind: 'item', origin: 'imported' });
+  keys.setPresent(key.id, true);
+  await service.refreshKey(key.id);
+  assert.equal(photos.get(photo.id)?.locked, false);
+  assert.equal(photos.get(photo.id)?.title, 'sealed edit');
   candidate.fill(0);
   db.close();
   store.close();

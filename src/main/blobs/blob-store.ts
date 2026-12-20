@@ -332,9 +332,9 @@ export class BlobStore {
   }
 
   /** Item-owned originals use opaque addresses even when plaintext matches another domain. */
-  async putScopedOriginal(plaintext: Readable, key: EnvelopeKey, photoId: string, ref: string): Promise<BlobRef> {
+  async putScopedOriginal(plaintext: Readable, key: EnvelopeKey, photoId: string, ref: string, signal?: AbortSignal): Promise<BlobRef> {
     const path = this.scopedOriginalPath(ref);
-    const result = await this.put(plaintext, key, photoId, () => path);
+    const result = await this.put(plaintext, key, photoId, () => path, false, signal);
     const resolver: KeyResolver = Object.assign((id: number) => (id === key.id ? key.key : undefined), {
       byReference: (reference: EnvelopeReference) =>
         key.reference?.keyRef === reference.keyRef && key.reference.version === reference.version
@@ -366,7 +366,9 @@ export class BlobStore {
     photoId: string,
     destination: (contentHash: string) => string,
     replace = false,
+    signal?: AbortSignal,
   ): Promise<BlobRef> {
+    signal?.throwIfAborted();
     const stagePath = join(this.tmpDir, `stage-${randomBytes(8).toString('hex')}`);
     const hasher = createHash('sha256');
     let plainBytes = 0;
@@ -377,12 +379,13 @@ export class BlobStore {
 
     const out = createWriteStream(stagePath, { flags: 'wx' });
     try {
-      await pipeline(plaintext, createEncryptStream(key, { photoId }), out);
+      await pipeline(plaintext, createEncryptStream(key, { photoId }), out, { signal });
       // Durability point 1: the staged ciphertext itself.
       await syncFileData(stagePath);
       const contentHash = hasher.digest('hex');
       const finalPath = destination(contentHash);
       await mkdir(dirname(finalPath), { recursive: true });
+      signal?.throwIfAborted();
       if (replace) {
         await rename(stagePath, finalPath);
         await syncDirectoryEntry(dirname(finalPath));
@@ -602,6 +605,11 @@ export class BlobStore {
   async deleteOriginal(contentHash: string, photoId?: string): Promise<void> {
     assertHash(contentHash);
     await rm(this.originalPathForPhoto(contentHash, photoId), { force: true });
+  }
+
+  /** Main-owned cleanup for a newly written opaque object without a catalog owner. */
+  async deleteScopedOriginal(ref: string): Promise<void> {
+    await rm(this.scopedOriginalPath(ref), { force: true });
   }
 
   async deleteThumbs(originalHash: string): Promise<void> {

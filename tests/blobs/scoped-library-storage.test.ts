@@ -9,7 +9,6 @@ import { test } from 'node:test';
 
 import { KeyStore } from '../../src/main/crypto/keystore.js';
 import { createKeyringService } from '../../src/main/crypto/keyring-factory.js';
-import { ScopedMetadataService } from '../../src/main/crypto/scoped-metadata-service.js';
 import { openLibraryDatabase } from '../../src/main/db/database.js';
 import { KeyringRepository } from '../../src/main/db/keyring-repository.js';
 import { PhotosRepository } from '../../src/main/db/photos-repository.js';
@@ -44,18 +43,16 @@ test('production library storage retains identical ordinary and scoped originals
     const contentHash = createHash('sha256').update(plain).digest('hex');
     await blobs.putOriginal(Readable.from([plain]), store.currentKey(), 'ordinary');
     const metadata = new ScopedMetadataRepository(db);
-    const service = new ScopedMetadataService('library', store, new KeyringRepository(db), metadata, db, new PhotosRepository(db));
+    const photos = new PhotosRepository(db);
+    const space = await keyring.scoped.createSpace('space', { name: 'private space' });
     for (const id of ['first', 'second']) {
-      const key = keyring.mintScopedKey('item');
-      await service.insertPhoto(
+      const photo = await keyring.scoped.createItem(
         {
           id,
           fileName: `${id}.jpg`,
           fileKind: 'jpeg',
           width: 1,
           height: 1,
-          bytes: plain.length,
-          contentHash,
           camera: null,
           lens: null,
           iso: null,
@@ -68,13 +65,58 @@ test('production library storage retains identical ordinary and scoped originals
           place: null,
           importedAt: '2026-01-01T00:00:00Z',
           importSource: 'test',
-          keyId: key.id,
         },
-        key.id,
+        Readable.from([plain]),
+        space.id,
       );
-      const envelopeKey = store.migrationKey(key.id)!;
-      await blobs.putScopedOriginal(Readable.from([plain]), envelopeKey, id, metadata.get('item', id)!.blobRef!);
+      assert.equal(photo.contentHash, contentHash);
+      assert.equal(photo.locked, false);
+      assert.notEqual(metadata.get('item', id)?.blobRef, contentHash);
     }
+    const originalKeyId = photos.get('first')!.keyId;
+    const originalIdentity = new KeyringRepository(db).get(originalKeyId)!;
+    const originalCiphertext = await buffer(blobs.getEncryptedStream(contentHash, 'first'));
+    store.forkForSync();
+    keyring.reconcile();
+    assert.equal(store.migrationKey(originalKeyId), undefined);
+    await keyring.scoped.updateItems(
+      [
+        {
+          id: 'first',
+          update: (document) => {
+            assert.ok(document !== null && typeof document === 'object' && !Array.isArray(document));
+            return { ...document, title: 'private edited title' };
+          },
+        },
+      ],
+      () => undefined,
+    );
+    assert.equal(photos.get('first')?.title, 'private edited title');
+    assert.equal(photos.get('first')?.keyId, originalKeyId);
+    assert.notEqual(metadata.get('item', 'first')?.keyId, originalKeyId);
+    assert.equal(new KeyringRepository(db).get(originalKeyId)?.keyRef, originalIdentity.keyRef);
+    assert.equal(new KeyringRepository(db).get(originalKeyId)?.version, originalIdentity.version);
+    assert.deepEqual(await buffer(blobs.getEncryptedStream(contentHash, 'first')), originalCiphertext);
+    const beforeRollback = metadata.get('item', 'first')!.sealed;
+    await assert.rejects(
+      keyring.scoped.updateItems(
+        [
+          {
+            id: 'first',
+            update: (document) => {
+              assert.ok(document !== null && typeof document === 'object' && !Array.isArray(document));
+              return { ...document, title: 'must roll back' };
+            },
+          },
+        ],
+        () => {
+          throw new Error('ordinary batch mutation failed');
+        },
+      ),
+      /batch mutation failed/u,
+    );
+    assert.deepEqual(metadata.get('item', 'first')?.sealed, beforeRollback);
+    assert.equal(photos.get('first')?.title, 'private edited title');
     for (const id of ['ordinary', 'first', 'second']) {
       assert.equal(blobs.hasOriginal(contentHash, id), true);
       assert.deepEqual(await buffer(blobs.getStream(contentHash, store.resolver(), id)), plain);

@@ -1,24 +1,29 @@
 /** Scoped projection/recovery work holds custody until cancellation has drained. */
 export class ScopedKeyringTasks {
   private readonly controller = new AbortController();
-  private readonly pending = new Set<Promise<void>>();
+  private readonly pending = new Set<Promise<unknown>>();
   private closing: Promise<void> | undefined;
 
   constructor(private readonly failed: (error: unknown) => void) {}
 
   run(task: (signal: AbortSignal) => Promise<void>): void {
+    void this.perform(task).catch((error: unknown) => {
+      if (!this.controller.signal.aborted) this.failed(error);
+    });
+  }
+
+  perform<T>(task: (signal: AbortSignal) => Promise<T>): Promise<T> {
     const { signal } = this.controller;
-    if (signal.aborted) return;
-    const job = Promise.resolve()
-      .then(async () => {
-        signal.throwIfAborted();
-        await task(signal);
-      })
-      .catch((error: unknown) => {
-        if (!signal.aborted) this.failed(error);
-      })
-      .finally(() => this.pending.delete(job));
+    const job = Promise.resolve().then(() => {
+      signal.throwIfAborted();
+      return task(signal);
+    });
     this.pending.add(job);
+    const remove = (): void => {
+      this.pending.delete(job);
+    };
+    void job.then(remove, remove);
+    return job;
   }
 
   close(): Promise<void> {
