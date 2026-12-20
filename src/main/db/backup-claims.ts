@@ -1,5 +1,6 @@
 import type BetterSqlite3 from 'better-sqlite3-multiple-ciphers';
 
+import { scopedBackupOriginals } from './scoped-backup-runtime.js';
 import { lockedDirtySnapshot, unavailableKeyIdsForPhoto } from './backup-key-availability.js';
 import { queryAll } from './sql.js';
 import { createManifestDebtStore } from '../backup/manifest-debt.js';
@@ -30,14 +31,15 @@ export interface OrdinaryClaimDetail {
  * preflight claim lookup, local-original presence, durable manifest debt. */
 export function createBackupClaimDeps(
   db: BetterSqlite3.Database,
-  blobs: { hasOriginal(contentHash: string): boolean },
+  blobs: { hasOriginal(contentHash: string, photoId?: string): boolean },
 ): Pick<
   BackupEngineDeps,
-  'claimsForContentHashes' | 'hasLocalOriginal' | 'manifestDebt' | 'unavailableKeyIdsForPhoto' | 'lockedDirtySnapshot'
+  'claimsForContentHashes' | 'hasLocalOriginal' | 'manifestDebt' | 'unavailableKeyIdsForPhoto' | 'lockedDirtySnapshot' | 'scopedOriginals'
 > {
   return {
+    scopedOriginals: scopedBackupOriginals(db),
     claimsForContentHashes: (hashes) => claimsForContentHashes(db, hashes),
-    hasLocalOriginal: (hash) => blobs.hasOriginal(hash),
+    hasLocalOriginal: (hash, id) => blobs.hasOriginal(hash, id),
     manifestDebt: createManifestDebtStore(db),
     unavailableKeyIdsForPhoto: (id) => unavailableKeyIdsForPhoto(db, id),
     lockedDirtySnapshot: () => lockedDirtySnapshot(db),

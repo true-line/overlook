@@ -32,6 +32,7 @@ const listKey: Readonly<Record<string, readonly string[]>> = {
   provenance: ['photoId'],
   variantFamilies: ['contentHash'],
   protectedFamilies: ['id'],
+  scopedFamilies: ['kind', 'id'],
   protectedAlbums: ['id'],
   protectedPhotos: ['id'],
   activity: ['eventId'],
@@ -65,6 +66,41 @@ function protectedFamilies(value: ObjectValue): CloudValue[] {
     album,
     photos: [...(byAlbum.get(album.id) ?? [])].sort((a, b) => a.id.localeCompare(b.id)),
   }));
+}
+/** Sealed item metadata and its original binding are indivisible. */
+function scopedFamilies(value: ObjectValue): CloudValue[] {
+  const metadata = value['scopedMetadata'] ?? [],
+    photos = value['photos'] ?? [];
+  if (!Array.isArray(metadata) || !Array.isArray(photos)) throw new Error('Invalid scoped cloud inventory.');
+  const byId = new Map<string, CloudValue>();
+  for (const photo of photos) {
+    if (!object(photo) || typeof photo['id'] !== 'string') throw new Error('Invalid cloud photo identity.');
+    byId.set(photo['id'], photo);
+  }
+  return metadata.map((entry) => {
+    if (!object(entry) || typeof entry['objectId'] !== 'string' || (entry['kind'] !== 'item' && entry['kind'] !== 'space'))
+      throw new Error('Invalid scoped cloud identity.');
+    const photo = entry['kind'] === 'item' ? byId.get(entry['objectId']) : undefined;
+    if (entry['kind'] === 'item' && photo === undefined) throw new Error('Scoped cloud item has no placeholder.');
+    return { id: entry['objectId'], kind: entry['kind'] ?? null, metadata: entry, ...(photo === undefined ? {} : { photo }) };
+  });
+}
+
+function photoIdentity(value: CloudValue): string {
+  return object(value) && typeof value['id'] === 'string' ? value['id'] : '';
+}
+
+function ordinaryPhotos(value: ObjectValue): CloudValue[] {
+  const families = scopedFamilies(value);
+  const ids = new Set(
+    families
+      .filter(object)
+      .filter((row) => row['kind'] === 'item')
+      .map((row) => row['id']),
+  );
+  const photos = value['photos'] ?? [];
+  if (!Array.isArray(photos)) throw new Error('Invalid cloud photo inventory.');
+  return photos.filter((photo) => object(photo) && !ids.has(photo['id']));
 }
 const setFields = new Set(['userTags', 'importedKeywords', 'suppressedKeywords', 'tags', 'hiddenAlbumIds']);
 const derivedRoot = new Set(['schema', 'databaseSchema', 'generatedAt', 'keyIds', 'totals', 'coverage']);
@@ -112,7 +148,7 @@ export function mergeCloudValues(
     if (equal(left, right)) return left;
     const field = path.at(-1) ?? '';
     const photo = path.length === 2 && path[0] === 'photos';
-    if (path.length === 2 && path[0] === 'protectedFamilies') {
+    if (path.length === 2 && ['protectedFamilies', 'scopedFamilies'].includes(path[0] ?? '')) {
       if (before !== undefined && ((left === undefined && !equal(right, before)) || (right === undefined && !equal(left, before))))
         return conflict(path, 'delete-edit', left, right);
       if (before !== undefined && right === undefined && left !== undefined) return conflict(path, 'delete-review', left, right);
@@ -147,8 +183,22 @@ export function mergeCloudValues(
           families.filter(object).flatMap((family) => (Array.isArray(family['photos']) ? family['photos'] : [])),
         ]);
       }
+      const hasScoped = path.length === 0 && [original, left, right].some((value) => value['scopedMetadata'] !== undefined);
+      if (hasScoped) {
+        const families = merge(scopedFamilies(original), scopedFamilies(left), scopedFamilies(right), ['scopedFamilies']);
+        const ordinary = merge(ordinaryPhotos(original), ordinaryPhotos(left), ordinaryPhotos(right), ['photos']);
+        if (!Array.isArray(families) || !Array.isArray(ordinary)) throw new Error('Invalid merged scoped cloud inventory.');
+        entries.push(['scopedMetadata', families.filter(object).map((family) => family['metadata'] ?? null)]);
+        entries.push([
+          'photos',
+          [...ordinary, ...families.filter(object).flatMap((family) => (family['photo'] === undefined ? [] : [family['photo']]))].sort(
+            (a, b) => photoIdentity(a).localeCompare(photoIdentity(b)),
+          ),
+        ]);
+      }
       for (const key of [...new Set([...Object.keys(original), ...Object.keys(left), ...Object.keys(right)])].sort()) {
         if (hasProtected && ['protectedAlbums', 'protectedPhotos'].includes(key)) continue;
+        if (hasScoped && ['photos', 'scopedMetadata'].includes(key)) continue;
         // These are recalculated by the manifest builder, never conflict choices.
         const value = path.length === 0 && derivedRoot.has(key) ? left[key] : merge(original[key], left[key], right[key], [...path, key]);
         if (value !== undefined) entries.push([key, value]);

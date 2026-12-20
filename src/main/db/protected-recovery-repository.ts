@@ -20,6 +20,7 @@ import type {
   ProtectedBackupObjectV3,
   ProtectedBackupPhotoV3,
 } from '../backup/backup-manifest.js';
+import type { BackupManifestV17 } from '../backup/backup-manifest-scoped.js';
 import { protectedObjectPath } from '../backup/protected-object-path.js';
 import { queryAll, queryGet, run, runNamed } from './sql.js';
 
@@ -253,7 +254,8 @@ export class ProtectedRecoveryRepository {
       | BackupManifestV13
       | BackupManifestV14
       | BackupManifestV15
-      | BackupManifestV16,
+      | BackupManifestV16
+      | BackupManifestV17,
   ): void {
     this.db.transaction(() => {
       for (const album of manifest.protectedAlbums) {

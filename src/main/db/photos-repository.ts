@@ -34,6 +34,7 @@ import {
 import { readGalleryPolicy, writeGalleryPolicy } from './gallery-policy-repository.js';
 import type { GalleryPolicy } from '../../shared/library/gallery-policy.js';
 import { manifestSnapshot as readManifestSnapshot, restoreManifest as restoreManifestFromBackup } from './photo-backup-repository.js';
+import { photoConsistencyRows } from './photo-consistency-rows.js';
 import { PhotoMetadataRepository } from './photo-metadata-repository.js';
 import { readLibraryStats } from './library-stats-repository.js';
 
@@ -62,6 +63,15 @@ export class PhotosRepository {
 
   constructor(private readonly db: BetterSqlite3.Database) {
     this.metadata = new PhotoMetadataRepository(db);
+  }
+
+  private hasScopedPhotos(): boolean {
+    return (
+      queryGet<{ present: number }>(
+        this.db,
+        `SELECT 1 AS present FROM sqlite_temp_master WHERE type = 'view' AND name = 'ordinary_visible_photos'`,
+      ) !== undefined
+    );
   }
 
   /** Inserts the photo and its sync_ledger row (status local, dirty) atomically. */
@@ -111,9 +121,10 @@ export class PhotosRepository {
    * A query that tokenizes to nothing (pure punctuation/whitespace) falls
    * back to the legacy case-insensitive substring match. */
   page(request: PageRequest): PageResult {
-    const plan = buildQueryPlan(request, this.galleryPolicy());
-    // The ranked branch's ORDER BY must stay the literal `rank` token (see
-    // fromRanked) — it can't reuse ORDERINGS' generic `sort_key`/tuple-
+    const plan = buildQueryPlan(request, this.galleryPolicy(), this.hasScopedPhotos());
+    // The ordinary ranked branch keeps the literal `rank` token (see
+    // fromRanked). Scoped search merges two indexes and adds rowid as a
+    // deterministic tie break. Neither can reuse ORDERINGS' generic `sort_key`/tuple-
     // cursor shape without losing the index-order optimization, so the tie
     // break for its cursor lives in an OR'd WHERE predicate instead. The tie
     // break itself must be `ph.rowid`, not `p.id`: FTS5 only guarantees rank
@@ -125,7 +136,7 @@ export class PhotosRepository {
     let fromClause: string, orderByClause: string, cursorClause: string;
     if (plan.ftsQuery !== null) {
       fromClause = plan.fromClause;
-      orderByClause = 'ORDER BY rank';
+      orderByClause = plan.orderByClause;
       cursorClause =
         request.cursor === undefined
           ? ''
@@ -173,11 +184,11 @@ export class PhotosRepository {
 
   /** Top keyword candidates used by ADR-0018 reciprocal-rank fusion. */
   searchIds(request: LibraryQuery, limit: number): readonly string[] {
-    const plan = buildQueryPlan(request, this.galleryPolicy());
+    const plan = buildQueryPlan(request, this.galleryPolicy(), this.hasScopedPhotos());
     const order = request.order ?? 'date';
     return queryAll<{ id: string }>(
       this.db,
-      `${plan.ftsQuery !== null ? selectRankedWithProjection('p.id') : selectWithProjection(order, 'p.id')}
+      `${plan.ftsQuery !== null ? selectRankedWithProjection('p.id', plan.scopedSearch) : selectWithProjection(order, 'p.id')}
        WHERE ${plan.whereClause}
        ${plan.orderByClause}
        LIMIT @limit`,
@@ -203,11 +214,11 @@ export class PhotosRepository {
 
   /** Returns every ID in the logical collection, independent of paging. */
   selectAllIds(request: LibraryQuery): readonly string[] {
-    const plan = buildQueryPlan(request, this.galleryPolicy());
+    const plan = buildQueryPlan(request, this.galleryPolicy(), this.hasScopedPhotos());
     const order = request.order ?? 'date';
     const rows = queryAll<{ id: string }>(
       this.db,
-      `${plan.ftsQuery !== null ? selectRankedWithProjection('p.id') : selectWithProjection(order, 'p.id')}
+      `${plan.ftsQuery !== null ? selectRankedWithProjection('p.id', plan.scopedSearch) : selectWithProjection(order, 'p.id')}
        WHERE ${plan.whereClause}
        ${plan.orderByClause}`,
       plan.params,
@@ -217,11 +228,11 @@ export class PhotosRepository {
 
   /** Resolves one inclusive range against the complete active projection. */
   selectionRange(request: SelectionRangeRequest): readonly string[] {
-    const plan = buildQueryPlan(request, this.galleryPolicy());
+    const plan = buildQueryPlan(request, this.galleryPolicy(), this.hasScopedPhotos());
     const order = request.order ?? 'date';
     const ids = queryAll<{ id: string }>(
       this.db,
-      `${plan.ftsQuery !== null ? selectRankedWithProjection('p.id') : selectWithProjection(order, 'p.id')}
+      `${plan.ftsQuery !== null ? selectRankedWithProjection('p.id', plan.scopedSearch) : selectWithProjection(order, 'p.id')}
        WHERE ${plan.whereClause}
        ${plan.orderByClause}`,
       plan.params,
@@ -332,6 +343,7 @@ export class PhotosRepository {
       this.db,
       `${SELECT}
        WHERE p.deleted_at IS NULL
+         AND NOT EXISTS (SELECT 1 FROM scoped_metadata s WHERE s.kind = 'item' AND s.object_id = p.id)
          AND ((@photoIds IS NOT NULL AND p.file_kind IN ('jpeg', 'png', 'raw', 'heic', 'gif', 'webp')
            AND p.id IN (SELECT value FROM json_each(@photoIds))) OR
            (@photoIds IS NULL AND (EXISTS (SELECT 1 FROM photo_edit_bake_debt d WHERE d.photo_id = p.id) OR p.preview_repair_pending = 1 OR
@@ -478,8 +490,11 @@ export class PhotosRepository {
    *  filter — re-importing them is still "not new". */
   hasContentHash(contentHash: string): boolean {
     return (
-      queryGet<{ one: number }>(this.db, 'SELECT 1 AS one FROM ordinary_visible_photos WHERE content_hash = ? LIMIT 1', contentHash) !==
-      undefined
+      queryGet<{ one: number }>(
+        this.db,
+        'SELECT 1 AS one FROM main.ordinary_visible_photos WHERE content_hash = ? LIMIT 1',
+        contentHash,
+      ) !== undefined
     );
   }
 
@@ -743,12 +758,8 @@ export class PhotosRepository {
 
   /** Ordinary consistency rows only. Hidden migration custody is supplied
    * separately as ownership-only hashes so it can never enter reports. */
-  allRows(): readonly { id: string; contentHash: string; syncState: string; derivativeKey: string }[] {
-    return queryAll<{ id: string; content_hash: string; derivative_key: string; status: string | null }>(
-      this.db,
-      `SELECT p.id, p.content_hash, p.derivative_key, l.status
-         FROM ordinary_visible_photos p LEFT JOIN sync_ledger l ON l.photo_id = p.id`,
-    ).map((row) => ({ id: row.id, contentHash: row.content_hash, derivativeKey: row.derivative_key, syncState: row.status ?? 'local' }));
+  allRows(): ReturnType<typeof photoConsistencyRows> {
+    return photoConsistencyRows(this.db);
   }
 
   /** Ordinary blob references held by an in-flight protected migration.
@@ -802,6 +813,16 @@ export class PhotosRepository {
 
   manifestSnapshot(): ReturnType<typeof readManifestSnapshot> {
     return readManifestSnapshot(this.db, toRecord);
+  }
+
+  /** Snapshot sealed items as their durable placeholders, never their projection. */
+  scopedManifestSnapshot(): ReturnType<typeof readManifestSnapshot> {
+    return readManifestSnapshot(this.db, toRecord, true);
+  }
+
+  scopedOriginalRef(photoId: string): string | undefined {
+    return queryGet<{ ref: string }>(this.db, "SELECT blob_ref AS ref FROM scoped_metadata WHERE kind = 'item' AND object_id = ?", photoId)
+      ?.ref;
   }
 
   /** Rebuilds a fresh catalog from a verified manifest (#288). The staged

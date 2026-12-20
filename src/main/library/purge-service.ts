@@ -27,6 +27,7 @@ export interface PurgeSummary {
 
 export interface PurgeDeps {
   readonly repo: {
+    readonly scopedOriginalRef?: ((photoId: string) => string | undefined) | undefined;
     readonly getDeleted: (photoId: string) => PhotoRecord | undefined;
     readonly getAny: (photoId: string) => PhotoRecord | undefined;
     readonly purgeRow: (photoId: string) => void;
@@ -43,6 +44,7 @@ export interface PurgeDeps {
   /** Persists exclusion cleanup and removes the row in one transaction. */
   readonly purgeExcluding?: ((photoId: string, authorized: boolean) => Promise<number>) | undefined;
   readonly blobs: {
+    readonly deleteScopedOriginal?: ((ref: string) => Promise<void>) | undefined;
     readonly deleteOriginal: (contentHash: string) => Promise<void>;
     readonly deleteThumbs: (contentHash: string) => Promise<void>;
     /** Removes the photo's whole companion set (#484). */
@@ -98,6 +100,9 @@ export class PurgeService {
         protectedCount += 1;
         continue;
       }
+      const scopedRef = this.deps.repo.scopedOriginalRef?.(photoId);
+      if (scopedRef !== undefined && this.deps.blobs.deleteScopedOriginal === undefined)
+        throw new Error('scoped original cleanup is unavailable');
       // Capture immutable object identities before reference rows CASCADE.
       const sidecars =
         this.deps.repo.sidecarObjectsForPhoto?.(photoId) ??
@@ -122,14 +127,15 @@ export class PurgeService {
       // …but the original asset may back other variants (trashed siblings
       // count — they still own their bytes until their own purge). Custody,
       // its legacy derivatives, and the remote copy go only at last reference.
-      if (this.deps.repo.countAnyByContentHash(photo.contentHash) === 0) {
-        await this.deps.blobs.deleteOriginal(photo.contentHash);
-        if (photo.derivativeKey !== photo.contentHash) await this.deps.blobs.deleteThumbs(photo.contentHash);
+      if (scopedRef !== undefined || this.deps.repo.countAnyByContentHash(photo.contentHash) === 0) {
+        if (scopedRef !== undefined) await this.deps.blobs.deleteScopedOriginal?.(scopedRef);
+        else await this.deps.blobs.deleteOriginal(photo.contentHash);
+        if (scopedRef === undefined && photo.derivativeKey !== photo.contentHash) await this.deps.blobs.deleteThumbs(photo.contentHash);
         if (!pendingExclusion && photo.coverage !== 'excluded')
           remoteFailures += await this.deleteRemote(
             photoId,
-            photo.contentHash,
-            blobPath(photo.contentHash),
+            scopedRef ?? photo.contentHash,
+            blobPath(scopedRef ?? photo.contentHash),
             remoteProvider,
             remoteFailureReason,
           );

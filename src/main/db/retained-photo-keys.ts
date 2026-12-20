@@ -15,11 +15,28 @@ export function migrateRetainedPhotoKeys(db: BetterSqlite3.Database): void {
 export const PHOTO_KEY_PRESENT_SQL = `CASE WHEN EXISTS (
   SELECT 1 FROM retained_photo_keys r JOIN keys rk ON rk.id = r.key_id
   WHERE r.photo_id = p.id AND rk.material_present = 0
+) OR EXISTS (
+  SELECT 1 FROM scoped_metadata s JOIN keys sk ON sk.id = s.key_id
+  LEFT JOIN temp.scoped_metadata_cache c ON c.kind = s.kind AND c.object_id = s.object_id
+  WHERE s.kind = 'item' AND s.object_id = p.id AND
+    (sk.material_present = 0 OR c.object_id IS NULL OR COALESCE(k.material_present, 0) = 0)
+) OR EXISTS (
+  SELECT 1 FROM scoped_item_spaces link JOIN scoped_metadata s ON s.kind = 'space' AND s.object_id = link.space_id
+  JOIN keys sk ON sk.id = s.key_id
+  LEFT JOIN temp.scoped_metadata_cache c ON c.kind = s.kind AND c.object_id = s.object_id
+  WHERE link.photo_id = p.id AND (sk.material_present = 0 OR c.object_id IS NULL)
 ) THEN 0 ELSE k.material_present END`;
 
 /** Name one absent required key; importing it lets the next read expose any
  * remaining missing key without confusing it with the current write key. */
 export const PHOTO_MISSING_KEY_SQL = `CASE WHEN k.material_present = 0 THEN p.key_id ELSE (
-  SELECT MIN(r.key_id) FROM retained_photo_keys r JOIN keys rk ON rk.id = r.key_id
-  WHERE r.photo_id = p.id AND rk.material_present = 0
+  SELECT MIN(key_id) FROM (
+    SELECT r.key_id FROM retained_photo_keys r JOIN keys rk ON rk.id = r.key_id
+    WHERE r.photo_id = p.id AND rk.material_present = 0
+    UNION ALL SELECT s.key_id FROM scoped_metadata s JOIN keys sk ON sk.id = s.key_id
+    WHERE s.kind = 'item' AND s.object_id = p.id AND sk.material_present = 0
+    UNION ALL SELECT s.key_id FROM scoped_item_spaces link
+    JOIN scoped_metadata s ON s.kind = 'space' AND s.object_id = link.space_id
+    JOIN keys sk ON sk.id = s.key_id WHERE link.photo_id = p.id AND sk.material_present = 0
+  )
 ) END`;

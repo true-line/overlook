@@ -21,7 +21,7 @@ const messages = defineMessages({
   hint: {
     id: 'settings.keyring.hint',
     defaultMessage:
-      'Every key this library has sealed photos under. Export a key before removing it — photos under a removed key stay locked until the same key is imported again.',
+      'Every key this library has used. Export a key before removing it — items under a removed key stay locked until the same key is imported again.',
   },
   importKey: { id: 'settings.keyring.import', defaultMessage: 'Import key…' },
   exportKey: { id: 'settings.keyring.export', defaultMessage: 'Export…' },
@@ -32,12 +32,14 @@ const messages = defineMessages({
   retired: { id: 'settings.keyring.badge.retired', defaultMessage: 'Retired' },
   absent: { id: 'settings.keyring.badge.absent', defaultMessage: 'Not on this device' },
   imported: { id: 'settings.keyring.badge.imported', defaultMessage: 'Imported' },
+  item: { id: 'settings.keyring.badge.item', defaultMessage: 'Item key' },
+  space: { id: 'settings.keyring.badge.space', defaultMessage: 'Space key' },
   meta: { id: 'settings.keyring.meta', defaultMessage: '{fingerprint} · {usage}' },
   noFingerprint: { id: 'settings.keyring.noFingerprint', defaultMessage: '—' },
   usage: {
     id: 'settings.keyring.usage',
     defaultMessage:
-      '{photos, plural, =0 {nothing sealed} one {# photo} other {# photos}}{sidecars, plural, =0 {} one { · # sidecar} other { · # sidecars}} · {bytes}',
+      '{objects, plural, =0 {nothing sealed} other {{photos, plural, =0 {no photos} one {# photo} other {# photos}}{sidecars, plural, =0 {} one { · # sidecar} other { · # sidecars}}{metadata, plural, =0 {} one { · # metadata document} other { · # metadata documents}}}} · {bytes}',
   },
   empty: { id: 'settings.keyring.empty', defaultMessage: 'The keyring is unavailable until the library opens.' },
 });
@@ -95,7 +97,9 @@ export function KeyringSection(): ReactElement {
                   {key.label === null ? null : <span>{key.label}</span>}
                   {key.active ? <Badge tone="green">{intl.formatMessage(messages.writeKey)}</Badge> : null}
                   {key.databaseKey ? <Badge tone="cyan">{intl.formatMessage(messages.databaseKey)}</Badge> : null}
-                  {!key.active && key.present ? <Badge>{intl.formatMessage(messages.retired)}</Badge> : null}
+                  {!key.active && key.present && key.kind === 'library' ? <Badge>{intl.formatMessage(messages.retired)}</Badge> : null}
+                  {key.kind === 'item' ? <Badge>{intl.formatMessage(messages.item)}</Badge> : null}
+                  {key.kind === 'space' ? <Badge>{intl.formatMessage(messages.space)}</Badge> : null}
                   {key.present ? null : <Badge tone="amber">{intl.formatMessage(messages.absent)}</Badge>}
                   {key.origin === 'imported' ? <Badge>{intl.formatMessage(messages.imported)}</Badge> : null}
                 </div>
@@ -104,7 +108,9 @@ export function KeyringSection(): ReactElement {
                     fingerprint: key.fingerprint ?? intl.formatMessage(messages.noFingerprint),
                     usage: intl.formatMessage(messages.usage, {
                       photos: key.usage.photos,
+                      objects: key.usage.photos + key.usage.sidecars + key.usage.metadata,
                       sidecars: key.usage.sidecars,
+                      metadata: key.usage.metadata,
                       bytes: formatBytes(key.usage.bytes),
                     }),
                   })}

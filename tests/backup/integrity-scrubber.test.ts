@@ -33,6 +33,36 @@ const HASH_A = 'aa'.repeat(32);
 const HASH_B = 'bb'.repeat(32);
 const HASH_C = 'cc'.repeat(32);
 
+test('scoped integrity repair uses the opaque remote reference', async () => {
+  const provider = new MockProvider({ rootDir: mkdtempSync(join(tmpdir(), 'overlook-scoped-integrity-')) });
+  const ciphertext = Buffer.from('encrypted original');
+  const ref = 'dd'.repeat(32);
+  const audits: string[] = [];
+  const scrubber = new BackupIntegrityScrubber({
+    provider,
+    batchSize: 10,
+    items: () => [{ id: 'scoped', assetOwnerId: null, contentHash: HASH_A, syncState: 'synced' }],
+    remoteRef: () => ref,
+    hasLocal: () => true,
+    encryptedStream: () => Readable.from([ciphertext]),
+    verifyRemoteCiphertext: () => Promise.resolve(true),
+    markUnrecoverable: () => undefined,
+    cursor: { load: () => Promise.resolve({ version: 1, afterId: null, completedAt: null }), save: () => Promise.resolve() },
+    audit: (line) => audits.push(line),
+    now: () => new Date('2026-07-15T03:00:00.000Z'),
+  });
+  assert.equal((await scrubber.scrub()).repaired, 1);
+  assert.deepEqual(await buffer(await provider.getStream(remotePath(ref))), ciphertext);
+  assert.equal(
+    (await provider.list('blobs')).some((item) => item.path.endsWith(HASH_A)),
+    false,
+  );
+  assert.equal(
+    audits.some((line) => line.includes(HASH_A)),
+    false,
+  );
+});
+
 function remotePath(hash: string): string {
   return `blobs/${hash.slice(0, 2)}/${hash}`;
 }

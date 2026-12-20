@@ -1,3 +1,5 @@
+import { addAbortSignal, type Readable } from 'node:stream';
+import type { KeyResolver } from './envelope.js';
 import { assetOwnerOf } from '../../shared/library/asset-owner.js';
 import { readFile, stat } from 'node:fs/promises';
 
@@ -54,6 +56,10 @@ export async function probeKeyAgainstStore(
   blobStore: Pick<BlobStore, 'getThumbStream' | 'getStream' | 'hasOriginal'>,
   keyId: number,
   key: Buffer,
+  options: {
+    readonly signal?: AbortSignal;
+    readonly pendingOriginal?: (photoId: string, resolveKey: KeyResolver, signal?: AbortSignal) => Readable | null;
+  } = {},
 ): Promise<boolean> {
   const row = new KeyringRepository(db).get(keyId);
   const resolveKey = Object.assign((candidate: number): Buffer | undefined => (candidate === keyId ? key : undefined), {
@@ -61,20 +67,25 @@ export async function probeKeyAgainstStore(
       row?.keyRef === reference.keyRef && row.version === reference.version ? { id: keyId, key } : undefined,
   });
   for (const row of probeCandidates(db, keyId)) {
+    options.signal?.throwIfAborted();
     const openers = [
       () => blobStore.getThumbStream(row.derivative_key, 'thumb', resolveKey, row.id),
       () => blobStore.getThumbStream(row.derivative_key, 'mid', resolveKey, row.id),
-      () => (blobStore.hasOriginal(row.content_hash) ? blobStore.getStream(row.content_hash, resolveKey, assetOwnerOf(row)) : null),
+      () => (blobStore.hasOriginal(row.content_hash, row.id) ? blobStore.getStream(row.content_hash, resolveKey, assetOwnerOf(row)) : null),
+      () => options.pendingOriginal?.(row.id, resolveKey, options.signal) ?? null,
     ];
     for (const open of openers) {
       try {
         const stream = open();
         if (stream === null) continue;
+        if (options.signal !== undefined) addAbortSignal(options.signal, stream);
         for await (const _chunk of stream) {
+          options.signal?.throwIfAborted();
           // Drain: every authenticated chunk proves the key.
         }
         return true;
       } catch {
+        options.signal?.throwIfAborted();
         // The next candidate may still vouch for the key.
       }
     }

@@ -13,10 +13,12 @@ import {
   type PhotoMetadataUpdate,
   type PhotoTagManagement,
 } from '../../shared/library/photo-metadata.js';
-import { queryAll, runNamed } from './sql.js';
+import { queryAll, queryGet, runNamed, runNamedChanges } from './sql.js';
+import { PHOTO_KEY_PRESENT_SQL } from './retained-photo-keys.js';
 
 interface MetadataRow {
   readonly id: string;
+  readonly scoped: number;
   readonly title: string | null;
   readonly description: string | null;
   readonly importedKeywords: string;
@@ -84,62 +86,110 @@ export interface PhotoMetadataSummary {
   readonly varyingTags: readonly string[];
 }
 
+export interface PreparedPhotoMetadata {
+  readonly id: string;
+  readonly scoped: boolean;
+  readonly metadataVersion: number;
+  readonly title: string | null;
+  readonly description: string | null;
+  readonly importedKeywords: readonly string[];
+  readonly userTags: readonly string[];
+  readonly suppressedKeywords: readonly string[];
+}
+
+export interface PhotoMetadataPlan<Result extends PhotoMetadataMutationResult = PhotoMetadataMutationResult> {
+  readonly changes: readonly PreparedPhotoMetadata[];
+  readonly result: Result;
+}
+
+const IS_SCOPED_SQL = "EXISTS (SELECT 1 FROM scoped_metadata scoped WHERE scoped.kind = 'item' AND scoped.object_id = p.id)";
+const READABLE_METADATA_SQL = `(NOT ${IS_SCOPED_SQL} OR (${PHOTO_KEY_PRESENT_SQL}) = 1)`;
+
+function planRow(row: MetadataRow, request: PhotoMetadataUpdate): PreparedPhotoMetadata | undefined {
+  const current = rowState(row);
+  const added = normalizePhotoTags(request.addTags ?? []);
+  const removedKeys = keys(request.removeTags ?? []);
+  const addedKeys = keys(added);
+  const user = normalizePhotoTags([...without(current.user, removedKeys), ...added]);
+  const importedKeys = keys(current.imported);
+  const suppressed = normalizePhotoTags([
+    ...without(current.suppressed, addedKeys),
+    ...(request.removeTags ?? []).filter((tag) => importedKeys.has(photoTagKey(tag))),
+  ]);
+  const title = Object.hasOwn(request, 'title') ? (request.title ?? null) : current.title;
+  const description = Object.hasOwn(request, 'description') ? (request.description ?? null) : current.description;
+  if (
+    title === current.title &&
+    description === current.description &&
+    sameTags(user, current.user) &&
+    sameTags(suppressed, current.suppressed)
+  )
+    return undefined;
+  if (effectivePhotoTags(current.imported, user, suppressed).length > MAX_PHOTO_TAGS)
+    throw new Error(`a photo can have at most ${String(MAX_PHOTO_TAGS)} effective tags`);
+  return {
+    id: row.id,
+    scoped: row.scoped === 1,
+    metadataVersion: row.metadataVersion,
+    title,
+    description,
+    importedKeywords: current.imported,
+    userTags: user,
+    suppressedKeywords: suppressed,
+  };
+}
+
 export class PhotoMetadataRepository {
   constructor(private readonly db: BetterSqlite3.Database) {}
 
   update(input: PhotoMetadataUpdate): PhotoMetadataMutationResult {
+    const plan = this.planUpdate(input);
+    this.applyPrepared(plan.changes);
+    return plan.result;
+  }
+
+  planUpdate(input: PhotoMetadataUpdate): PhotoMetadataPlan {
     const request = photoMetadataUpdateSchema.parse(input);
     const requested = [...new Set(request.photoIds)];
     const rows = this.rows(requested);
-    const changed: string[] = [];
+    const changes = rows.flatMap((row) => {
+      const change = planRow(row, request);
+      return change === undefined ? [] : [change];
+    });
+    return {
+      changes,
+      result: {
+        updated: changes.length,
+        unchanged: rows.length - changes.length,
+        missing: requested.length - rows.length,
+        photoIds: changes.map((change) => change.id),
+      },
+    };
+  }
+
+  applyPrepared(changes: readonly PreparedPhotoMetadata[]): void {
     this.db.transaction(() => {
-      for (const row of rows) {
-        const current = rowState(row);
-        const added = normalizePhotoTags(request.addTags ?? []);
-        const removedKeys = keys(request.removeTags ?? []);
-        const addedKeys = keys(added);
-        const user = normalizePhotoTags([...without(current.user, removedKeys), ...added]);
-        const importedKeys = keys(current.imported);
-        const suppressed = normalizePhotoTags([
-          ...without(current.suppressed, addedKeys),
-          ...(request.removeTags ?? []).filter((tag) => importedKeys.has(photoTagKey(tag))),
-        ]);
-        const title = Object.hasOwn(request, 'title') ? (request.title ?? null) : current.title;
-        const description = Object.hasOwn(request, 'description') ? (request.description ?? null) : current.description;
-        if (
-          title === current.title &&
-          description === current.description &&
-          sameTags(user, current.user) &&
-          sameTags(suppressed, current.suppressed)
-        ) {
-          continue;
-        }
-        const effective = effectivePhotoTags(current.imported, user, suppressed);
-        if (effective.length > MAX_PHOTO_TAGS) throw new Error(`a photo can have at most ${String(MAX_PHOTO_TAGS)} effective tags`);
-        runNamed(
+      for (const change of changes) {
+        if (change.scoped) throw new Error('scoped metadata requires authenticated sealed publication');
+        const changed = runNamedChanges(
           this.db,
-          `UPDATE photos
-              SET user_title = @title,
-                  user_description = @description,
-                  user_tags = @userTags,
-                  suppressed_keywords = @suppressed,
-                  metadata_tags_search = @search,
-                  metadata_version = metadata_version + 1
-            WHERE id = @id`,
+          `UPDATE photos SET user_title = @title, user_description = @description, user_tags = @userTags,
+            suppressed_keywords = @suppressed, metadata_tags_search = @search, metadata_version = metadata_version + 1
+           WHERE id = @id AND metadata_version = @metadataVersion`,
           {
-            id: row.id,
-            title,
-            description,
-            userTags: JSON.stringify(user),
-            suppressed: JSON.stringify(suppressed),
-            search: effective.join(' '),
+            id: change.id,
+            metadataVersion: change.metadataVersion,
+            title: change.title,
+            description: change.description,
+            userTags: JSON.stringify(change.userTags),
+            suppressed: JSON.stringify(change.suppressedKeywords),
+            search: effectivePhotoTags(change.importedKeywords, change.userTags, change.suppressedKeywords).join(' '),
           },
         );
-        markDirty(this.db, row.id);
-        changed.push(row.id);
+        if (changed !== 1) throw new Error('photo metadata changed before publication');
+        markDirty(this.db, change.id);
       }
     })();
-    return { updated: changed.length, unchanged: rows.length - changed.length, missing: requested.length - rows.length, photoIds: changed };
   }
 
   summary(photoIds: readonly string[]): PhotoMetadataSummary {
@@ -190,6 +240,12 @@ export class PhotoMetadataRepository {
   }
 
   manage(input: PhotoTagManagement): PhotoMetadataMutationResult & { readonly merged: boolean } {
+    const plan = this.planManage(input);
+    this.applyPrepared(plan.changes);
+    return plan.result;
+  }
+
+  planManage(input: PhotoTagManagement): PhotoMetadataPlan<PhotoMetadataMutationResult & { readonly merged: boolean }> {
     const request = photoTagManagementSchema.parse(input);
     const rows = this.allRows();
     const sourceKey = photoTagKey(request.source);
@@ -197,17 +253,30 @@ export class PhotoMetadataRepository {
     const matching = rows.filter((row) => effectivePhotoTags(...this.tagState(row)).some((tag) => photoTagKey(tag) === sourceKey));
     const merged =
       targetKey !== null && rows.some((row) => effectivePhotoTags(...this.tagState(row)).some((tag) => photoTagKey(tag) === targetKey));
-    const aggregate = this.db.transaction(() =>
-      matching.flatMap(
-        (row) =>
-          this.update({
-            photoIds: [row.id],
-            removeTags: [request.source],
-            ...(request.operation === 'rename' ? { addTags: [request.target] } : {}),
-          }).photoIds,
-      ),
-    )();
-    return { updated: aggregate.length, unchanged: rows.length - aggregate.length, missing: 0, photoIds: aggregate, merged };
+    const changes = matching.flatMap((row) => {
+      const change = planRow(row, {
+        photoIds: [row.id],
+        removeTags: [request.source],
+        ...(request.operation === 'rename' ? { addTags: [request.target] } : {}),
+      });
+      return change === undefined ? [] : [change];
+    });
+    const missing =
+      queryGet<{ count: number }>(
+        this.db,
+        `SELECT count(*) AS count FROM ordinary_visible_photos p LEFT JOIN keys k ON k.id = p.key_id
+       WHERE ${IS_SCOPED_SQL} AND NOT (${READABLE_METADATA_SQL})`,
+      )?.count ?? 0;
+    return {
+      changes,
+      result: {
+        updated: changes.length,
+        unchanged: rows.length - changes.length,
+        missing,
+        photoIds: changes.map((change) => change.id),
+        merged,
+      },
+    };
   }
 
   suggestions(query: string, limit: number): { readonly name: string; readonly count: number }[] {
@@ -248,11 +317,11 @@ export class PhotoMetadataRepository {
       found.push(
         ...queryAll<MetadataRow>(
           this.db,
-          `SELECT id, user_title AS title, user_description AS description,
+          `SELECT p.id, ${IS_SCOPED_SQL} AS scoped, user_title AS title, user_description AS description,
                   imported_keywords AS importedKeywords, user_tags AS userTags,
                   suppressed_keywords AS suppressedKeywords, metadata_version AS metadataVersion
-             FROM ordinary_visible_photos
-            WHERE id IN (${chunk.map((_id, index) => `@id${String(index)}`).join(', ')})`,
+             FROM ordinary_visible_photos p LEFT JOIN keys k ON k.id = p.key_id
+            WHERE ${READABLE_METADATA_SQL} AND p.id IN (${chunk.map((_id, index) => `@id${String(index)}`).join(', ')})`,
           params,
         ),
       );
@@ -263,10 +332,10 @@ export class PhotoMetadataRepository {
   private allRows(): MetadataRow[] {
     return queryAll<MetadataRow>(
       this.db,
-      `SELECT id, user_title AS title, user_description AS description,
+      `SELECT p.id, ${IS_SCOPED_SQL} AS scoped, user_title AS title, user_description AS description,
               imported_keywords AS importedKeywords, user_tags AS userTags,
               suppressed_keywords AS suppressedKeywords, metadata_version AS metadataVersion
-         FROM ordinary_visible_photos`,
+         FROM ordinary_visible_photos p LEFT JOIN keys k ON k.id = p.key_id WHERE ${READABLE_METADATA_SQL}`,
     );
   }
 }

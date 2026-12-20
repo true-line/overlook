@@ -9,7 +9,9 @@ import { events } from '../shared/ipc/channels.js';
 import { createActivityFacade } from './activity/activity-publication.js';
 import { createHistoryService } from './history/history-runtime.js';
 import { createEmitter } from '../shared/ipc/registry.js';
-import { BlobStore, BlobStoreError } from './blobs/blob-store.js';
+import { BlobStoreError } from './blobs/blob-store.js';
+import { openLibraryBlobStore } from './library/library-blob-store.js';
+import { pendingCountEvents } from './library/pending-count-events.js';
 import { broadcast, registerWindowAllClosedQuit, reloadContentWindowsForLock, relaunchLocked } from './app-window.js';
 import { createAppLockRuntime, registerAppLockIpc } from './crypto/app-lock-runtime.js';
 import { heldKeyAdmission } from './crypto/held-key-admission.js';
@@ -20,7 +22,6 @@ import { RecoveryExportReceipt } from './crypto/recovery-export-receipt.js';
 import { pickSafeStorage } from './crypto/safe-storage-runtime.js';
 import { createIntegrityAvailabilityNotifications, createOriginalRecoveryNotification } from './db/original-availability.js';
 import { openLibraryDatabase } from './db/database.js';
-import { KeyringRepository } from './db/keyring-repository.js';
 import { PhotosRepository, verifyInAllPhotosAsync, verifySearchIndexAsync } from './db/photos-repository.js';
 import type { FullService } from './fullres/full-service.js';
 import { createFullRuntime } from './fullres/full-runtime.js';
@@ -55,8 +56,7 @@ import { StartupMaintenance } from './library/startup-maintenance.js';
 import { SyncLedger } from './backup/sync-ledger.js';
 import { createBackupClaimDeps } from './db/backup-claims.js';
 import { pickRecoveryKeyPath } from './crypto/recovery-key-picker.js';
-import { createKeyringService, requireKeyringService } from './crypto/keyring-factory.js';
-import type { KeyringService } from './crypto/keyring-service.js';
+import { createKeyringService, requireKeyringService, type LibraryKeyringService } from './crypto/keyring-factory.js';
 import { pickExportDestination } from './export/export-destination.js';
 import { registerIpcHandlers, registerRelocationHandlers } from './ipc.js';
 import { activateSettingsLibrary, configureSettingsLibrary, getSettingsStore } from './settings/settings-runtime.js';
@@ -110,11 +110,10 @@ const registryRuntime = new LibraryRegistryRuntime({
   lockHolder: (dir) => readLockHolder(dir, instanceId),
 });
 const libraryDataDir = configureSettingsLibrary(() => registryRuntime.dataDir());
-let resetAppearance: () => void;
 
 const instanceId = ulid();
 const libraryLock = new LibraryLockSlot(libraryDataDir, instanceId);
-let libraryParts: LibraryParts | undefined;
+let resetAppearance: () => void, libraryParts: LibraryParts | undefined;
 const masterSlot = new AuthorizedLibraryActivation(productionInterop.unlockDesktop, () => egressRuntime.activateLibrary(getLibraryService));
 
 function getLibraryService(): LibraryService {
@@ -134,16 +133,15 @@ function getLibraryService(): LibraryService {
     const db = openLibraryDatabase({ path: path.join(dataDir, 'library.db'), dbKey });
     registryRuntime.markOpened();
     refreshCustodyHints(db, registryRuntime);
-    const keyRegistry = new KeyringRepository(db);
-    const store = new BlobStore({ dataDir, keyIdForReference: (reference) => keyRegistry.byRef(reference.keyRef, reference.version)?.id });
-    const blobStoreReady = store.init();
+    const { store, ready: blobStoreReady } = openLibraryBlobStore(db, dataDir);
+    const libraryId = getProviderRuntime().libraryId();
     keyringService = createKeyringService({
-      ...{ db, keyStore, blobStore: store, harnessEnv, libraryChanged: applicationEvents.libraryChanged },
+      ...{ db, keyStore, libraryId, blobStore: store, harnessEnv, libraryChanged: applicationEvents.libraryChanged },
+      scopedRecovery: { dataDir, ready: blobStoreReady },
       invalidate: (id) => [thumbService, fullService].forEach((service) => service?.invalidate(id)),
-      pendingCountChanged: (count) => emitPendingCount({ count }),
+      pendingCountChanged: pendingCountEvents(emitPendingCount, scheduleAutoBackup),
       schedulePreviewRepair: (hashes) => ensureMaintenanceServices().rawRepair.schedule(hashes),
     });
-    const libraryId = getProviderRuntime().libraryId();
     const protectedRuntime = new ProtectedRuntime({
       dataDir,
       db,
@@ -172,34 +170,33 @@ function getLibraryService(): LibraryService {
       },
     });
     libraryParts = {
+      scoped: keyringService.scopedCloud,
       db,
       blobStore: store,
       blobStoreReady,
       keyStore,
       protected: protectedRuntime,
     };
-    libraryService = new LibraryService(db, {
-      photosRestored: (hashes) => ensureMaintenanceServices().rawRepair.schedule(hashes),
-      libraryChanged: (photoIds, membership, albumIds) => {
-        applicationEvents.libraryChanged({
-          photoIds: [...photoIds],
-          membership,
-          ...(albumIds === undefined ? {} : { albumIds: [...albumIds] }),
-        });
-        notifyEmbeddingEligibilityChanged(photoIds);
+    libraryService = new LibraryService(
+      db,
+      {
+        photosRestored: (hashes) => ensureMaintenanceServices().rawRepair.schedule(hashes),
+        libraryChanged: (photoIds, membership, albumIds) => {
+          applicationEvents.libraryChanged({
+            photoIds: [...photoIds],
+            membership,
+            ...(albumIds === undefined ? {} : { albumIds: [...albumIds] }),
+          });
+          notifyEmbeddingEligibilityChanged(photoIds);
+        },
+        originalClassificationChanged: (photoIds) => {
+          broadcast((win) => win.webContents.send(events.originalClassificationChanged.name, { photoIds: [...photoIds] }));
+          maintenance?.duplicates.service.notifyClassificationChanged(photoIds);
+        },
+        pendingCountChanged: pendingCountEvents(emitPendingCount, scheduleAutoBackup),
       },
-      originalClassificationChanged: (photoIds) => {
-        broadcast((win) => win.webContents.send(events.originalClassificationChanged.name, { photoIds: [...photoIds] }));
-        maintenance?.duplicates.service.notifyClassificationChanged(photoIds);
-      },
-      pendingCountChanged: (count) => {
-        emitPendingCount({ count });
-        // Dirtying edits (favorite, album membership, restore) behave like
-        // imports (#267): the debounced trigger runs under the same policy
-        // gates (auto-backup setting, connected provider).
-        if (count > 0) scheduleAutoBackup();
-      },
-    });
+      keyringService.scoped,
+    );
     registryRuntime.followDocumentSummary(() => new PhotosRepository(db).stats().photos, applicationEvents.onLibraryChanged);
     startupMaintenance.schedule();
     if (getSettingsStore().get().semanticSearchEnabled) getEmbeddingService();
@@ -275,7 +272,7 @@ function getThumbService(): ThumbService {
     const parts = requireParts('thumb service');
     const repo = new PhotosRepository(parts.db);
     thumbService = new ThumbService({
-      admit: (photoId) => repo.get(photoId) !== undefined,
+      admit: (photoId) => repo.get(photoId)?.locked === false,
       loadThumb: async (photoId, size) => {
         const photo = repo.get(photoId);
         if (photo === undefined) return null;
@@ -383,7 +380,7 @@ function markManifestDebt(): void {
   getBackupEngine();
   manifestSyncTrigger?.();
 }
-let coverageService: CoverageService | undefined, keyringService: KeyringService | undefined;
+let coverageService: CoverageService | undefined, keyringService: LibraryKeyringService | undefined;
 let purgeService: PurgeService | undefined,
   purgeRuntime: DrainablePurgeFacade | undefined,
   consistencyChecker: ConsistencyChecker | undefined;
@@ -493,7 +490,7 @@ function getBackupEngine(): BackupEngine {
       provider,
       ledger,
       dirtyPhotos: () => repo.dirtyPhotos(),
-      encryptedStream: (hash) => parts.blobStore.getEncryptedStream(hash),
+      encryptedStream: (hash, id) => parts.blobStore.getEncryptedStream(hash, id),
       sealManifest: (json) => sealManifestJson(json, parts.keyStore.currentKey()),
       sealRecoveryBootstrap: createRecoveryBootstrapSealer(parts.keyStore, () => getProviderRuntime().libraryId()),
       libraryId: () => getProviderRuntime().libraryId(),
@@ -547,7 +544,7 @@ function getBackupEngine(): BackupEngine {
     coverageService = createCoverageService(parts.db, getProviderRuntime, {
       ledger,
       restoreOriginals: (photoIds) => custody.offload.restoreOriginals(photoIds),
-      hasLocalOriginal: (hash) => parts.blobStore.hasOriginal(hash),
+      hasLocalOriginal: (hash, id) => parts.blobStore.hasOriginal(hash, id),
       remoteProvider: custodyRouting.remoteProvider,
       oweManifest: () => backupEngine?.oweManifest(),
       runBackup: () => getBackupEngine().run(),
@@ -657,7 +654,7 @@ async function closeLibraryResources(mode: 'restore' | 'lock' | 'switch'): Promi
     libraryParts?.protected.drain() ?? Promise.resolve(),
     purgeRuntime?.drain() ?? Promise.resolve(),
     embeddingRuntime?.close() ?? Promise.resolve(),
-    startupMaintenance.drain(),
+    Promise.all([startupMaintenance.drain(), keyringService?.close() ?? Promise.resolve()]),
     custodyRoutingLifecycle?.close() ?? Promise.resolve(),
     Promise.allSettled([
       ...activeBackupRuns,

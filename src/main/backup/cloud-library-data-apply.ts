@@ -10,12 +10,12 @@ import { queryGet, run, runNamed } from '../db/sql.js';
 import { canonicalJson } from '../../shared/library/edit-revision.js';
 import { hashEditRevision } from '../db/edit-revision-repository.js';
 import { cloudCatalogSchema, projectCloudCatalog, type CloudCatalog } from './cloud-catalog.js';
-import type { BackupManifestV16 } from './backup-manifest.js';
+import type { CloudBackupManifest } from './cloud-manifest.js';
 
 type Table = 'albums' | 'boards' | 'edit_revisions' | 'protected_album_records' | 'protected_photo_records' | 'protected_remote_objects';
 interface Context {
   readonly db: BetterSqlite3.Database;
-  readonly manifest: BackupManifestV16;
+  readonly manifest: CloudBackupManifest;
   readonly previous: CloudCatalog;
   readonly target: CloudCatalog;
 }
@@ -339,7 +339,7 @@ function applyProtected({ db, manifest, previous, target }: Context, options: Pr
 export function applyCloudLibraryData(
   options: ProtectedApplyOptions & {
     readonly db: BetterSqlite3.Database;
-    readonly manifest: BackupManifestV16;
+    readonly manifest: CloudBackupManifest;
     readonly previous: CloudCatalog;
   },
 ): void {

@@ -3,6 +3,7 @@ import type BetterSqlite3 from 'better-sqlite3-multiple-ciphers';
 
 import { migrate } from './migrations.js';
 import { configureEmbeddingVectorSchema, loadVectorExtension, vectorExtensionSupported } from './vector-extension.js';
+import { initializeScopedMetadataCache } from './scoped-metadata-repository.js';
 
 // Library database per ADR-0004 (whole-DB SQLCipher) + ADR-0005 (#69). The
 // DB key arrives as bytes (wrapped/unwrapped by #68's KeyStore at
@@ -44,6 +45,7 @@ export function openLibraryDatabase(options: OpenLibraryOptions): BetterSqlite3.
     db.pragma(`key="x'${options.dbKey.toString('hex')}'"`);
     db.pragma('journal_mode = WAL');
     db.pragma('foreign_keys = ON');
+    db.pragma('temp_store = MEMORY');
     // 256 MiB page cache (negative = KiB), allocated on demand. The hosted
     // 200K SQL probe (#1221) found repeated AES/HMAC work below this size;
     // 512 MiB gave no further benefit. Connection close still releases it.
@@ -57,6 +59,7 @@ export function openLibraryDatabase(options: OpenLibraryOptions): BetterSqlite3.
     const embeddingVectorsAvailable = vectorExtensionSupported();
     if (embeddingVectorsAvailable) loadVectorExtension(db);
     migrate(db);
+    initializeScopedMetadataCache(db);
     configureEmbeddingVectorSchema(db, embeddingVectorsAvailable);
     return db;
   } catch (error) {

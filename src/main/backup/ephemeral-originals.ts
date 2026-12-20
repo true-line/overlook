@@ -27,6 +27,7 @@ export class EphemeralOriginalError extends Error {
 }
 
 export interface EphemeralOriginalDeps {
+  readonly remoteRef?: ((photoId: string) => string | undefined) | undefined;
   readonly custody: Pick<CustodyHandleResolver, 'resolve'>;
   readonly custodyStatus: (photoId: string) => Promise<PhotoCustodyStatus>;
   readonly custodyChanged: () => void;
@@ -36,15 +37,17 @@ export interface EphemeralOriginalDeps {
     readonly setStatus: (photoId: string, status: SyncStatus) => void;
   };
   readonly repo: {
-    readonly get: (photoId: string) => { readonly contentHash: string; readonly assetOwnerId?: string | null | undefined } | undefined;
+    readonly get: (
+      photoId: string,
+    ) => { readonly contentHash: string; readonly assetOwnerId?: string | null | undefined; readonly locked?: boolean } | undefined;
   };
   readonly blobs: {
-    readonly hasOriginal: (contentHash: string) => boolean;
+    readonly hasOriginal: (contentHash: string, photoId?: string) => boolean;
     readonly durableStream: (contentHash: string, photoId: string) => Readable;
     readonly hasEphemeral: (contentHash: string) => boolean;
-    readonly stageEphemeral: (contentHash: string, ciphertext: Readable, photoId: string) => Promise<number>;
+    readonly stageEphemeral: (contentHash: string, ciphertext: Readable, photoId: string, cacheKey: string) => Promise<number>;
     readonly ephemeralStream: (contentHash: string, photoId: string) => Readable;
-    readonly promoteEphemeral: (contentHash: string) => Promise<void>;
+    readonly promoteEphemeral: (contentHash: string, cacheKey: string, photoId: string) => Promise<void>;
     readonly deleteEphemeral: (contentHash: string) => Promise<void>;
   };
   readonly reOffloadAfterViewing: () => boolean;
@@ -91,36 +94,44 @@ export class EphemeralOriginalService {
     signal?.throwIfAborted();
     const selected = this.deps.repo.get(photoId);
     if (selected === undefined) throw new EphemeralOriginalError(`photo ${photoId} does not exist`, 'not-found');
+    if (selected.locked === true) throw new EphemeralOriginalError(`photo ${photoId} is locked`, 'not-found');
+    const cacheKey = this.cacheKey(photoId, selected.contentHash);
     // Provider acquisition is shared and has no abortable getStream contract.
     // Do not cancel another viewer's fetch. An abandoned export relinquishes
     // its own reference when that acquisition actually retires.
-    const custody = await this.prepare(photoId, purpose);
+    let custody: OriginalCustody;
+    try {
+      custody = await this.prepare(photoId, purpose);
+    } catch (error) {
+      signal?.throwIfAborted();
+      throw error;
+    }
     if (signal?.aborted === true) {
-      if (custody === 'ephemeral' && purpose !== 'prefetch') await this.releaseHash(photoId, selected.contentHash, purpose);
+      if (custody === 'ephemeral' && purpose !== 'prefetch') await this.releaseHash(photoId, cacheKey, purpose);
       signal.throwIfAborted();
     }
     const photo = this.deps.repo.get(photoId);
-    if (photo === undefined) {
-      if (custody === 'ephemeral' && purpose !== 'prefetch') await this.releaseHash(photoId, selected.contentHash, purpose);
+    if (photo === undefined || photo.locked === true || this.cacheKey(photoId, photo.contentHash) !== cacheKey) {
+      if (custody === 'ephemeral' && purpose !== 'prefetch') await this.releaseHash(photoId, cacheKey, purpose);
       throw new EphemeralOriginalError(`photo ${photoId} does not exist`, 'not-found');
     }
     try {
       const stream =
         custody === 'durable'
           ? this.deps.blobs.durableStream(photo.contentHash, assetOwnerOf({ id: photoId, ...photo }))
-          : this.deps.blobs.ephemeralStream(photo.contentHash, photoId);
+          : this.deps.blobs.ephemeralStream(cacheKey, photoId);
       let released = false;
       const release =
         custody === 'ephemeral' && purpose !== 'prefetch'
           ? () => {
               if (released) return Promise.resolve();
               released = true;
-              return this.releaseHash(photoId, selected.contentHash, purpose);
+              return this.releaseHash(photoId, cacheKey, purpose);
             }
           : undefined;
       return { stream: signal === undefined ? stream : addAbortSignal(signal, stream), custody, release };
     } catch (error) {
-      if (custody === 'ephemeral' && purpose !== 'prefetch') await this.releaseHash(photoId, selected.contentHash, purpose);
+      if (custody === 'ephemeral' && purpose !== 'prefetch') await this.releaseHash(photoId, cacheKey, purpose);
       throw error;
     }
   }
@@ -128,8 +139,9 @@ export class EphemeralOriginalService {
   async prepare(photoId: string, purpose: OriginalPurpose): Promise<OriginalCustody> {
     const photo = this.deps.repo.get(photoId);
     if (photo === undefined) throw new EphemeralOriginalError(`photo ${photoId} does not exist`, 'not-found');
+    if (photo.locked === true) throw new EphemeralOriginalError(`photo ${photoId} is locked`, 'not-found');
     if (!this.deps.ledger.requiresRemoteCustody(photoId)) {
-      if (!this.deps.blobs.hasOriginal(photo.contentHash)) {
+      if (!this.deps.blobs.hasOriginal(photo.contentHash, photoId)) {
         throw new EphemeralOriginalError(`photo ${photoId} has no local original`, 'not-found');
       }
       return 'durable';
@@ -139,36 +151,68 @@ export class EphemeralOriginalService {
       return 'durable';
     }
 
-    const owners = this.owners(photo.contentHash);
+    const cacheKey = this.cacheKey(photoId, photo.contentHash);
+    const owners = this.owners(cacheKey);
     const ownedPurpose = purpose === 'prefetch' ? null : purpose;
     const owner = ownedPurpose === null ? null : this.ownerKey(photoId, ownedPurpose);
     if (owner !== null && ownedPurpose !== null) this.acquireOwner(owners, owner, ownedPurpose);
     let entry: CacheEntry;
     try {
-      entry = await this.ensure(photoId, photo.contentHash);
+      entry = await this.ensure(photoId, photo.contentHash, cacheKey);
     } catch (error) {
       if (owner !== null && ownedPurpose !== null) this.releaseOwner(owners, owner, ownedPurpose);
-      this.dropEmptyOwners(photo.contentHash, owners);
+      this.dropEmptyOwners(cacheKey, owners);
       throw error;
     }
+    const current = this.deps.repo.get(photoId);
+    if (
+      current === undefined ||
+      current.locked === true ||
+      current.contentHash !== photo.contentHash ||
+      this.cacheKey(photoId, current.contentHash) !== cacheKey
+    ) {
+      if (owner !== null && ownedPurpose !== null) this.releaseOwner(owners, owner, ownedPurpose);
+      if (entry.owners.size === 0) await this.remove(cacheKey, entry);
+      throw new EphemeralOriginalError(`photo ${photoId} is locked or changed`, 'not-found');
+    }
     if (owner !== null && this.releasedWhilePreparing.delete(owner) && owners.size === 0) {
-      await this.remove(photo.contentHash, entry);
+      await this.remove(cacheKey, entry);
       this.changeState(photoId, 'released');
     }
-    this.touch(photo.contentHash, entry);
+    this.touch(cacheKey, entry);
     return 'ephemeral';
   }
 
   async keepDownloaded(photoId: string): Promise<void> {
     const photo = this.deps.repo.get(photoId);
     if (photo === undefined) throw new EphemeralOriginalError(`photo ${photoId} does not exist`, 'not-found');
+    if (photo.locked === true) throw new EphemeralOriginalError(`photo ${photoId} is locked`, 'not-found');
     if (this.deps.ledger.status(photoId) !== 'offloaded') return;
     if (!this.deps.reOffloadAfterViewing()) {
       await this.permanentlyRestore(photoId);
       return;
     }
-    await this.ensure(photoId, photo.contentHash);
-    await this.deps.blobs.promoteEphemeral(photo.contentHash);
+    const cacheKey = this.cacheKey(photoId, photo.contentHash);
+    await this.ensure(photoId, photo.contentHash, cacheKey);
+    const current = this.deps.repo.get(photoId);
+    if (
+      current === undefined ||
+      current.locked === true ||
+      current.contentHash !== photo.contentHash ||
+      this.cacheKey(photoId, current.contentHash) !== cacheKey
+    ) {
+      throw new EphemeralOriginalError(`photo ${photoId} is locked or changed`, 'not-found');
+    }
+    await this.deps.blobs.promoteEphemeral(photo.contentHash, cacheKey, photoId);
+    const afterPromotion = this.deps.repo.get(photoId);
+    if (
+      afterPromotion === undefined ||
+      afterPromotion.locked === true ||
+      afterPromotion.contentHash !== photo.contentHash ||
+      this.cacheKey(photoId, afterPromotion.contentHash) !== cacheKey
+    ) {
+      throw new EphemeralOriginalError(`photo ${photoId} is locked or changed`, 'not-found');
+    }
     this.deps.ledger.setStatus(photoId, 'synced');
     this.deps.custodyChanged();
     this.deps.syncStateChanged([{ id: photoId, syncState: 'synced' }]);
@@ -191,7 +235,7 @@ export class EphemeralOriginalService {
   async release(photoId: string, purpose: Exclude<OriginalPurpose, 'prefetch'> = 'view'): Promise<void> {
     const photo = this.deps.repo.get(photoId);
     if (photo === undefined) return;
-    await this.releaseHash(photoId, photo.contentHash, purpose);
+    await this.releaseHash(photoId, this.cacheKey(photoId, photo.contentHash), purpose);
   }
 
   private async releaseHash(photoId: string, contentHash: string, purpose: Exclude<OriginalPurpose, 'prefetch'>): Promise<void> {
@@ -213,25 +257,25 @@ export class EphemeralOriginalService {
     return { cachedBytes: this.cachedBytes, entries: this.cache.size, inFlight: this.inFlight.size };
   }
 
-  private async ensure(photoId: string, contentHash: string): Promise<CacheEntry> {
-    const cached = this.cache.get(contentHash);
-    if (cached !== undefined && this.deps.blobs.hasEphemeral(contentHash)) return cached;
+  private async ensure(photoId: string, contentHash: string, cacheKey: string): Promise<CacheEntry> {
+    const cached = this.cache.get(cacheKey);
+    if (cached !== undefined && this.deps.blobs.hasEphemeral(cacheKey)) return cached;
     if (cached !== undefined) {
-      this.cache.delete(contentHash);
+      this.cache.delete(cacheKey);
       this.cachedBytes -= cached.bytes;
     }
-    const pending = this.inFlight.get(contentHash);
+    const pending = this.inFlight.get(cacheKey);
     if (pending !== undefined) return pending;
-    const promise = this.fetch(photoId, contentHash);
-    this.inFlight.set(contentHash, promise);
+    const promise = this.fetch(photoId, contentHash, cacheKey);
+    this.inFlight.set(cacheKey, promise);
     try {
       return await promise;
     } finally {
-      this.inFlight.delete(contentHash);
+      this.inFlight.delete(cacheKey);
     }
   }
 
-  private async fetch(photoId: string, contentHash: string): Promise<CacheEntry> {
+  private async fetch(photoId: string, contentHash: string, cacheKey: string): Promise<CacheEntry> {
     this.deps.workChanged(1);
     this.changeState(photoId, 'fetching');
     let staged = false;
@@ -248,7 +292,7 @@ export class EphemeralOriginalService {
       }
       let ciphertext: Readable;
       try {
-        ciphertext = await custody.provider.getStream(remotePath(contentHash));
+        ciphertext = await custody.provider.getStream(remotePath(cacheKey));
       } catch (error) {
         throw new EphemeralOriginalError(
           error instanceof Error ? error.message : 'remote original unavailable',
@@ -258,25 +302,25 @@ export class EphemeralOriginalService {
       this.changeState(photoId, 'verifying');
       let bytes: number;
       try {
-        bytes = await this.deps.blobs.stageEphemeral(contentHash, ciphertext, photoId);
+        bytes = await this.deps.blobs.stageEphemeral(contentHash, ciphertext, photoId, cacheKey);
         staged = true;
       } catch (error) {
         throw new EphemeralOriginalError(error instanceof Error ? error.message : 'verification failed', 'verify-failed');
       }
       if (bytes > this.maxCacheBytes) {
-        await this.deps.blobs.deleteEphemeral(contentHash);
+        await this.deps.blobs.deleteEphemeral(cacheKey);
         throw new EphemeralOriginalError('original exceeds the temporary cache limit', 'cache-full');
       }
       await this.makeRoom(bytes);
-      const entry = { bytes, owners: this.owners(contentHash) };
-      this.cache.set(contentHash, entry);
+      const entry = { bytes, owners: this.owners(cacheKey) };
+      this.cache.set(cacheKey, entry);
       this.cachedBytes += bytes;
       published = true;
       this.changeState(photoId, 'ready');
       this.deps.audit(`EPHEMERAL-READY photo=${photoId} bytes=${String(bytes)}`);
       return entry;
     } catch (error) {
-      if (staged && !published) await this.deps.blobs.deleteEphemeral(contentHash);
+      if (staged && !published) await this.deps.blobs.deleteEphemeral(cacheKey);
       this.changeState(photoId, 'error', error instanceof EphemeralOriginalError ? error.reason : 'custody-unavailable');
       throw error;
     } finally {
@@ -291,6 +335,10 @@ export class EphemeralOriginalService {
     } finally {
       this.deps.workChanged(-1);
     }
+  }
+
+  private cacheKey(photoId: string, contentHash: string): string {
+    return this.deps.remoteRef?.(photoId) ?? contentHash;
   }
 
   private async makeRoom(incomingBytes: number): Promise<void> {

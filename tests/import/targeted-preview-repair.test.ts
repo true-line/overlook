@@ -4,6 +4,7 @@ import Database from 'better-sqlite3-multiple-ciphers';
 
 import { migrate } from '../../src/main/db/migrations.js';
 import { PhotosRepository } from '../../src/main/db/photos-repository.js';
+import { initializeScopedMetadataCache } from '../../src/main/db/scoped-metadata-repository.js';
 import { VariantRepository } from '../../src/main/db/variant-repository.js';
 import { run } from '../../src/main/db/sql.js';
 import { RawRepairService, type RawRepairServiceOptions } from '../../src/main/import/raw-repair-service.js';
@@ -12,6 +13,7 @@ function world(t: TestContext) {
   const db = new Database(':memory:');
   t.after(() => db.close());
   migrate(db);
+  initializeScopedMetadataCache(db);
   run(db, "INSERT INTO keys (id, wrapped_key, created_at) VALUES (1, 'test', '2026-09-22')");
   const repo = new PhotosRepository(db);
   repo.insert({

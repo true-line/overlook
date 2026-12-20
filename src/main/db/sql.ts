@@ -56,3 +56,7 @@ export function run(db: BetterSqlite3.Database, sql: string, ...params: readonly
 export function runNamed(db: BetterSqlite3.Database, sql: string, params: Record<string, unknown>): void {
   prepared(db, sql).run(params);
 }
+
+export function runNamedChanges(db: BetterSqlite3.Database, sql: string, params: Record<string, unknown>): number {
+  return prepared(db, sql).run(params).changes;
+}

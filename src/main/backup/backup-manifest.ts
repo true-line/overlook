@@ -31,6 +31,7 @@ import { galleryPolicySchema } from '../../shared/library/gallery-policy.js';
 import { albumTreeIssues } from '../../shared/library/album-tree.js';
 
 import { backupManifestKeyringEntryV15Schema, checkKeyringLinks, type BackupManifestKeyringEntryV15 } from './backup-manifest-keyring.js';
+import { scopedManifestSchema, type BackupManifestV17 } from './backup-manifest-scoped.js';
 
 export const BACKUP_MANIFEST_SCHEMA_VERSION = 16 as const;
 
@@ -690,7 +691,8 @@ export type RestorableBackupManifest =
   | BackupManifestV13
   | BackupManifestV14
   | BackupManifestV15
-  | BackupManifestV16;
+  | BackupManifestV16
+  | BackupManifestV17;
 
 export interface BackupManifestSnapshot {
   readonly databaseSchema: number;
@@ -868,6 +870,7 @@ const RESTORABLE_SCHEMAS: ReadonlyMap<number, z.ZodType<RestorableBackupManifest
   [14, backupManifestV14Schema],
   [15, backupManifestV15Schema],
   [BACKUP_MANIFEST_SCHEMA_VERSION, backupManifestV16Schema],
+  [17, scopedManifestSchema(backupManifestV16Schema)],
 ]);
 
 export function parseBackupManifest(input: unknown): ParsedBackupManifest {

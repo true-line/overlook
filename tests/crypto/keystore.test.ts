@@ -149,6 +149,24 @@ describe('KeyStore lifecycle', () => {
     assert.ok(reopened.resolver()(1) !== undefined, 'retired key 1 still resolvable');
   });
 
+  test('scoped keys preserve the library write key and never reuse removed ids', () => {
+    const dataDir = tempDir();
+    const safeStorage = fakeSafeStorage(0x11);
+    const store = KeyStore.open({ safeStorage, dataDir });
+    const item = store.mintScopedKey('item');
+    const space = store.mintScopedKey('space');
+    assert.equal(store.currentKey().id, 1);
+    assert.equal(store.listKeys().find((key) => key.id === item.id)?.kind, 'item');
+    assert.equal(store.listKeys().find((key) => key.id === space.id)?.kind, 'space');
+    assert.notEqual(item.reference?.keyRef, space.reference?.keyRef);
+    store.removeKey(space.id);
+    store.close();
+    const reopened = KeyStore.open({ safeStorage, dataDir });
+    assert.equal(reopened.mintScopedKey('space').id, space.id + 1);
+    reopened.reserveKeyIdsThrough(25);
+    assert.equal(reopened.rotate().id, 26);
+  });
+
   test('createdAt uses the injected clock', () => {
     const dataDir = tempDir();
     const store = KeyStore.open({

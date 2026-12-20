@@ -26,7 +26,7 @@ import { sealRecoveryBootstrap } from './recovery-bootstrap.js';
 import { CustodyAuthorityRepository } from './custody-authority-repository.js';
 import { custodyRemoteRoot } from './custody-handle.js';
 import type { CloudRuntimeContext } from './cloud-sync-runtime.js';
-import type { BackupManifestV16 } from './backup-manifest.js';
+import type { CloudBackupManifest } from './cloud-manifest.js';
 import { ProviderError, type StorageProvider } from './provider.js';
 
 export interface CloudContextOptions {
@@ -157,6 +157,7 @@ export async function createCloudSyncContext(
       return materializeCloudCatalog(
         {
           ...catalog,
+          ...(catalog.scopedMetadata === undefined ? {} : { scopedMetadata: [] }),
           photos: [],
           albums: [],
           folders: [],
@@ -175,7 +176,7 @@ export async function createCloudSyncContext(
           activity: [],
         },
         {
-          template: new PhotosRepository(db).manifestSnapshot(),
+          template: new PhotosRepository(db).scopedManifestSnapshot(),
           objects: {},
           generatedAt: new Date().toISOString(),
         },
@@ -202,13 +203,23 @@ export async function createCloudSyncContext(
         const opened = await openCloudCatalog(bundle, master, scope);
         admit();
         scope.throwIfAborted();
-        receiveCloudKeys({
+        const before = new Set(keys.listKeys().map((entry) => entry.id));
+        const mapping = receiveCloudKeys({
           bootstrap: opened.bootstrap,
           registry: opened.manifest.keyring,
           keys,
           repo: new KeyringRepository(db),
           now: new Date().toISOString(),
         });
+        const received = [...mapping.values()].filter((id) => !before.has(id) && keys.hasKey(id));
+        if (received.length > 0 && options.parts.scoped !== undefined) {
+          await options.parts.scoped.refresh(received);
+          admit();
+          scope.throwIfAborted();
+          const repo = new KeyringRepository(db);
+          const ids = [...new Set(received.flatMap((id) => [...repo.photoIds(id)]))];
+          if (ids.length > 0) options.changed(ids, []);
+        }
         return { head, bundle, manifest: opened.manifest, contents: opened.contents };
       } finally {
         master.fill(0);
@@ -221,6 +232,7 @@ export async function createCloudSyncContext(
           db,
           blobs,
           keys,
+          scoped: options.parts.scoped,
           protected: options.parts.protected,
           provider,
           objects,
@@ -249,7 +261,7 @@ export async function createCloudSyncContext(
     filterCleanupDebt: (versions, scope) => collection.filterDebt(versions, scope),
   });
   async function sealVersion(
-    manifest: BackupManifestV16,
+    manifest: CloudBackupManifest,
     bindings: CloudBundle['objects'],
     parent: CloudRemoteCatalog | null,
     scope: AbortSignal,
@@ -279,7 +291,7 @@ export async function createCloudSyncContext(
       } else selected[logical] = binding;
     }
     const compiled = materializeCloudCatalog(projectCloudCatalog(manifest), {
-      template: new PhotosRepository(db).manifestSnapshot(),
+      template: new PhotosRepository(db).scopedManifestSnapshot(),
       objects: selected,
       generatedAt: manifest.generatedAt,
     });

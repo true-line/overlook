@@ -31,7 +31,7 @@ const messages = defineMessages({
   done: { id: 'keyring.done', defaultMessage: 'Done' },
   exportNote: {
     id: 'keyring.export.note',
-    defaultMessage: 'This key opens every photo sealed under it. Anyone with the file and the password can read those photos.',
+    defaultMessage: 'This key opens everything sealed under it. Anyone with the file and the password can read those items.',
   },
   password: { id: 'keyring.password', defaultMessage: 'Password' },
   exportPassword: { id: 'keyring.export.password', defaultMessage: 'Encrypt key file with password' },
@@ -43,13 +43,13 @@ const messages = defineMessages({
   exportFailed: { id: 'keyring.export.failed', defaultMessage: 'Export failed — nothing was written.' },
   importNote: {
     id: 'keyring.import.note',
-    defaultMessage: 'Import a key file exported from another device. Locked photos sealed under it open as soon as the key is verified.',
+    defaultMessage: 'Import a key file exported from another device. Locked items sealed under it open as soon as the key is verified.',
   },
   chooseFile: { id: 'keyring.import.choose', defaultMessage: 'Choose key file…' },
   importAction: { id: 'keyring.import.action', defaultMessage: 'Verify & import' },
   imported: {
     id: 'keyring.import.imported',
-    defaultMessage: 'KEY #{id} imported · {count, plural, =0 {nothing was locked} one {# photo unlocked} other {# photos unlocked}}',
+    defaultMessage: 'KEY #{id} imported · {count, plural, =0 {nothing was locked} one {# item unlocked} other {# items unlocked}}',
   },
   alreadyPresent: { id: 'keyring.import.alreadyPresent', defaultMessage: 'KEY #{id} is already on this device — nothing changed.' },
   importInvalid: { id: 'keyring.import.invalid', defaultMessage: 'Not an Overlook key file.' },
@@ -63,7 +63,7 @@ const messages = defineMessages({
   },
   importNoObject: {
     id: 'keyring.import.noMatchingObject',
-    defaultMessage: 'The password opened the file, but the key does not open any photo it claims to seal. Nothing was installed.',
+    defaultMessage: 'The password opened the file, but the key does not open any item it claims to seal. Nothing was installed.',
   },
   importMismatch: {
     id: 'keyring.import.mismatch',
@@ -74,17 +74,22 @@ const messages = defineMessages({
   removeRefusedDatabase: { id: 'keyring.remove.refused.database', defaultMessage: 'KEY #1 also keys the database and cannot be removed.' },
   removeRefusedWrite: { id: 'keyring.remove.refused.write', defaultMessage: 'The write key seals new imports and cannot be removed.' },
   removeRefusedAbsent: { id: 'keyring.remove.refused.absent', defaultMessage: 'This key is not on this device.' },
+  removeRefusedLocalCopy: {
+    id: 'keyring.remove.refused.local-copy',
+    defaultMessage: 'Restore an original to this device before removing this key, so its key file can be verified when imported again.',
+  },
   removeRefusedMissing: { id: 'keyring.remove.refused.missing', defaultMessage: 'This key is no longer in the registry.' },
   photos: { id: 'keyring.remove.count.photos', defaultMessage: 'Photos' },
   sidecars: { id: 'keyring.remove.count.sidecars', defaultMessage: 'Sidecars' },
+  metadata: { id: 'keyring.remove.count.metadata', defaultMessage: 'Metadata documents' },
   bytes: { id: 'keyring.remove.count.bytes', defaultMessage: 'Sealed' },
   removeAck: {
     id: 'keyring.remove.ack',
-    defaultMessage: 'I have an exported copy of this key, or I accept that these photos become locked.',
+    defaultMessage: 'I have an exported copy of this key, or I accept that these items become locked.',
   },
   removeDone: {
     id: 'keyring.remove.done',
-    defaultMessage: 'KEY #{id} removed · {count, plural, =0 {nothing became locked} one {# photo locked} other {# photos locked}}',
+    defaultMessage: 'KEY #{id} removed · {count, plural, =0 {nothing became locked} one {# item locked} other {# items locked}}',
   },
   removeFailed: { id: 'keyring.remove.failed', defaultMessage: 'Removal failed — the key is still on this device.' },
 });
@@ -260,6 +265,7 @@ export function KeyringDialog({ mode, entry, onClose }: KeyringDialogProps): Rea
             'write-key': messages.removeRefusedWrite,
             'not-present': messages.removeRefusedAbsent,
             'not-found': messages.removeRefusedMissing,
+            'local-copy-required': messages.removeRefusedLocalCopy,
           }[preflight.reason ?? 'not-found'],
         );
 
@@ -322,6 +328,8 @@ export function KeyringDialog({ mode, entry, onClose }: KeyringDialogProps): Rea
                     <dd>{preflight.usage.photos}</dd>
                     <dt>{intl.formatMessage(messages.sidecars)}</dt>
                     <dd>{preflight.usage.sidecars}</dd>
+                    <dt>{intl.formatMessage(messages.metadata)}</dt>
+                    <dd>{preflight.usage.metadata}</dd>
                     <dt>{intl.formatMessage(messages.bytes)}</dt>
                     <dd>{formatBytes(preflight.usage.bytes)}</dd>
                   </dl>

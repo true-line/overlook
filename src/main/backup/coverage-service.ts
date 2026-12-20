@@ -98,7 +98,7 @@ export interface CoverageDeps {
   readonly restoreOriginals: (
     photoIds: readonly string[],
   ) => Promise<{ readonly results: readonly { photoId: string; outcome: string }[] }>;
-  readonly hasLocalOriginal: (contentHash: string) => boolean;
+  readonly hasLocalOriginal: (contentHash: string, photoId?: string) => boolean;
   /** The provider holding the row's copy — its custody authority when bound. */
   readonly remoteProvider: (photoId: string) => Promise<StorageProvider>;
   readonly providerConnected: () => boolean;
@@ -194,7 +194,7 @@ export class CoverageService {
         continue;
       }
       const row = this.deps.repo.rows([item.photoId])[0];
-      if (row === undefined || !this.deps.hasLocalOriginal(row.contentHash)) {
+      if (row === undefined || !this.deps.hasLocalOriginal(row.contentHash, row.id)) {
         results.push({ photoId: item.photoId, outcome: 'failed', reason: 'local-missing' });
         continue;
       }
@@ -307,7 +307,7 @@ export class CoverageService {
         // file exists. Keep the exclusion until an authenticated recheck heals it.
         this.deps.audit(`COVERAGE-INCLUDE-FAILED photo=${photoId} reason=${row.localCustodyFailure}`);
         results.push({ photoId, outcome: 'failed', reason: row.localCustodyFailure });
-      } else if (!this.deps.hasLocalOriginal(row.contentHash)) {
+      } else if (!this.deps.hasLocalOriginal(row.contentHash, row.id)) {
         // §5 fail closed: without a local original there is nothing to
         // upload, and the row must not pretend otherwise.
         this.deps.ledger.markIncluded(photoId, at);

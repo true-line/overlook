@@ -1,6 +1,7 @@
 import type BetterSqlite3 from 'better-sqlite3-multiple-ciphers';
 
 import { queryAll, queryGet, run, runNamed } from './sql.js';
+import { PHOTO_KEY_PRESENT_SQL } from './retained-photo-keys.js';
 import type { KeyKind, KeyOrigin } from '../../shared/keyring/types.js';
 
 // The keyring registry (#517, ADR-0032 §2): non-secret facts about every key
@@ -25,6 +26,7 @@ export interface KeyringRow {
 export interface KeyringUsage {
   readonly photos: number;
   readonly sidecars: number;
+  readonly metadata: number;
   readonly bytes: number;
 }
 
@@ -94,7 +96,10 @@ export class KeyringRepository {
     const photos = queryGet<{ count: number; bytes: number | null }>(
       this.db,
       `SELECT count(*) AS count, sum(bytes) AS bytes FROM photos p WHERE key_id = @id
-       OR EXISTS (SELECT 1 FROM retained_photo_keys r WHERE r.photo_id = p.id AND r.key_id = @id)`,
+       OR EXISTS (SELECT 1 FROM retained_photo_keys r WHERE r.photo_id = p.id AND r.key_id = @id)
+       OR EXISTS (SELECT 1 FROM scoped_metadata s WHERE s.kind = 'item' AND s.object_id = p.id AND s.key_id = @id)
+       OR EXISTS (SELECT 1 FROM scoped_item_spaces link JOIN scoped_metadata s
+         ON s.kind = 'space' AND s.object_id = link.space_id WHERE link.photo_id = p.id AND s.key_id = @id)`,
       { id },
     );
     const sidecars = queryGet<{ count: number; bytes: number | null }>(
@@ -102,10 +107,16 @@ export class KeyringRepository {
       `SELECT count(*) AS count, sum(bytes) AS bytes FROM photo_sidecars WHERE key_id = ?`,
       id,
     );
+    const metadata = queryGet<{ count: number; bytes: number | null }>(
+      this.db,
+      'SELECT count(*) AS count, sum(length(sealed)) AS bytes FROM scoped_metadata WHERE key_id = ?',
+      id,
+    );
     return {
       photos: photos?.count ?? 0,
       sidecars: sidecars?.count ?? 0,
-      bytes: (photos?.bytes ?? 0) + (sidecars?.bytes ?? 0),
+      metadata: metadata?.count ?? 0,
+      bytes: (photos?.bytes ?? 0) + (sidecars?.bytes ?? 0) + (metadata?.bytes ?? 0),
     };
   }
 
@@ -116,9 +127,58 @@ export class KeyringRepository {
       `SELECT id FROM photos WHERE key_id = @id
        UNION SELECT photo_id AS id FROM retained_photo_keys WHERE key_id = @id
        UNION SELECT photo_id AS id FROM photo_sidecars WHERE key_id = @id
+       UNION SELECT s.object_id AS id FROM scoped_metadata s JOIN photos p ON p.id = s.object_id
+         WHERE s.kind = 'item' AND s.key_id = @id
+       UNION SELECT link.photo_id AS id FROM scoped_item_spaces link JOIN scoped_metadata s
+         ON s.kind = 'space' AND s.object_id = link.space_id WHERE s.key_id = @id
        ORDER BY id`,
       { id },
     ).map((row) => row.id);
+  }
+
+  /** Metadata with no photo row still represents an object that will lock. */
+  standaloneMetadataCount(id: number): number {
+    return (
+      queryGet<{ count: number }>(
+        this.db,
+        `SELECT count(*) AS count FROM scoped_metadata s WHERE s.key_id = ?
+       AND (s.kind = 'space' OR NOT EXISTS (SELECT 1 FROM photos p WHERE p.id = s.object_id))`,
+        id,
+      )?.count ?? 0
+    );
+  }
+
+  wasRemoved(id: number): boolean {
+    return queryGet(this.db, 'SELECT 1 FROM key_custody_removals WHERE key_id = ?', id) !== undefined;
+  }
+
+  markRemoved(id: number): void {
+    run(this.db, 'INSERT OR IGNORE INTO key_custody_removals (key_id) VALUES (?)', id);
+  }
+
+  clearRemoval(id: number): void {
+    run(this.db, 'DELETE FROM key_custody_removals WHERE key_id = ?', id);
+  }
+
+  /** Count usable objects, not merely rows naming one of several required keys. */
+  availableObjectCount(id: number): number {
+    const photos =
+      queryGet<{ count: number }>(
+        this.db,
+        `SELECT count(*) AS count FROM ordinary_visible_photos p LEFT JOIN keys k ON k.id = p.key_id
+       WHERE (${PHOTO_KEY_PRESENT_SQL}) = 1 AND p.id IN (SELECT value FROM json_each(?))`,
+        JSON.stringify(this.photoIds(id)),
+      )?.count ?? 0;
+    const metadata =
+      queryGet<{ count: number }>(
+        this.db,
+        `SELECT count(*) AS count FROM scoped_metadata s JOIN keys k ON k.id = s.key_id
+       JOIN temp.scoped_metadata_cache c ON c.kind = s.kind AND c.object_id = s.object_id
+       WHERE s.key_id = ? AND k.material_present = 1 AND (s.kind = 'space'
+         OR NOT EXISTS (SELECT 1 FROM photos p WHERE p.id = s.object_id))`,
+        id,
+      )?.count ?? 0;
+    return photos + metadata;
   }
 
   lockedIds(): readonly number[] {

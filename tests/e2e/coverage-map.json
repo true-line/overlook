@@ -641,6 +641,40 @@
       ]
     },
     {
+      "id": "1130-scoped-key-custody",
+      "wiki": "Acceptance-Test-Keyring",
+      "coverage": [
+        {
+          "type": "unit-dom",
+          "paths": [
+            "tests/blobs/scoped-library-storage.test.ts",
+            "tests/library/scoped-metadata-api.test.ts",
+            "tests/library/scoped-custody-runtime.test.ts",
+            "tests/crypto/scoped-metadata-service.test.ts",
+            "tests/crypto/scoped-key-return.test.ts",
+            "tests/crypto/scoped-keyring-lifecycle.test.ts",
+            "tests/db/scoped-metadata.test.ts",
+            "tests/backup/scoped-manifest.test.ts",
+            "tests/backup/restore-scoped.test.ts",
+            "tests/backup/cloud-scoped-catalog.test.ts",
+            "tests/backup/cloud-scoped-sync.test.ts",
+            "tests/backup/cloud-scoped-cancellation.test.ts",
+            "tests/backup/cloud-legacy-catalog.test.ts",
+            "tests/backup/cloud-legacy-scoped.test.ts",
+            "tests/blobs/scoped-original-store.test.ts"
+          ]
+        },
+        {
+          "type": "storybook",
+          "path": "src/renderer/src/keyring/KeyringSection.stories.tsx"
+        },
+        {
+          "type": "manual",
+          "reason": "Follow docs/acceptance/Acceptance-Test-Keyring.md for packaged Settings/grid/media behavior with a main-created scoped fixture. Production-factory, two-device and active-IO tests prove main-process custody; sharing/pairing UI remains #518 and no signed or live-provider pass is claimed."
+        }
+      ]
+    },
+    {
       "id": "509-disclosure-policy",
       "wiki": "Acceptance-Test-Disclosure-Policy",
       "coverage": [

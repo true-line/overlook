@@ -35,7 +35,13 @@ export interface RepairSummary extends ConsistencyReport {
 }
 
 export interface ConsistencyDeps {
-  readonly rows: () => readonly { id: string; contentHash: string; syncState: string; derivativeKey?: string | undefined }[];
+  readonly rows: () => readonly {
+    id: string;
+    contentHash: string;
+    syncState: string;
+    derivativeKey?: string | undefined;
+    locked?: boolean | undefined;
+  }[];
   /** Owned companion custody (#484): `photoId:hash` pairs from
    * photo_sidecars. Absent = no sidecar support (pre-#484 callers). */
   readonly ownedSidecars?: (() => readonly { photoId: string; contentHash: string }[]) | undefined;
@@ -48,13 +54,13 @@ export interface ConsistencyDeps {
     readonly listSidecarEntries?: (() => Promise<{ photoId: string; hash: string; ageMs: number }[]>) | undefined;
     readonly deleteSidecars?: ((photoId: string) => Promise<void>) | undefined;
     readonly listStaged: () => Promise<{ name: string; ageMs: number }[]>;
-    readonly hasOriginal: (hash: string) => boolean;
-    readonly deleteOriginal: (hash: string) => Promise<void>;
+    readonly hasOriginal: (hash: string, photoId?: string) => boolean;
+    readonly deleteOriginal: (hash: string, photoId?: string) => Promise<void>;
     readonly deleteThumbs: (hash: string) => Promise<void>;
     readonly removeStaged: (name: string) => Promise<void>;
   };
   /** Verified remote presence (provider.verify) — never assume. */
-  readonly remoteHas: (hash: string) => Promise<boolean>;
+  readonly remoteHas: (hash: string, photoId?: string) => Promise<boolean>;
   readonly setStatus: (photoId: string, status: 'offloaded' | 'error') => void;
   readonly libraryChanged: (photoIds: readonly string[]) => void;
   readonly audit: (line: string) => void;
@@ -97,8 +103,8 @@ export class ConsistencyChecker {
     for (const row of rows) {
       // Offloaded rows are SUPPOSED to have no local original; anything
       // else claiming one it doesn't have is lying to the grid/lightbox.
-      if (row.syncState !== 'offloaded' && !this.deps.blobs.hasOriginal(row.contentHash)) {
-        lyingRows.push({ photoId: row.id, contentHash: row.contentHash, remoteBacked: await this.deps.remoteHas(row.contentHash) });
+      if (row.locked !== true && row.syncState !== 'offloaded' && !this.deps.blobs.hasOriginal(row.contentHash, row.id)) {
+        lyingRows.push({ photoId: row.id, contentHash: row.contentHash, remoteBacked: await this.deps.remoteHas(row.contentHash, row.id) });
       }
     }
     return { orphanOriginals, orphanThumbs, orphanSidecars, stagedLeftovers, lyingRows };
@@ -134,7 +140,7 @@ export class ConsistencyChecker {
     const changed: string[] = [];
     for (const row of report.lyingRows) {
       // Scanning awaited the provider; a recovery may have published meanwhile.
-      if (this.deps.blobs.hasOriginal(row.contentHash)) continue;
+      if (this.deps.blobs.hasOriginal(row.contentHash, row.photoId)) continue;
       if (row.remoteBacked) {
         // The verified remote copy makes this an offload in disguise —
         // rehydrate-on-touch (#107) brings it back on demand.

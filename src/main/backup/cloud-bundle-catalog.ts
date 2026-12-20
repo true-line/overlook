@@ -1,6 +1,7 @@
 import { Readable } from 'node:stream';
 import { buffer } from 'node:stream/consumers';
-import { parseBackupManifest, buildBackupManifestV16, type BackupManifestV16, type RestorableBackupManifest } from './backup-manifest.js';
+import { parseBackupManifest, buildBackupManifestV16, type RestorableBackupManifest } from './backup-manifest.js';
+import type { CloudBackupManifest } from './cloud-manifest.js';
 import { cloudDigest, type CloudBundle } from './cloud-sync-format.js';
 import { projectCloudCatalog } from './cloud-catalog.js';
 import { ProviderError } from './provider.js';
@@ -10,8 +11,8 @@ import type { CloudValue } from '../../shared/backup/cloud-sync-merge.js';
 
 /** Earlier formats lack stable key identity; adopting them must not guess
  * numeric custody. Updating their writer produces the supported key registry. */
-export function cloudCompatibleManifest(manifest: RestorableBackupManifest): BackupManifestV16 {
-  if (manifest.schema === 16) return manifest;
+export function cloudCompatibleManifest(manifest: RestorableBackupManifest): CloudBackupManifest {
+  if (manifest.schema === 16 || manifest.schema === 17) return manifest;
   if (manifest.schema !== 15)
     throw new ProviderError(
       'Update the app that created this backup before synchronizing it; its key identities are not recorded.',
@@ -33,7 +34,7 @@ export async function openCloudCatalog(
   master: Buffer,
   signal: AbortSignal,
 ): Promise<{
-  readonly manifest: BackupManifestV16;
+  readonly manifest: CloudBackupManifest;
   readonly bootstrap: RecoveryBootstrap;
   readonly contents: CloudValue;
 }> {

@@ -52,6 +52,10 @@ export function receiveCloudKeys(options: {
           throw new Error('Cloud key domain changed.');
         const fingerprint = keyFingerprintOf(bytes);
         if (facts?.fingerprint != null && facts.fingerprint !== fingerprint) throw new Error('Cloud key fingerprint is invalid.');
+        if (local !== undefined && repo.wasRemoved(id)) {
+          mapping.set(record.id, id);
+          continue;
+        }
         if (keys.importKey(id, bytes, { keyRef, version, kind, origin: 'received' }) === 'mismatch')
           throw new Error('Cloud key import would replace held material.');
         if (local === undefined || !local.present)

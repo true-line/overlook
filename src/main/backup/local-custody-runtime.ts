@@ -25,8 +25,8 @@ export function createLocalCustodyRuntime(
   const controller = new AbortController();
   const scrubber = new LocalCustodyScrubber({
     repo: new LocalCustodyRepository(parts.db),
-    inspect: (hash) => parts.blobStore.inspectOriginal(hash),
-    encryptedStream: (hash) => parts.blobStore.getEncryptedStream(hash),
+    inspect: (hash, id) => parts.blobStore.inspectOriginal(hash, id),
+    encryptedStream: (hash, id) => parts.blobStore.getEncryptedStream(hash, id),
     resolveKey: parts.keyStore.resolver(),
     cursor: new BackupIntegrityCursorStore(parts.db, 'local-custody'),
     changed,

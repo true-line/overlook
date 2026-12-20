@@ -21,8 +21,8 @@ export interface LocalCustodySummary {
 
 export interface LocalCustodyScrubberDeps {
   readonly repo: Pick<LocalCustodyRepository, 'items' | 'available' | 'record'>;
-  readonly inspect: (hash: string) => Promise<LocalOriginalInspection>;
-  readonly encryptedStream: (hash: string) => Readable;
+  readonly inspect: (hash: string, photoId?: string) => Promise<LocalOriginalInspection>;
+  readonly encryptedStream: (hash: string, photoId?: string) => Readable;
   readonly resolveKey: KeyResolver;
   readonly cursor: {
     readonly load: () => Promise<BackupIntegrityCursor>;
@@ -61,7 +61,7 @@ export class LocalCustodyScrubber {
       if (signal.aborted) break;
       try {
         if (this.deps.repo.available(item)) {
-          const inspection = await this.deps.inspect(item.contentHash);
+          const inspection = await this.deps.inspect(item.contentHash, item.id);
           if (signal.aborted) break;
           const age = item.verifiedAt === null ? Number.NaN : this.deps.now().getTime() - Date.parse(item.verifiedAt);
           const needsHash =
@@ -83,7 +83,7 @@ export class LocalCustodyScrubber {
             }
             const valid = reusable ? cached.valid : await this.authenticate(item, inspection.bytes, signal);
             if (signal.aborted) break;
-            const after = await this.deps.inspect(item.contentHash);
+            const after = await this.deps.inspect(item.contentHash, item.id);
             if (signal.aborted) break;
             if (after.fingerprint !== inspection.fingerprint) {
               this.deps.audit(`INTEGRITY-LOCAL-DEFERRED photo=${item.id} reason=changed-during-read`);
@@ -155,7 +155,7 @@ export class LocalCustodyScrubber {
     const hasher = createHash('sha256');
     try {
       await pipeline(
-        this.deps.encryptedStream(item.contentHash),
+        this.deps.encryptedStream(item.contentHash, item.id),
         boundedCiphertext,
         createDecryptStream(this.deps.resolveKey, { photoId: item.assetOwnerId ?? item.id }),
         boundedPlaintext,

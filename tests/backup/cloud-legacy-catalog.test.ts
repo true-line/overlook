@@ -6,6 +6,7 @@ import { Readable } from 'node:stream';
 import { buffer } from 'node:stream/consumers';
 import { test, type TestContext } from 'node:test';
 import { BlobStore } from '../../src/main/blobs/blob-store.js';
+import { createKeyringService } from '../../src/main/crypto/keyring-factory.js';
 import { createEncryptStream } from '../../src/main/crypto/envelope.js';
 import { KeyStore } from '../../src/main/crypto/keystore.js';
 import { openLibraryDatabase } from '../../src/main/db/database.js';
@@ -135,4 +136,32 @@ test('legacy adoption rejects corrupt provider ciphertext before publishing any 
   await assert.rejects(prepareLegacyCloudCatalog(w.options, new AbortController().signal), /verification/u);
   await assert.rejects(w.provider.probe('cloud-sync/base.ovcr'));
   assert.equal(w.store.load().intent, null);
+});
+
+test('legacy adoption preserves a local scoped space while compiling the ordinary remote catalog', async (t) => {
+  const w = await setup(t);
+  const keyring = createKeyringService({
+    db: w.db,
+    keyStore: w.keys,
+    blobStore: w.blobs,
+    libraryId: ID,
+    harnessEnv: () => undefined,
+    invalidate: () => undefined,
+    libraryChanged: () => undefined,
+    pendingCountChanged: () => undefined,
+    schedulePreviewRepair: () => undefined,
+  });
+  try {
+    await keyring.scoped.createSpace('local-space', { title: 'private local space' });
+    const remote = await prepareLegacyCloudCatalog(w.options, new AbortController().signal);
+    assert.ok(remote);
+    assert.equal(remote.manifest.schema, 16);
+    assert.equal(remote.manifest.photos.length, 1);
+    assert.equal(
+      keyring.list().some((key) => key.kind === 'space'),
+      true,
+    );
+  } finally {
+    await keyring.close();
+  }
 });

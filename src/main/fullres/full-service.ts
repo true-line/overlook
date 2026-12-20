@@ -74,6 +74,7 @@ export class FullService {
   private readonly openVideoStream: FullServiceOptions['openVideoStream'];
   private readonly admit: NonNullable<FullServiceOptions['admit']>;
   private readonly lru: ByteLru<FullPayload>;
+  private readonly videoStreams = new Map<string, Set<Readable>>();
 
   constructor(options: FullServiceOptions) {
     this.loadOriginal = options.loadOriginal;
@@ -98,6 +99,7 @@ export class FullService {
     }
     const payload = await this.lru.get(photoId, () => this.resolvePayload(photoId, 'view'), signal);
     if (!this.admit(photoId)) {
+      payload?.bytes.fill(0);
       this.invalidate(photoId);
       return null;
     }
@@ -138,6 +140,13 @@ export class FullService {
     }
     const { status, headers } = videoHeaders(range, original.totalBytes, original.mime);
     const node = range.kind === 'partial' ? sliceStream(original.stream, range.start, range.end - range.start + 1) : original.stream;
+    const streams = this.videoStreams.get(photoId) ?? new Set<Readable>();
+    streams.add(node);
+    this.videoStreams.set(photoId, streams);
+    node.once('close', () => {
+      streams.delete(node);
+      if (streams.size === 0 && this.videoStreams.get(photoId) === streams) this.videoStreams.delete(photoId);
+    });
     return { status, headers, body: Readable.toWeb(node) as unknown as ReadableStream<Uint8Array> };
   }
 
@@ -153,7 +162,15 @@ export class FullService {
         continue;
       }
       if (!this.lru.isWarm(photoId)) {
-        void this.lru.get(photoId, () => this.resolvePayload(photoId, 'prefetch')).catch(() => undefined);
+        void this.lru
+          .get(photoId, () => this.resolvePayload(photoId, 'prefetch'))
+          .then((payload) => {
+            if (!this.admit(photoId)) {
+              payload?.bytes.fill(0);
+              this.invalidate(photoId);
+            }
+          })
+          .catch(() => undefined);
       }
     }
   }
@@ -165,9 +182,13 @@ export class FullService {
 
   invalidate(photoId: string): void {
     this.lru.delete(photoId);
+    const streams = this.videoStreams.get(photoId);
+    this.videoStreams.delete(photoId);
+    for (const stream of streams ?? []) stream.destroy();
   }
 
   close(): Promise<void> {
+    for (const photoId of this.videoStreams.keys()) this.invalidate(photoId);
     return this.lru.close();
   }
 

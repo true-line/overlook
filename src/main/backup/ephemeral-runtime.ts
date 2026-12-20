@@ -8,6 +8,7 @@ import type { SyncStatus } from '../../shared/library/types.js';
 import type { PhotoCustodyStatus } from '../../shared/backup/custody-status.js';
 
 export interface EphemeralRuntimeOptions {
+  readonly remoteRef?: ((photoId: string) => string | undefined) | undefined;
   readonly custody: Pick<CustodyHandleResolver, 'resolve'>;
   readonly custodyStatus: (photoId: string) => Promise<PhotoCustodyStatus>;
   readonly custodyChanged: () => void;
@@ -27,21 +28,26 @@ export interface EphemeralRuntimeOptions {
 
 export function createEphemeralRuntime(options: EphemeralRuntimeOptions): EphemeralOriginalService {
   return new EphemeralOriginalService({
+    ...(options.remoteRef === undefined ? {} : { remoteRef: options.remoteRef }),
     custody: options.custody,
     custodyStatus: options.custodyStatus,
     custodyChanged: options.custodyChanged,
     ledger: options.ledger,
     repo: { get: (id) => options.repo.get(id) },
     blobs: {
-      hasOriginal: (hash) => options.blobs.hasOriginal(hash),
+      hasOriginal: (hash, id) => options.blobs.hasOriginal(hash, id),
       durableStream: (hash, photoId) => options.blobs.getStream(hash, options.resolveKey, photoId),
       hasEphemeral: (hash) => options.blobs.hasEphemeralOriginal(hash),
-      stageEphemeral: async (hash, ciphertext, photoId) => {
+      stageEphemeral: async (hash, ciphertext, photoId, cacheKey) => {
         await options.blobsReady;
-        return options.blobs.stageEphemeralOriginal(hash, ciphertext, options.resolveKey, photoId);
+        return options.blobs.stageEphemeralOriginal(hash, ciphertext, options.resolveKey, photoId, cacheKey);
       },
       ephemeralStream: (hash, photoId) => options.blobs.getEphemeralStream(hash, options.resolveKey, photoId),
-      promoteEphemeral: (hash) => options.blobs.promoteEphemeralOriginal(hash),
+      promoteEphemeral: async (hash, cacheKey, photoId) => {
+        await options.blobs.promoteEphemeralOriginal(hash, cacheKey, photoId);
+        if (!(await options.blobs.verifyOriginal(hash, options.resolveKey, photoId)))
+          throw new Error('promoted original failed verification');
+      },
       deleteEphemeral: (hash) => options.blobs.deleteEphemeralOriginal(hash),
     },
     reOffloadAfterViewing: options.reOffloadAfterViewing,

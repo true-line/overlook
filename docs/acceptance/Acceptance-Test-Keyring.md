@@ -1,7 +1,7 @@
 # Acceptance test — Library keyring (#517)
 
 **Encryption keys** (Settings ▸ Privacy) lists the library keyring: every key
-the library has sealed photos or sidecars under, with its `KEY #N`, the
+the library has sealed photos, sidecars or metadata under, with its `KEY #N`, the
 `(key_ref, version)` identity's fingerprint, an optional label, what it still
 seals, and whether this device holds the material. The rules are
 [ADR-0032 §2](../adr/ADR-0032-Sharing-And-End-To-End-Encrypted-Collaboration.md): a key is
@@ -44,10 +44,10 @@ ImportCeremony`.
    destination. **Expected:** "Key file saved to …"; the file is exactly
    100 bytes and contains neither the password nor the key.
 3. KEY #2 → **Remove…**. **Expected:** a dialog titled **Remove this key?**
-   naming the side effects, a counts block (Photos 2 · Sidecars 0 · Sealed
-   bytes), and a disabled **Remove key permanently** button until the
+   naming the side effects, a counts block (Photos 2 · Sidecars 0 · Metadata
+   documents 0 · Sealed bytes), and a disabled **Remove key permanently** button until the
    acknowledgment is ticked.
-4. Confirm. **Expected:** "KEY #2 removed · 2 photos locked"; the row now
+4. Confirm. **Expected:** "KEY #2 removed · 2 items locked"; the row now
    reads **Not on this device** with Export and Remove disabled; the two
    photos show a lock placeholder in the grid, list and feed views; the
    Inspector shows a **Custody** row "LOCKED — KEY #2 IS NOT ON THIS
@@ -57,14 +57,14 @@ ImportCeremony`.
 6. **Import key…** → choose the exported file → wrong password →
    **Verify & import**. **Expected:** "Wrong password (or a corrupted
    file)…"; nothing installed.
-7. Correct password. **Expected:** "KEY #2 imported · 2 photos unlocked";
+7. Correct password. **Expected:** "KEY #2 imported · 2 items unlocked";
    the row reads **Imported**; the two tiles show their thumbnails again;
    KEY #3 stays the write key (imported custody is never the write key).
 8. Import the same file again. **Expected:** "KEY #2 is already on this
    device — nothing changed."
 9. Seal a file with the same reference but different material (a dev
    build's `sealKeyFile`), remove KEY #2 again, and import that file.
-   **Expected:** "…does not open any photo it claims to seal. Nothing was
+   **Expected:** "…does not open any item it claims to seal. Nothing was
    installed." A file whose reference the library never used reads "This
    library has never sealed anything under that key".
 10. Back up, then restore from a recovery bootstrap that lacks KEY #2.
@@ -73,6 +73,93 @@ ImportCeremony`.
 11. Open a library created before this release. **Expected:** every existing
     key row gains a reference and fingerprint at first open; nothing reads
     as locked; the backup manifest publishes at schema 16.
+
+## Scoped item and space custody (#1130)
+
+This is a main-process foundation, not the sharing/pairing interface (#518).
+`createKeyringService().scoped` owns item/space creation and sealed document
+edits; the renderer cannot select a key or a storage address. Use the production
+factory fixtures in the tests below for setup. Existing Settings key-file
+ceremonies remain the UI for import and removal.
+
+1. Create a space and two items with identical original bytes, plus an ordinary
+   copy of those bytes. **Expected:** independently wrapped item/space keys,
+   distinct `(key_ref, version)` pairs and opaque original addresses; the library
+   write key stays unchanged. New items announce gallery membership changes.
+   Deleting, restoring or purging one scoped original leaves its siblings intact.
+2. Inspect durable photo rows, FTS and the schema-17 manifest. **Expected:** only
+   redacted placeholders and sealed documents, with no private filename, GPS,
+   tags or plaintext original hash. An authenticated process-local projection
+   supplies library queries/search without per-row decryption. Reopening rebuilds
+   it in bounded pages; lock drains work before database/key release.
+3. Remove the original, metadata-writer or containing-space key. **Expected:**
+   the item locks immediately; private projection/search/media access disappear.
+   Other absent keys keep it locked after a partial key return. Import validates
+   an addressable document or original, including staged ciphertext, before
+   taking custody. Report only objects that actually unlock; impostor material
+   is refused. Closing during a stalled import aborts/drains it without late
+   projection writes or notifications.
+4. Edit title, description, tags and Favorite through the normal library metadata API,
+   mixing ordinary and scoped items. Favorite Undo/Redo commits sealed state and
+   history together; missing custody refuses history execution, and failed history
+   publication or stale preparation rolls back the whole batch. **Expected:** one atomic publication;
+   concurrent metadata changes or cancellation leave no partial batch. A received
+   document gets fresh local scoped write custody rather than nonce authority
+   over a received key. Original ciphertext/key identity and backup exclusion
+   remain unchanged. Unavailable rows are counted honestly.
+5. Back up and Sync & Open through the same pCloud library. **Expected:** ordinary
+   libraries retain schema 16; scoped libraries use schema 17. Cloud comparison
+   carries sealed documents, opaque original references and stable key identities,
+   without private metadata or device-local key IDs. Two devices can edit and
+   synchronize despite different numeric handles. Concurrent edits require a
+   complete local/cloud choice for the item (or space), never a field-spliced
+   sealed document. Original ciphertext stays byte-for-byte unchanged. Legacy
+   comparison omits never-backed-up Trash items while retaining recoverable Trash
+   and space documents. Legacy adoption keeps local scoped records and validates schema-17 originals by their
+   ciphertext claims/header references, including with a locally removed item key.
+6. Remove a key locally, then synchronize against an older wrapped-key set.
+   **Expected:** local removal survives sync and restart. Fresh recovery without
+   the scoped key completes with locked records and retained encrypted originals;
+   explicit key import authenticates/materializes them. Locked staged rows are
+   not reported lost by consistency repair. Scoped placeholder defaults must
+   round-trip through recovery without weakening catalog verification. If both
+   original and metadata keys are present, recovery authenticates the original
+   under its bound key and compares its plaintext hash/size with the sealed item
+   before activation; a mismatch refuses activation.
+7. Offload an item after its document moves to a different key. **Expected:**
+   removing its original key is refused while no local original/staged proof
+   remains; restore an original first. The offloaded ledger state takes precedence
+   over an extra file awaiting unlink. A retained staged original permits removal
+   and validates explicit reimport; no unbound provider read is attempted.
+8. Stall cloud original input after a partial destination write, then cancel,
+   remove the key, or corrupt the remaining ciphertext. **Expected:** cancellation
+   drains/removes the partial file without a catalog row; revocation retains a
+   locked encrypted object; corruption refuses publication. A stalled restore
+   finishing after purge cannot recreate the object in ordinary storage.
+
+Associations without a sealed representation (albums, edit revisions, provenance
+and derived indexes) remain refused for scoped items. Ordinary preview and
+local-original recovery writers also refuse scoped rows instead of downgrading
+private pixels to a library key. Sharing/pairing UX and those future sealed
+association workflows are outside this slice; ordinary library operations retain
+their existing behavior.
+
+Automated main-process evidence: `tests/blobs/scoped-library-storage.test.ts`,
+`tests/library/scoped-metadata-api.test.ts`,
+`tests/library/scoped-custody-runtime.test.ts`,
+`tests/crypto/scoped-metadata-service.test.ts`,
+`tests/crypto/scoped-key-return.test.ts`,
+`tests/crypto/scoped-keyring-lifecycle.test.ts`, `tests/db/scoped-metadata.test.ts`,
+`tests/backup/scoped-manifest.test.ts`, `tests/backup/restore-scoped.test.ts`,
+`tests/backup/cloud-scoped-catalog.test.ts`,
+`tests/backup/cloud-scoped-sync.test.ts`,
+`tests/backup/cloud-scoped-cancellation.test.ts`,
+`tests/backup/cloud-legacy-catalog.test.ts`,
+`tests/backup/cloud-legacy-scoped.test.ts` and
+`tests/blobs/scoped-original-store.test.ts`. Existing keyring E2E/Storybook cover
+its established UI; `KeyringSection › OriginalKeyNeedsLocalCopy` checks the
+removal refusal and disabled confirmation. These synthetic tests do not claim a signed packaged-device
+or live-provider manual pass; verify Settings/grid/media behavior on that build.
 
 ## Locked backup work (#1134)
 

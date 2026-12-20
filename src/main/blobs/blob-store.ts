@@ -11,6 +11,7 @@ import { MAX_ENVELOPE_HEADER_BYTES, parseEnvelopeHeader, type EnvelopeReference 
 import { syncDirectoryEntry, syncFileData } from '../filesystem/durability.js';
 import type { EnvelopeKey, KeyResolver } from '../crypto/envelope.js';
 import { inspectLocalOriginal, type LocalOriginalInspection } from './local-original-inspection.js';
+import { ScopedOriginalStore } from './scoped-original-store.js';
 import { storedEnvelopeSchema, type StoredEnvelope } from './stored-envelope.js';
 
 // Content-addressed encrypted blob store per ADR-0005 (#70). Plaintext never
@@ -36,6 +37,8 @@ export interface BlobStoreOptions {
   readonly dataDir: string;
   /** Registry metadata lookup, including keys absent from local custody. */
   readonly keyIdForReference?: ((reference: EnvelopeReference) => number | undefined) | undefined;
+  /** Opaque storage identity for an item-owned original, if one exists. */
+  readonly scopedRefForPhoto?: ((photoId: string) => string | undefined) | undefined;
 }
 
 const HASH_PATTERN = /^[0-9a-f]{64}$/;
@@ -85,10 +88,14 @@ export class BlobStore {
   private readonly tmpDir: string;
   private readonly viewCacheDir: string;
   private readonly keyIdForReference: BlobStoreOptions['keyIdForReference'];
+  private readonly scopedRefForPhoto: BlobStoreOptions['scopedRefForPhoto'];
+  private readonly scopedBlobsDir: string;
 
   constructor(options: BlobStoreOptions) {
     this.keyIdForReference = options.keyIdForReference;
+    this.scopedRefForPhoto = options.scopedRefForPhoto;
     this.blobsDir = join(options.dataDir, 'blobs');
+    this.scopedBlobsDir = join(options.dataDir, 'scoped-blobs');
     this.thumbsDir = join(options.dataDir, 'thumbs');
     this.sidecarsDir = join(options.dataDir, 'sidecars');
     this.tmpDir = join(options.dataDir, 'tmp');
@@ -116,6 +123,16 @@ export class BlobStore {
     if (parsed.kind === 'original') return this.originalPath(parsed.address);
     if (parsed.kind === 'sidecar') return this.sidecarPath(parsed.ownerId, parsed.address);
     return this.thumbPath(parsed.address, parsed.kind);
+  }
+
+  private scopedOriginalPath(ref: string): string {
+    assertHash(ref);
+    return join(this.scopedBlobsDir, ref.slice(0, 2), ref);
+  }
+
+  private originalPathForPhoto(contentHash: string, photoId?: string): string {
+    const ref = photoId === undefined ? undefined : this.scopedRefForPhoto?.(photoId);
+    return ref === undefined ? this.originalPath(contentHash) : this.scopedOriginalPath(ref);
   }
 
   /** Consistency-scan surface (#125): every original hash on disk, with
@@ -315,6 +332,22 @@ export class BlobStore {
     });
   }
 
+  /** Item-owned originals use opaque addresses even when plaintext matches another domain. */
+  async putScopedOriginal(plaintext: Readable, key: EnvelopeKey, photoId: string, ref: string, signal?: AbortSignal): Promise<BlobRef> {
+    const path = this.scopedOriginalPath(ref);
+    const result = await this.put(plaintext, key, photoId, () => path, false, signal);
+    const resolver: KeyResolver = Object.assign((id: number) => (id === key.id ? key.key : undefined), {
+      byReference: (reference: EnvelopeReference) =>
+        key.reference?.keyRef === reference.keyRef && key.reference.version === reference.version
+          ? { id: key.id, key: key.key }
+          : undefined,
+    });
+    if (result.keyId !== key.id || !(await this.verifyEnvelopePath(path, result.contentHash, resolver, photoId))) {
+      throw new BlobStoreError('scoped original conflicts with existing custody');
+    }
+    return result;
+  }
+
   /** Same envelope path for derivatives; addressed by ORIGINAL hash + size. */
   async putThumb(plaintext: Readable, key: EnvelopeKey, photoId: string, originalHash: string, size: ThumbSize): Promise<BlobRef> {
     assertHash(originalHash);
@@ -334,7 +367,9 @@ export class BlobStore {
     photoId: string,
     destination: (contentHash: string) => string,
     replace = false,
+    signal?: AbortSignal,
   ): Promise<BlobRef> {
+    signal?.throwIfAborted();
     const stagePath = join(this.tmpDir, `stage-${randomBytes(8).toString('hex')}`);
     const hasher = createHash('sha256');
     let plainBytes = 0;
@@ -345,12 +380,13 @@ export class BlobStore {
 
     const out = createWriteStream(stagePath, { flags: 'wx' });
     try {
-      await pipeline(plaintext, createEncryptStream(key, { photoId }), out);
+      await pipeline(plaintext, createEncryptStream(key, { photoId }), out, { signal });
       // Durability point 1: the staged ciphertext itself.
       await syncFileData(stagePath);
       const contentHash = hasher.digest('hex');
       const finalPath = destination(contentHash);
       await mkdir(dirname(finalPath), { recursive: true });
+      signal?.throwIfAborted();
       if (replace) {
         await rename(stagePath, finalPath);
         await syncDirectoryEntry(dirname(finalPath));
@@ -389,33 +425,44 @@ export class BlobStore {
     }
   }
 
-  hasOriginal(contentHash: string): boolean {
+  hasOriginal(contentHash: string, photoId?: string): boolean {
     assertHash(contentHash);
-    return existsSync(this.originalPath(contentHash));
+    return existsSync(this.originalPathForPhoto(contentHash, photoId));
   }
 
-  inspectOriginal(contentHash: string): Promise<LocalOriginalInspection> {
+  inspectOriginal(contentHash: string, photoId?: string): Promise<LocalOriginalInspection> {
     assertHash(contentHash);
-    return inspectLocalOriginal(this.originalPath(contentHash));
+    return inspectLocalOriginal(this.originalPathForPhoto(contentHash, photoId));
   }
 
   /** Rehydrate restore (#107): RAW ciphertext lands staged, links into the
    * store (no-replace), and MUST verify (decrypt + re-hash against the
    * content address) before it counts — a bad download never publishes. */
-  async restoreOriginal(contentHash: string, ciphertext: Readable, resolveKey: KeyResolver, photoId: string): Promise<void> {
+  async restoreOriginal(
+    contentHash: string,
+    ciphertext: Readable,
+    resolveKey: KeyResolver,
+    photoId: string,
+    signal?: AbortSignal,
+  ): Promise<void> {
     assertHash(contentHash);
+    signal?.throwIfAborted();
     const stagePath = join(this.tmpDir, `restore-${randomBytes(8).toString('hex')}`);
+    const scopedRef = this.scopedRefForPhoto?.(photoId);
+    const finalPath = this.originalPathForPhoto(contentHash, photoId);
+    const current = (): boolean => this.scopedRefForPhoto?.(photoId) === scopedRef;
     try {
-      await pipeline(ciphertext, createWriteStream(stagePath, { flags: 'wx' }));
+      await pipeline(ciphertext, createWriteStream(stagePath, { flags: 'wx' }), { signal });
       // Same durability point as put(): the staged bytes themselves fsync
       // BEFORE publishing — a power loss never leaves a present-but-
       // incomplete blob behind a synced ledger row (PR #205 review).
       await syncFileData(stagePath);
-      if (!(await this.verifyEnvelopePath(stagePath, contentHash, resolveKey, photoId))) {
+      if (!(await this.verifyEnvelopePath(stagePath, contentHash, resolveKey, photoId, signal))) {
         throw new BlobStoreError(`restored blob ${contentHash} failed verification`);
       }
-      const finalPath = this.originalPath(contentHash);
       await mkdir(dirname(finalPath), { recursive: true });
+      signal?.throwIfAborted();
+      if (!current()) throw new BlobStoreError('original custody changed during restoration');
       let existed = false;
       try {
         await link(stagePath, finalPath);
@@ -425,8 +472,12 @@ export class BlobStore {
         }
         existed = true;
       }
+      if (!current()) {
+        if (!existed) await rm(finalPath, { force: true });
+        throw new BlobStoreError('original custody changed during restoration');
+      }
       await rm(stagePath, { force: true });
-      if (existed && !(await this.verifyOriginal(contentHash, resolveKey, photoId))) {
+      if (existed && !(await this.verifyOriginal(contentHash, resolveKey, photoId, signal))) {
         throw new BlobStoreError(`restored blob ${contentHash} failed verification`);
       }
       await syncDirectoryEntry(dirname(finalPath));
@@ -439,10 +490,17 @@ export class BlobStore {
   /** Stores provider ciphertext in process-lifetime custody only. The
    * envelope is fully authenticated and its plaintext content address is
    * checked before the cache entry becomes visible. */
-  async stageEphemeralOriginal(contentHash: string, ciphertext: Readable, resolveKey: KeyResolver, photoId: string): Promise<number> {
+  async stageEphemeralOriginal(
+    contentHash: string,
+    ciphertext: Readable,
+    resolveKey: KeyResolver,
+    photoId: string,
+    cacheKey = contentHash,
+  ): Promise<number> {
     assertHash(contentHash);
+    assertHash(cacheKey);
     const stagePath = join(this.viewCacheDir, `stage-${randomBytes(8).toString('hex')}`);
-    const finalPath = join(this.viewCacheDir, contentHash);
+    const finalPath = join(this.viewCacheDir, cacheKey);
     try {
       await pipeline(ciphertext, createWriteStream(stagePath, { flags: 'wx' }));
       await syncFileData(stagePath);
@@ -477,11 +535,12 @@ export class BlobStore {
 
   /** Atomically adds an already verified ephemeral envelope to durable
    * custody. The cache link remains until its viewer releases it. */
-  async promoteEphemeralOriginal(contentHash: string): Promise<void> {
+  async promoteEphemeralOriginal(contentHash: string, cacheKey = contentHash, photoId?: string): Promise<void> {
     assertHash(contentHash);
-    const source = join(this.viewCacheDir, contentHash);
+    assertHash(cacheKey);
+    const source = join(this.viewCacheDir, cacheKey);
     if (!existsSync(source)) throw new BlobStoreError(`ephemeral blob ${contentHash} is not available`);
-    const destination = this.originalPath(contentHash);
+    const destination = this.originalPathForPhoto(contentHash, photoId);
     await mkdir(dirname(destination), { recursive: true });
     try {
       await link(source, destination);
@@ -498,9 +557,9 @@ export class BlobStore {
 
   /** RAW ciphertext stream for an original — backup uploads envelopes
    * as-is (ADR-0007 encrypt-once); never decrypts. */
-  getEncryptedStream(contentHash: string): Readable {
+  getEncryptedStream(contentHash: string, photoId?: string): Readable {
     assertHash(contentHash);
-    const path = this.originalPath(contentHash);
+    const path = this.originalPathForPhoto(contentHash, photoId);
     if (!existsSync(path)) {
       throw new BlobStoreError(`blob ${contentHash} is not in the store`);
     }
@@ -510,7 +569,7 @@ export class BlobStore {
   /** Decrypting read stream for an original. */
   getStream(contentHash: string, resolveKey: KeyResolver, photoId: string, signal?: AbortSignal): Readable {
     assertHash(contentHash);
-    const path = this.originalPath(contentHash);
+    const path = this.originalPathForPhoto(contentHash, photoId);
     if (!existsSync(path)) {
       throw new BlobStoreError(`blob ${contentHash} is not in the store`);
     }
@@ -551,9 +610,15 @@ export class BlobStore {
     }
   }
 
-  async deleteOriginal(contentHash: string): Promise<void> {
+  async deleteOriginal(contentHash: string, photoId?: string): Promise<void> {
     assertHash(contentHash);
-    await rm(this.originalPath(contentHash), { force: true });
+    await rm(this.originalPathForPhoto(contentHash, photoId), { force: true });
+  }
+
+  /** Main-owned cleanup for a newly written opaque object without a catalog owner. */
+  async deleteScopedOriginal(ref: string): Promise<void> {
+    await rm(this.scopedOriginalPath(ref), { force: true });
+    await new ScopedOriginalStore(dirname(this.scopedBlobsDir)).discard(ref);
   }
 
   async deleteThumbs(originalHash: string): Promise<void> {
@@ -582,10 +647,17 @@ export class BlobStore {
     return hasher.digest('hex') === contentHash;
   }
 
-  private async verifyEnvelopePath(path: string, contentHash: string, resolveKey: KeyResolver, photoId: string): Promise<boolean> {
+  private async verifyEnvelopePath(
+    path: string,
+    contentHash: string,
+    resolveKey: KeyResolver,
+    photoId: string,
+    signal?: AbortSignal,
+  ): Promise<boolean> {
     const hasher = createHash('sha256');
     try {
-      const stream = createReadStream(path).pipe(createDecryptStream(resolveKey, { photoId }));
+      signal?.throwIfAborted();
+      const stream = composeStreams(createReadStream(path, { signal }), createDecryptStream(resolveKey, { photoId }), () => undefined);
       for await (const chunk of stream) {
         hasher.update(chunk as Buffer);
       }

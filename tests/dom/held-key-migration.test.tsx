@@ -20,7 +20,7 @@ const key: KeyringEntry = {
   present: true,
   active: false,
   databaseKey: false,
-  usage: { photos: 2, sidecars: 1, bytes: 500 },
+  usage: { photos: 2, sidecars: 1, metadata: 0, bytes: 500 },
 };
 const idle: HeldKeyMigrationState = {
   revision: 0,

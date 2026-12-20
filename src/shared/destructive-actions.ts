@@ -114,7 +114,7 @@ export const destructiveActions = {
     id: 'keyring.forget-key',
     tier: 'structural',
     label: 'Remove key',
-    survival: 'Nothing in the library is sealed under this key, so no photo changes. The registry keeps its reference.',
+    survival: 'Nothing in the library is sealed under this key, so no item changes. The registry keeps its reference.',
   },
   removeEncryptionKey: {
     id: 'keyring.remove-key',
@@ -123,7 +123,7 @@ export const destructiveActions = {
     title: 'Remove this key?',
     authorization: 'keyring.remove-key.v1',
     sideEffects:
-      'Deletes the key material from this device. Photos and sidecars sealed under it stay in the library as locked items that cannot be opened, exported, or verified until the same key is imported again from an exported key file. Nothing on the provider changes, and disaster recovery of a backup that names this key needs the key file too.',
+      'Deletes the key material from this device. Items, sidecars, and metadata sealed under it stay in the library locked until the same key is imported again from an exported key file. Nothing on the provider changes, and disaster recovery of a backup that names this key needs the key file too.',
   },
   removeAppPassword: {
     id: 'app-password.remove',

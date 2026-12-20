@@ -53,20 +53,22 @@ function world(onTrash?: () => void) {
 describe('HistoryService (#615, ADR-0025)', () => {
   test('undoes and redoes favorites durably and idempotently', async () => {
     const state = world();
-    mutateWithActivity(
-      () => state.activity,
-      () => state.service.toggleFavorite('photo-one'),
-      (result) => ({
-        eventType: 'photo.favorite-changed',
-        entityIds: ['photo-one'],
-        outcome: 'succeeded',
-        payload: { favorite: result.favorite },
-      }),
-      (result) => ({
-        commandId: 'photo.favorite.toggle',
-        classification: 'immediately-reversible',
-        inverse: { kind: 'favorite', photoId: 'photo-one', before: !result.favorite, after: result.favorite },
-      }),
+    await state.service.toggleFavorite('photo-one', (completed) =>
+      mutateWithActivity(
+        () => state.activity,
+        () => completed,
+        (result) => ({
+          eventType: 'photo.favorite-changed',
+          entityIds: ['photo-one'],
+          outcome: 'succeeded',
+          payload: { favorite: result.favorite },
+        }),
+        (result) => ({
+          commandId: 'photo.favorite.toggle',
+          classification: 'immediately-reversible',
+          inverse: { kind: 'favorite', photoId: 'photo-one', before: !result.favorite, after: result.favorite },
+        }),
+      ),
     );
     assert.equal(state.service.favoriteState('photo-one'), true);
     const undone = await state.history.undo('undo-favorite');
@@ -80,16 +82,18 @@ describe('HistoryService (#615, ADR-0025)', () => {
 
   test('undoes and redoes a bulk favorite mutation as one command', async () => {
     const state = world();
-    state.service.toggleFavorite('photo-two');
-    mutateWithActivity(
-      () => state.activity,
-      () => state.service.toggleFavorites(['photo-one', 'photo-two']),
-      (result) => ({
-        eventType: 'photo.favorite-changed',
-        entityIds: result.changes.map(({ id }) => id),
-        outcome: 'succeeded',
-      }),
-      (result) => favoritesCommand(result.changes),
+    await state.service.toggleFavorite('photo-two');
+    await state.service.toggleFavorites(['photo-one', 'photo-two'], (completed) =>
+      mutateWithActivity(
+        () => state.activity,
+        () => completed,
+        (result) => ({
+          eventType: 'photo.favorite-changed',
+          entityIds: result.changes.map(({ id }) => id),
+          outcome: 'succeeded',
+        }),
+        (result) => favoritesCommand(result.changes),
+      ),
     );
     assert.equal(state.service.favoriteState('photo-one'), true);
     assert.equal(state.service.favoriteState('photo-two'), false);
@@ -176,15 +180,17 @@ describe('HistoryService (#615, ADR-0025)', () => {
 
   test('fails closed when a recorded resource disappears', async () => {
     const state = world();
-    mutateWithActivity(
-      () => state.activity,
-      () => state.service.toggleFavorite('photo-one'),
-      () => ({ eventType: 'photo.favorite-changed', outcome: 'succeeded' }),
-      () => ({
-        commandId: 'photo.favorite.toggle',
-        classification: 'immediately-reversible',
-        inverse: { kind: 'favorite', photoId: 'photo-one', before: false, after: true },
-      }),
+    await state.service.toggleFavorite('photo-one', (completed) =>
+      mutateWithActivity(
+        () => state.activity,
+        () => completed,
+        () => ({ eventType: 'photo.favorite-changed', outcome: 'succeeded' }),
+        () => ({
+          commandId: 'photo.favorite.toggle',
+          classification: 'immediately-reversible',
+          inverse: { kind: 'favorite', photoId: 'photo-one', before: false, after: true },
+        }),
+      ),
     );
     run(state.db, 'DELETE FROM photos WHERE id = ?', 'photo-one');
     const result = await state.history.undo('missing-photo');
@@ -235,25 +241,29 @@ describe('HistoryService (#615, ADR-0025)', () => {
     await state.history.undo('restore-photo-again');
     assert.equal(manifestDebts, 3);
 
-    mutateWithActivity(
-      () => state.activity,
-      () => state.service.toggleFavorite('photo-one'),
-      (result) => ({ eventType: 'photo.favorite-changed', outcome: 'succeeded', payload: { favorite: result.favorite } }),
-      (result) => ({
-        commandId: 'photo.favorite.toggle',
-        classification: 'immediately-reversible',
-        inverse: { kind: 'favorite', photoId: 'photo-one', before: !result.favorite, after: result.favorite },
-      }),
+    await state.service.toggleFavorite('photo-one', (completed) =>
+      mutateWithActivity(
+        () => state.activity,
+        () => completed,
+        (result) => ({ eventType: 'photo.favorite-changed', outcome: 'succeeded', payload: { favorite: result.favorite } }),
+        (result) => ({
+          commandId: 'photo.favorite.toggle',
+          classification: 'immediately-reversible',
+          inverse: { kind: 'favorite', photoId: 'photo-one', before: !result.favorite, after: result.favorite },
+        }),
+      ),
     );
     await state.history.undo('undo-fav-manifest');
     await state.history.redo('redo-fav-manifest');
     assert.equal(manifestDebts, 5);
 
-    mutateWithActivity(
-      () => state.activity,
-      () => state.service.toggleFavorites(['photo-one', 'photo-two']),
-      (result) => ({ eventType: 'photo.favorite-changed', outcome: 'succeeded', payload: { count: result.updated } }),
-      (result) => favoritesCommand(result.changes),
+    await state.service.toggleFavorites(['photo-one', 'photo-two'], (completed) =>
+      mutateWithActivity(
+        () => state.activity,
+        () => completed,
+        (result) => ({ eventType: 'photo.favorite-changed', outcome: 'succeeded', payload: { count: result.updated } }),
+        (result) => favoritesCommand(result.changes),
+      ),
     );
     await state.history.undo('undo-favs-manifest');
     await state.history.redo('redo-favs-manifest');
@@ -286,15 +296,17 @@ describe('HistoryService (#615, ADR-0025)', () => {
     const state = world();
     state.activity.record({ eventType: 'import.completed', outcome: 'succeeded', payload: { imported: 1 } });
     state.activity.record({ eventType: 'import.completed', outcome: 'succeeded', payload: { imported: 2 } });
-    mutateWithActivity(
-      () => state.activity,
-      () => state.service.toggleFavorite('photo-one'),
-      (result) => ({ eventType: 'photo.favorite-changed', outcome: 'succeeded', payload: { favorite: result.favorite } }),
-      (result) => ({
-        commandId: 'photo.favorite.toggle',
-        classification: 'immediately-reversible',
-        inverse: { kind: 'favorite', photoId: 'photo-one', before: !result.favorite, after: result.favorite },
-      }),
+    await state.service.toggleFavorite('photo-one', (completed) =>
+      mutateWithActivity(
+        () => state.activity,
+        () => completed,
+        (result) => ({ eventType: 'photo.favorite-changed', outcome: 'succeeded', payload: { favorite: result.favorite } }),
+        (result) => ({
+          commandId: 'photo.favorite.toggle',
+          classification: 'immediately-reversible',
+          inverse: { kind: 'favorite', photoId: 'photo-one', before: !result.favorite, after: result.favorite },
+        }),
+      ),
     );
     const tightHistory = new HistoryService(state.db, state.service, undefined, undefined, undefined, {
       maxEvents: 2,

@@ -33,6 +33,7 @@ export function createPurgeService(deps: PurgeFactoryDeps): PurgeService {
         else deps.repo.purgeRow(photoId);
       }),
     blobs: {
+      deleteScopedOriginal: (ref) => deps.blobStore.deleteScopedOriginal(ref),
       deleteOriginal: async (hash) => deps.blobStore.deleteOriginal(hash),
       deleteThumbs: async (hash) => deps.blobStore.deleteThumbs(hash),
       deleteSidecars: async (photoId) => deps.blobStore.deleteSidecars(photoId),

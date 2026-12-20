@@ -4,6 +4,7 @@ import { pipeline } from 'node:stream/promises';
 import { buffer } from 'node:stream/consumers';
 import type BetterSqlite3 from 'better-sqlite3-multiple-ciphers';
 import type { BlobStore } from '../blobs/blob-store.js';
+import { MAX_ENVELOPE_HEADER_BYTES, parseEnvelopeHeader, type EnvelopeReference } from '../crypto/envelope-header.js';
 import { createDecryptStream, createEncryptStream } from '../crypto/envelope.js';
 import type { KeyStore } from '../crypto/keystore.js';
 import { KeyringRepository } from '../db/keyring-repository.js';
@@ -66,6 +67,45 @@ async function originalFingerprint(
   if (plainBytes !== options.bytes || plainHash.digest('hex') !== options.hash)
     throw new ProviderError('Legacy original failed content-address verification.', 'corrupt', 'object');
   return { sha256: cipherHash.digest('hex'), bytes: cipherBytes };
+}
+
+/** An opaque original has no public plaintext hash. Verify its master-bound
+ * ciphertext claim and stable envelope identity even when its item key is absent. */
+async function scopedFingerprint(
+  source: Readable,
+  expected: { readonly sha256: string; readonly bytes: number },
+  reference: EnvelopeReference,
+  signal: AbortSignal,
+): Promise<{ sha256: string; bytes: number }> {
+  const hash = createHash('sha256');
+  let bytes = 0,
+    header = Buffer.alloc(0);
+  await pipeline(
+    source,
+    new Writable({
+      write(chunk: Buffer, _encoding, done) {
+        bytes += chunk.length;
+        if (bytes > expected.bytes) return done(new ProviderError('Legacy scoped ciphertext failed verification.', 'corrupt', 'object'));
+        hash.update(chunk);
+        if (header.length < MAX_ENVELOPE_HEADER_BYTES)
+          header = Buffer.concat([header, chunk.subarray(0, MAX_ENVELOPE_HEADER_BYTES - header.length)]);
+        done();
+      },
+    }),
+    { signal },
+  );
+  const sha256 = hash.digest('hex');
+  if (bytes !== expected.bytes || sha256 !== expected.sha256)
+    throw new ProviderError('Legacy scoped ciphertext failed verification.', 'corrupt', 'object');
+  let parsed: ReturnType<typeof parseEnvelopeHeader>;
+  try {
+    parsed = parseEnvelopeHeader(header);
+  } catch {
+    throw new ProviderError('Legacy scoped envelope identity failed verification.', 'corrupt', 'object');
+  }
+  if (parsed?.format !== 2 || parsed.reference.keyRef !== reference.keyRef || parsed.reference.version !== reference.version)
+    throw new ProviderError('Legacy scoped envelope identity failed verification.', 'corrupt', 'object');
+  return { sha256, bytes };
 }
 
 export async function legacyCatalogUnchanged(provider: StorageProvider, remote: CloudRemoteCatalog, signal: AbortSignal): Promise<boolean> {
@@ -149,6 +189,11 @@ export async function prepareLegacyCloudCatalog(options: LegacyOptions, signal: 
     const remoteKeys = new Map(manifest.keyring.map((key) => [key.keyId, key]));
     const resolver = discovery.resolveKey;
     const staged: Record<string, CloudObjectBinding> = {};
+    const scopedOriginals = new Map(
+      manifest.schema === 17
+        ? manifest.scopedMetadata.filter((entry) => entry.kind === 'item').map((entry) => [entry.objectId, entry])
+        : [],
+    );
     const originals = new Map(manifest.photos.filter((photo) => !('coverage' in photo)).map((photo) => [photo.contentHash, photo]));
     const total =
       originals.size + manifest.sidecars.length + manifest.protectedPhotos.reduce((count, photo) => count + photo.objects.length, 0);
@@ -163,15 +208,24 @@ export async function prepareLegacyCloudCatalog(options: LegacyOptions, signal: 
         const path = `blobs/${photo.contentHash.slice(0, 2)}/${photo.contentHash}`;
         const local = queryGet<{ keyRef: string; version: number; ownerId: string }>(
           db,
-          `SELECT k.key_ref AS keyRef, k.version, coalesce(p.asset_owner_id, p.id) AS ownerId FROM ordinary_visible_photos p
+          `SELECT k.key_ref AS keyRef, k.version, coalesce(p.asset_owner_id, p.id) AS ownerId FROM main.ordinary_visible_photos p
            JOIN keys k ON k.id = p.key_id JOIN sync_ledger l ON l.photo_id = p.id WHERE p.content_hash = ? AND l.status != 'offloaded' LIMIT 1`,
           photo.contentHash,
         );
         const source =
-          blobs.hasOriginal(photo.contentHash) && local?.ownerId === ownerId && local.keyRef === key.keyRef && local.version === key.version
-            ? blobs.getEncryptedStream(photo.contentHash)
+          blobs.hasOriginal(photo.contentHash, photo.id) &&
+          local?.ownerId === ownerId &&
+          local.keyRef === key.keyRef &&
+          local.version === key.version
+            ? blobs.getEncryptedStream(photo.contentHash, photo.id)
             : await provider.getStream(path, signal);
-        const fingerprint = await originalFingerprint(source, { ownerId, hash: photo.contentHash, bytes: photo.bytes, resolver, signal });
+        const scoped = scopedOriginals.get(photo.id);
+        if (scoped !== undefined && scoped.ciphertext === null)
+          throw new ProviderError('Legacy scoped claim failed verification.', 'corrupt', 'object');
+        const fingerprint =
+          scoped?.ciphertext == null
+            ? await originalFingerprint(source, { ownerId, hash: photo.contentHash, bytes: photo.bytes, resolver, signal })
+            : await scopedFingerprint(source, scoped.ciphertext, { keyRef: key.keyRef, version: key.version }, signal);
         await objects.restage(path, { path, ...fingerprint, ownerId, keyRef: key.keyRef, keyVersion: key.version });
         const binding = objects.lookup(path);
         if (binding === undefined) throw new Error('Legacy original staging was not recorded.');
@@ -212,7 +266,7 @@ export async function prepareLegacyCloudCatalog(options: LegacyOptions, signal: 
     options.admit();
     const contents = projectCloudCatalog(manifest);
     const compiled = materializeCloudCatalog(contents, {
-      template: new PhotosRepository(db).manifestSnapshot(),
+      template: new PhotosRepository(db).scopedManifestSnapshot(),
       objects: staged,
       generatedAt: manifest.generatedAt,
     });

@@ -2,12 +2,13 @@ import { createHash } from 'node:crypto';
 import { nextManifestPublication, staleManifestPaths, type ManifestPublication } from './manifest-publication.js';
 import type { BackupEngineDeps } from './backup-engine.js';
 import type { BackupManifestV16 } from './backup-manifest.js';
+import type { BackupManifestV17 } from './backup-manifest-scoped.js';
 
 /** The existing single-writer protocol remains scoped to adapters without
  * the cloud-library publication hook. */
 export async function publishLegacyManifest(
   deps: Pick<BackupEngineDeps, 'provider' | 'sealManifest' | 'sealRecoveryBootstrap'>,
-  manifest: BackupManifestV16,
+  manifest: BackupManifestV16 | BackupManifestV17,
   publication: ManifestPublication,
 ): Promise<void> {
   const existing = await publication.execute(() => deps.provider.list('manifest', publication.signal));

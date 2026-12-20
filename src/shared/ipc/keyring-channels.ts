@@ -22,6 +22,7 @@ const keyIdSchema = z.number().int().positive();
 export const keyringUsageSchema = z.object({
   photos: z.number().int().nonnegative(),
   sidecars: z.number().int().nonnegative(),
+  metadata: z.number().int().nonnegative(),
   bytes: z.number().int().nonnegative(),
 });
 
@@ -44,7 +45,7 @@ export const keyringEntrySchema = z.object({
 });
 
 export const keyringImportReasonSchema = z.enum(['invalid', 'wrong-password', 'matches-nothing', 'no-matching-object', 'mismatch']);
-export const keyringRemoveReasonSchema = z.enum(['not-found', 'not-present', 'database-key', 'write-key']);
+export const keyringRemoveReasonSchema = z.enum(['not-found', 'not-present', 'database-key', 'write-key', 'local-copy-required']);
 
 export const keyringChannels = {
   keyringList: defineChannel('keyring:list', z.object({}), z.object({ keys: z.array(keyringEntrySchema).readonly() })),
