@@ -282,3 +282,40 @@ do not prove that the shared shortcut fix explains every historical lost key.
 Keep the observe-only probe and inspect it if the failure returns. Exact-head
 repeat results and their artifact identifiers are recorded on #1279 and its
 closeout PR so the source tree does not change merely to insert its own run ID.
+
+## Lightbox keyboard-pan readiness (#1337)
+
+`KeyboardPanWhenZoomed` waits for a decoded image, then zooms and pans on both
+axes. Decoding and `data-mode="custom"` / `data-zoom="1.250"` do not establish
+that `ResizeObserver` has measured the viewport. A controlled delayed viewport
+measurement reproduces the reported `expected 0 to be less than 0`: zoom is
+125%, but the rendered image is still zero-sized when arrows arrive. Normal
+measurements pass with the same focus and keyboard sequence. This demonstrates
+a matching race, not the exact scheduling of the historical CI failure.
+
+The story now waits for nonzero viewport geometry and actual rendered image
+overflow on both axes, matching the keyboard handler's greater-than-one-pixel
+guard. Both pan assertions, both return-to-origin assertions, all four arrow
+keys, fixtures, default deadlines and accessibility checks remain unchanged.
+No application runtime behavior changes.
+
+Run the focused composed-story regression with the installed Playwright browser,
+or provide a system Chromium path:
+
+```sh
+node scripts/reproduce-lightbox-pan-readiness.mjs --executable-path=/usr/bin/chromium
+```
+
+It bundles the actual story and preview with production React, first with native
+measurement timing and then with viewport measurements delivered 100 ms after
+the common zoom-mode transition. Only delivery timing varies; measurement values,
+styles, focus, geometry and inputs stay fixed. The delay is fault injection in
+the fixture, not a sleep added to the story. An in-memory negative control
+restores the original mode-only assertion and must fail with zero pan while
+125% zoom is already committed. The corrected story must pass and show overflow
+at every arrow key, then return both offsets to zero. The script restores its
+observer hooks and closes each browser page and server.
+
+This narrow regression is not the full Storybook runner or accessibility lane.
+Use the ordinary hosted complete suite for that qualification; do not dispatch
+duplicate workflows merely to repeat these focused checks.

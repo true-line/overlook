@@ -420,9 +420,20 @@ export const KeyboardPanWhenZoomed: Story = {
     const canvas = within(canvasElement);
     const viewport = canvas.getByTestId('lightbox-viewport');
     await waitFor(() => expect(viewport).toHaveAttribute('data-load-state', 'decoded'));
+    const image = canvas.getByRole('img', { name: PHOTO.fileName });
     await userEvent.click(canvas.getByRole('button', { name: /^Fit image, currently/u }));
     await userEvent.keyboard('+');
-    await expect(viewport).toHaveAttribute('data-mode', 'custom');
+    // #1337: zoom mode can commit before ResizeObserver sizes the fitted image.
+    await waitFor(() => {
+      expect(viewport).toHaveAttribute('data-mode', 'custom');
+      expect(viewport).toHaveAttribute('data-zoom', '1.250');
+      const frame = viewport.getBoundingClientRect();
+      const rendered = image.getBoundingClientRect();
+      expect(frame.width).toBeGreaterThan(0);
+      expect(frame.height).toBeGreaterThan(0);
+      expect(rendered.width).toBeGreaterThan(frame.width + 1);
+      expect(rendered.height).toBeGreaterThan(frame.height + 1);
+    });
 
     await userEvent.keyboard('{ArrowRight}{ArrowDown}');
     await waitFor(() => expect(Number(viewport.dataset['panX'])).toBeLessThan(0));
