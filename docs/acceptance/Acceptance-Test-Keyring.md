@@ -253,3 +253,10 @@ counts include the retained companion under its actual key.
 Executed regressions: `tests/crypto/imported-key-repair.test.ts` and
 `tests/backup/restore-companion-custody.test.ts` use real custody and restore
 paths; the latter includes a forged completed-sidecar checkpoint.
+
+## Explicit held-key migration (#1132)
+
+Use [the held-key migration acceptance plan](./Acceptance-Test-Held-Key-Rotation.md)
+for **Migrate KEY #N…**, cancellation/recovery, shared physical ownership and
+retained remote generations. Ordinary rotation and the import/removal ceremonies
+above retain their existing behavior.

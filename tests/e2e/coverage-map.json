@@ -3424,6 +3424,35 @@
           "reason": "Follow docs/acceptance/Acceptance-Test-Startup-Library-Recovery.md in packaged builds for native picker cancellation, external/network-volume reconnection, and app-lock/foreign-lock boundaries."
         }
       ]
+    },
+    {
+      "id": "1132-held-key-rotation",
+      "wiki": "Acceptance-Test-Held-Key-Rotation",
+      "coverage": [
+        {
+          "type": "playwright-e2e",
+          "path": "tests/e2e/held-key-rotation.spec.ts"
+        },
+        {
+          "type": "storybook",
+          "path": "src/renderer/src/keyring/KeyMigrationPanel.stories.tsx"
+        },
+        {
+          "type": "unit-dom",
+          "paths": [
+            "tests/dom/held-key-migration.test.tsx",
+            "tests/crypto/held-key-envelope-migration.test.ts",
+            "tests/crypto/held-key-runtime.test.ts",
+            "tests/crypto/held-key-retained-generation.test.ts",
+            "tests/crypto/authorized-library-activation.test.ts",
+            "tests/backup/sidecar-backup.test.ts"
+          ]
+        },
+        {
+          "type": "manual",
+          "reason": "Follow docs/acceptance/Acceptance-Test-Held-Key-Rotation.md for real-device power loss, filesystem stalls and retained pCloud generations; automated injected IO and immutable-provider tests do not claim live provider execution."
+        }
+      ]
     }
   ]
 }

@@ -69,6 +69,7 @@ test('migration UI retains newer completion when an older start response arrives
   };
   try {
     await act(async () => {
+      await Promise.resolve();
       root.render(
         <IntlProvider locale="en">
           <KeyMigrationPanel keys={[key]} refresh={refresh} />
@@ -76,16 +77,20 @@ test('migration UI retains newer completion when an older start response arrives
       );
     });
     await act(async () => {
+      await Promise.resolve();
       container.querySelector<HTMLButtonElement>('[data-testid="keyring-migrate-2"]')?.click();
     });
     assert.match(document.querySelector('[role="dialog"]')?.textContent ?? '', /2 photos and 1 sidecar/u);
     await act(async () => {
+      await Promise.resolve();
       document.querySelector<HTMLButtonElement>('[data-testid="keyring-migration-start"]')?.click();
     });
     await act(async () => {
+      await Promise.resolve();
       listener({ ...idle, revision: 2, status: 'complete', sourceId: 2, targetId: 3, scanned: 4, migrated: 4 });
     });
     await act(async () => {
+      await Promise.resolve();
       resolveStart?.({ ...idle, revision: 1, status: 'running', sourceId: 2, targetId: 3 });
     });
     assert.match(document.querySelector('[data-testid="keyring-migration-status"]')?.textContent ?? '', /4 files migrated\. Back up/u);

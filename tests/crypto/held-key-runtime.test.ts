@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
-import { unlink } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
+import { unlink, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { buffer } from 'node:stream/consumers';
 import { test } from 'node:test';
 
-import { heldKeyWorld } from './held-key-test-world.js';
+import { BlobStore } from '../../src/main/blobs/blob-store.js';
+import { HeldKeyJournalStore, type HeldKeyJournal } from '../../src/main/crypto/held-key-journal.js';
+import { recoverHeldKeyMigrations } from '../../src/main/crypto/held-key-startup.js';
+import { heldKeyWorld, expectPresent } from './held-key-test-world.js';
 import { KeyStore } from '../../src/main/crypto/keystore.js';
 import { KeyringService } from '../../src/main/crypto/keyring-service.js';
 import { registerHeldKeyHandlers } from '../../src/main/crypto/held-key-ipc.js';
@@ -20,7 +23,7 @@ import { PhotosRepository } from '../../src/main/db/photos-repository.js';
 import { SidecarRepository } from '../../src/main/db/sidecar-repository.js';
 import { run, queryGet } from '../../src/main/db/sql.js';
 import type { PhotoInsert } from '../../src/shared/library/types.js';
-import type { HeldKeyMigrationState } from '../../src/shared/keyring/migration.js';
+import { heldKeyMigrationStateSchema, type HeldKeyMigrationState } from '../../src/shared/keyring/migration.js';
 
 function latch() {
   let resolve!: () => void;
@@ -38,7 +41,7 @@ async function fixture() {
     decryptString: (value: Buffer) => value.toString(),
   };
   let store = w.store;
-  let db = openLibraryDatabase({ path: join(w.dir, 'library.db'), dbKey: store.resolver()(1)! });
+  let db = openLibraryDatabase({ path: join(w.dir, 'library.db'), dbKey: expectPresent(store.resolver()(1)) });
   const keyring = new KeyringService({
     keyStore: () => store,
     repo: () => new KeyringRepository(db),
@@ -52,14 +55,14 @@ async function fixture() {
     audit: () => undefined,
   });
   keyring.reconcile();
-  const original = w.objects.find((object) => object.kind === 'original')!;
+  const original = expectPresent(w.objects.find((object) => object.kind === 'original'));
   const photo = (id: string): PhotoInsert => ({
     id,
     fileName: `${id}.jpg`,
     fileKind: 'jpeg',
     width: 20,
     height: 10,
-    bytes: w.plaintext.get('original')!.length,
+    bytes: expectPresent(w.plaintext.get('original')).length,
     contentHash: original.address,
     keyId: w.source.id,
     camera: 'private camera',
@@ -82,7 +85,7 @@ async function fixture() {
   for (const size of ['thumb', 'mid'] as const)
     await w.blobs.putThumb(Readable.from([Buffer.from('independent')]), store.currentKey(), 'variant', variantKey, size);
   run(db, 'INSERT INTO retained_photo_keys(photo_id, key_id) VALUES (?, ?)', 'variant', w.target.id);
-  const companion = w.objects.find((object) => object.kind === 'sidecar')!;
+  const companion = expectPresent(w.objects.find((object) => object.kind === 'sidecar'));
   for (const id of ['owner', 'variant'])
     new SidecarRepository(db).insert({
       photoId: id,
@@ -90,7 +93,7 @@ async function fixture() {
       role: 'xmp',
       fileName: 'private.xmp',
       contentHash: companion.address,
-      bytes: w.plaintext.get('sidecar')!.length,
+      bytes: expectPresent(w.plaintext.get('sidecar')).length,
       keyId: w.source.id,
       importedAt: '2026-12-20T00:00:00Z',
     });
@@ -121,7 +124,7 @@ async function fixture() {
     },
     reopen: (master) => {
       store = KeyStore.openWithMaster({ dataDir: w.dir, safeStorage }, master);
-      db = openLibraryDatabase({ path: join(w.dir, 'library.db'), dbKey: store.resolver()(1)! });
+      db = openLibraryDatabase({ path: join(w.dir, 'library.db'), dbKey: expectPresent(store.resolver()(1)) });
     },
     workChanged: (delta) => {
       work += delta;
@@ -176,7 +179,7 @@ test('runtime migrates shared originals and companions, keeps variant bytes/meta
   try {
     const plan = w.runtime.preflight(w.source.id);
     assert.equal(plan.allowed, true);
-    assert.equal(w.runtime.start(plan.token!).status, 'running');
+    assert.equal(w.runtime.start(expectPresent(plan.token)).status, 'running');
     assert.throws(() => heldKeyAdmission.idle(), /migrating/u);
     await w.runtime.drain();
     assert.equal(w.runtime.snapshot().status, 'complete', JSON.stringify(w.runtime.snapshot()));
@@ -184,7 +187,7 @@ test('runtime migrates shared originals and companions, keeps variant bytes/meta
     assert.equal(w.work(), 0);
     const photos = new PhotosRepository(w.db);
     for (const id of ['owner', 'variant']) {
-      const photo = photos.get(id)!;
+      const photo = expectPresent(photos.get(id));
       assert.equal(photo.keyId, w.target.id);
       assert.equal(photo.locked, false);
       assert.equal(photo.place, 'private place');
@@ -199,7 +202,7 @@ test('runtime migrates shared originals and companions, keeps variant bytes/meta
     assert.equal(photos.get('variant')?.locked, false);
     assert.ok(w.audit.some((line) => line.includes('KEYRING-MIGRATE')));
     assert.ok(w.audit.every((line) => !line.includes('private')));
-    assert.throws(() => w.runtime.start(plan.token!), /stale/u);
+    assert.throws(() => w.runtime.start(expectPresent(plan.token)), /stale/u);
   } finally {
     await w.cleanup();
   }
@@ -210,11 +213,11 @@ test('plans refuse stale epochs, changed write keys, unsupported publication and
   try {
     const stale = w.runtime.preflight(w.source.id);
     w.epoch();
-    assert.throws(() => w.runtime.start(stale.token!), /stale/u);
+    assert.throws(() => w.runtime.start(expectPresent(stale.token)), /stale/u);
     const changed = w.runtime.preflight(w.source.id);
     w.currentStore.rotate();
     w.keyring.reconcile();
-    assert.throws(() => w.runtime.start(changed.token!), /changed/u);
+    assert.throws(() => w.runtime.start(expectPresent(changed.token)), /changed/u);
     w.provider('google-drive');
     assert.equal(w.runtime.preflight(w.source.id).reason, 'provider-versioning');
     w.provider('pcloud');
@@ -229,9 +232,9 @@ test('plans refuse stale epochs, changed write keys, unsupported publication and
 test('a missing original yields partial completion without deleting keys or changing exclusion', async () => {
   const w = await fixture();
   try {
-    await unlink(w.blobs.migrationPath(w.objects.find((object) => object.kind === 'original')!));
+    await unlink(w.blobs.migrationPath(expectPresent(w.objects.find((object) => object.kind === 'original'))));
     const plan = w.runtime.preflight(w.source.id);
-    w.runtime.start(plan.token!);
+    w.runtime.start(expectPresent(plan.token));
     await w.runtime.drain();
     assert.equal(w.runtime.snapshot().status, 'partial');
     assert.equal(w.runtime.snapshot().failed, 1);
@@ -252,7 +255,7 @@ test('lock cancels and drains quiescence without reopening a library or exposing
       await release.promise;
     });
     const plan = w.runtime.preflight(w.source.id);
-    w.runtime.start(plan.token!);
+    w.runtime.start(expectPresent(plan.token));
     await entered.promise;
     w.lock();
     const drain = heldKeyAdmission.close('lock');
@@ -263,7 +266,7 @@ test('lock cancels and drains quiescence without reopening a library or exposing
     assert.equal(w.work(), 0);
     w.switchLibrary();
     assert.equal(w.runtime.snapshot().status, 'idle');
-    assert.throws(() => w.runtime.start(plan.token!), /stale/u);
+    assert.throws(() => w.runtime.start(expectPresent(plan.token)), /stale/u);
   } finally {
     release.resolve();
     await w.cleanup();
@@ -302,9 +305,9 @@ test('typed IPC rejects forged authority, prevents concurrent starts, and keeps 
     await invoke(channels.heldKeyMigrationStart.name, { token: plan.token });
     await entered.promise;
     assert.equal(w.runtime.preflight(w.source.id).reason, 'busy');
-    assert.throws(() => w.runtime.start(competing.token!), /stale/u);
+    assert.throws(() => w.runtime.start(expectPresent(competing.token)), /stale/u);
     const status = await invoke(channels.heldKeyMigrationStatus.name, {});
-    assert.equal((status as HeldKeyMigrationState).status, 'running');
+    assert.equal(heldKeyMigrationStateSchema.parse(status).status, 'running');
     await invoke(channels.heldKeyMigrationCancel.name, {});
     release.resolve();
     await w.runtime.drain();
@@ -316,6 +319,97 @@ test('typed IPC rejects forged authority, prevents concurrent starts, and keeps 
     });
   } finally {
     release.resolve();
+    await w.cleanup();
+  }
+});
+
+test('authorized startup rolls back an unpublished catalog transition before opening ordinary content', async () => {
+  const w = await fixture();
+  const master = w.currentStore.masterKeyBytes();
+  const safeStorage = {
+    isEncryptionAvailable: () => true,
+    encryptString: (text: string) => Buffer.from(text),
+    decryptString: (bytes: Buffer) => bytes.toString(),
+  };
+  let reopened: KeyStore | undefined;
+  try {
+    const original = expectPresent(w.objects.find((object) => object.kind === 'original'));
+    const path = w.blobs.migrationPath(original);
+    const source = await readFile(path);
+    const stage = new BlobStore({ dataDir: join(w.dir, 'interrupted-stage') });
+    await stage.init();
+    await stage.putOriginal(Readable.from([expectPresent(w.plaintext.get('original'))]), w.currentStore.currentKey(), original.ownerId);
+    const target = await readFile(stage.migrationPath(original));
+    const journal = new HeldKeyJournalStore(w.dir, 'library');
+    const id = randomUUID();
+    await journal.create(id);
+    await writeFile(join(journal.directory(id), 'before'), source);
+    const digest = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex');
+    const record: HeldKeyJournal = {
+      schema: 1,
+      id,
+      libraryId: 'library',
+      object: original,
+      source: w.source,
+      target: { id: w.target.id, ...expectPresent(w.target.reference) },
+      phase: 'published',
+      sourceFingerprint: 'interrupted',
+      verification: {
+        sourceCiphertext: digest(source),
+        targetCiphertext: digest(target),
+        plaintext: original.address,
+        bytes: expectPresent(w.plaintext.get('original')).length,
+      },
+    };
+    await journal.save(record, w.currentStore.currentKey());
+    await writeFile(path, target);
+    w.db.close();
+    w.currentStore.close();
+    await recoverHeldKeyMigrations({ dataDir: w.dir, libraryId: 'library', safeStorage, master });
+    heldKeyAdmission.content(w.dir);
+    assert.deepEqual(await readFile(path), source);
+    reopened = KeyStore.openWithMaster({ dataDir: w.dir, safeStorage }, master);
+    const db = openLibraryDatabase({ path: join(w.dir, 'library.db'), dbKey: expectPresent(reopened.resolver()(1)) });
+    try {
+      assert.equal(new PhotosRepository(db).get('owner')?.keyId, w.source.id);
+      assert.deepEqual(
+        await buffer(w.blobs.getStream(original.address, reopened.resolver(), original.ownerId)),
+        w.plaintext.get('original'),
+      );
+    } finally {
+      db.close();
+    }
+    // Unauthenticated state cannot be interpreted as successful cleanup.
+    await journal.create(id);
+    await writeFile(join(journal.directory(id), 'journal.ovlk'), Buffer.from('malformed'));
+    await assert.rejects(recoverHeldKeyMigrations({ dataDir: w.dir, libraryId: 'library', safeStorage, master }));
+    assert.throws(() => heldKeyAdmission.content(w.dir), /recovery/u);
+  } finally {
+    reopened?.close();
+    master.fill(0);
+    await w.cleanup();
+  }
+});
+
+test('bounded discovery crosses photo pages and migrates a shared original only once, including Trash', async () => {
+  const w = await fixture();
+  try {
+    const photos = new PhotosRepository(w.db);
+    const owner = expectPresent(photos.get('owner'));
+    for (let index = 0; index < 65; index += 1) {
+      const id = `sibling-${String(index).padStart(3, '0')}`;
+      photos.insert({ ...owner, id, assetOwnerId: 'owner', derivativeKey: createHash('sha256').update(id).digest('hex') });
+    }
+    run(w.db, "UPDATE photos SET deleted_at = '2026-12-20T00:00:00Z' WHERE id = 'sibling-064'");
+    const plan = w.runtime.preflight(w.source.id);
+    w.runtime.start(expectPresent(plan.token));
+    await w.runtime.drain();
+    assert.equal(w.runtime.snapshot().status, 'complete', JSON.stringify(w.runtime.snapshot()));
+    assert.equal(w.runtime.snapshot().migrated, 4, 'shared bytes are resealed once; absent optional caches are not counted');
+    assert.equal(new KeyringRepository(w.db).usage(w.source.id).photos, 0);
+    assert.equal(new PhotosRepository(w.db).get('sibling-064')?.keyId, w.target.id);
+    assert.ok(new PhotosRepository(w.db).get('sibling-064')?.deletedAt);
+  } finally {
     await w.cleanup();
   }
 });

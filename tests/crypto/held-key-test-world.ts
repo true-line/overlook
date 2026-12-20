@@ -9,6 +9,11 @@ import type { EnvelopeMigrationCatalog } from '../../src/main/crypto/held-key-en
 import { HeldKeyJournalStore } from '../../src/main/crypto/held-key-journal.js';
 import { KeyStore } from '../../src/main/crypto/keystore.js';
 
+export function expectPresent<T>(value: T | null | undefined): T {
+  assert.ok(value !== null && value !== undefined);
+  return value;
+}
+
 export async function heldKeyWorld() {
   const dir = await mkdtemp(join(tmpdir(), 'overlook-held-migration-'));
   const store = KeyStore.open({
@@ -21,8 +26,8 @@ export async function heldKeyWorld() {
   });
   const sourceKey = store.rotate();
   const target = store.rotate();
-  const facts = store.listKeys().find((key) => key.id === sourceKey.id)!;
-  const source = { id: facts.id, keyRef: facts.keyRef!, version: facts.version! };
+  const facts = expectPresent(store.listKeys().find((key) => key.id === sourceKey.id));
+  const source = { id: facts.id, keyRef: expectPresent(facts.keyRef), version: expectPresent(facts.version) };
   const blobs = new BlobStore({
     dataDir: dir,
     keyIdForReference: (ref) => store.listKeys().find((key) => key.keyRef === ref.keyRef && key.version === ref.version)?.id,
@@ -41,7 +46,7 @@ export async function heldKeyWorld() {
     objects.push({ kind, address, ownerId: 'owner' });
     plaintext.set(kind, bytes);
   }
-  const imported = store.keyBytes(source.id)!;
+  const imported = expectPresent(store.keyBytes(source.id));
   store.removeKey(source.id);
   store.importKey(source.id, imported, { ...source, kind: 'library', origin: 'imported' });
   imported.fill(0);

@@ -54,7 +54,7 @@ test('held-key migration uses real IPC, survives reopening and permits separate 
     await page.getByTestId('keyring-remove-2').click();
     await expect(page.getByRole('button', { name: 'Remove key', exact: true })).toBeEnabled();
     await page.getByRole('button', { name: 'Remove key', exact: true }).click();
-    await expect(page.getByTestId('keyring-done')).toContainText('KEY #2 removed · 0 photos locked');
+    await expect(page.getByTestId('keyring-done')).toContainText('KEY #2 removed · nothing became locked');
     await page.getByTestId('keyring-dialog-done').click();
     await page.keyboard.press('Escape');
     await expect(page.locator('.ovl-tile--locked')).toHaveCount(0);

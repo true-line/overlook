@@ -11,7 +11,7 @@ import { storedEnvelopeContext, type StoredEnvelope } from '../../src/main/blobs
 import { createDecryptStream, type EnvelopeKey, type EnvelopeReference, type KeyResolver } from '../../src/main/crypto/envelope.js';
 import { HeldKeyEnvelopeMigration } from '../../src/main/crypto/held-key-envelope-migration.js';
 import { HeldKeyJournalStore, type HeldKeyJournal } from '../../src/main/crypto/held-key-journal.js';
-import { heldKeyWorld as world } from './held-key-test-world.js';
+import { heldKeyWorld as world, expectPresent } from './held-key-test-world.js';
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -49,7 +49,7 @@ test('explicit migration reseals each envelope kind, preserves its owner and lea
       const sourceOnly = Object.assign((id: number) => (id === w.source.id ? w.store.resolver()(id) : undefined), {
         byReference: (ref: EnvelopeReference) =>
           ref.keyRef === w.source.keyRef && ref.version === w.source.version
-            ? { id: w.source.id, key: w.store.resolver()(w.source.id)! }
+            ? { id: w.source.id, key: expectPresent(w.store.resolver()(w.source.id)) }
             : undefined,
       });
       await assert.rejects(opened(w.blobs.migrationPath(object), object, sourceOnly));
@@ -64,7 +64,7 @@ test('explicit migration reseals each envelope kind, preserves its owner and lea
 test('a failed catalog transaction restores the verified source and keeps held custody readable', async () => {
   const w = await world();
   try {
-    const object = w.objects[0]!;
+    const object = expectPresent(w.objects[0]);
     const before = await readFile(w.blobs.migrationPath(object));
     const migrate = new HeldKeyEnvelopeMigration({
       ...w.options,
@@ -86,7 +86,7 @@ test('a failed catalog transaction restores the verified source and keeps held c
 test('an error after an actual catalog commit preserves the target and counts completion', async () => {
   const w = await world();
   try {
-    const object = w.objects[0]!;
+    const object = expectPresent(w.objects[0]);
     let throwOnce = true;
     const migrate = new HeldKeyEnvelopeMigration({
       ...w.options,
@@ -114,11 +114,11 @@ for (const stalled of ['read', 'write'] as const) {
     const controller = new AbortController();
     const entered = deferred<void>();
     try {
-      const object = w.objects[0]!;
+      const object = expectPresent(w.objects[0]);
       const before = await readFile(w.blobs.migrationPath(object));
       const reader = new PassThrough();
       const writer = new Writable({
-        write(_chunk, _encoding, _done) {
+        write(_chunk: Buffer, _encoding, _done) {
           entered.resolve();
         },
       });
@@ -156,7 +156,7 @@ for (const succeeds of [true, false]) {
     const entered = deferred<void>(),
       release = deferred<void>();
     try {
-      const object = w.objects[0]!;
+      const object = expectPresent(w.objects[0]);
       const before = await readFile(w.blobs.migrationPath(object));
       const migrate = new HeldKeyEnvelopeMigration({
         ...w.options,
@@ -189,16 +189,40 @@ for (const succeeds of [true, false]) {
   });
 }
 
-test('malformed sources never replace the original or commit a new custody claim', async () => {
+for (const damage of ['corrupt', 'truncated', 'malformed'] as const) {
+  test(`${damage} sources never replace the original or commit a new custody claim`, async () => {
+    const w = await world();
+    try {
+      const object = expectPresent(w.objects[0]);
+      const original = await readFile(w.blobs.migrationPath(object));
+      const bytes =
+        damage === 'malformed' ? Buffer.from('invalid envelope') : damage === 'truncated' ? original.subarray(0, -10) : original;
+      if (damage === 'corrupt') bytes[bytes.length - 1] = expectPresent(bytes[bytes.length - 1]) ^ 1;
+      await writeFile(w.blobs.migrationPath(object), bytes);
+      await assert.rejects(new HeldKeyEnvelopeMigration(w.options).migrate(object, w.source));
+      assert.deepEqual(await readFile(w.blobs.migrationPath(object)), bytes);
+      assert.equal(w.options.catalog.committed(object, w.target.id), false);
+      assert.deepEqual(await journalIds(w.journal), []);
+    } finally {
+      await w.close();
+    }
+  });
+}
+
+test('a late cleanup failure preserves committed target custody and safely retries cleanup', async () => {
   const w = await world();
   try {
-    const object = w.objects[0]!;
-    const bytes = await readFile(w.blobs.migrationPath(object));
-    bytes[bytes.length - 1] = bytes[bytes.length - 1]! ^ 1;
-    await writeFile(w.blobs.migrationPath(object), bytes);
-    await assert.rejects(new HeldKeyEnvelopeMigration(w.options).migrate(object, w.source));
-    assert.deepEqual(await readFile(w.blobs.migrationPath(object)), bytes);
-    assert.equal(w.options.catalog.committed(object, w.target.id), false);
+    const remove = w.journal.remove.bind(w.journal);
+    let calls = 0;
+    w.journal.remove = async (id) => {
+      calls += 1;
+      if (calls === 1) throw new Error('cleanup interrupted');
+      await remove(id);
+    };
+    const object = expectPresent(w.objects[0]);
+    assert.equal(await new HeldKeyEnvelopeMigration(w.options).migrate(object, w.source), true);
+    assert.equal(calls, 2);
+    assert.deepEqual(await opened(w.blobs.migrationPath(object), object, restricted(w.target)), w.plaintext.get(object.kind));
     assert.deepEqual(await journalIds(w.journal), []);
   } finally {
     await w.close();
@@ -209,11 +233,11 @@ for (const committed of [false, true]) {
   test(`restart reconciles published ciphertext with ${committed ? 'committed' : 'uncommitted'} catalog custody`, async () => {
     const w = await world();
     try {
-      const object = w.objects[0]!;
+      const object = expectPresent(w.objects[0]);
       const sourceBytes = await readFile(w.blobs.migrationPath(object));
       const staged = new BlobStore({ dataDir: join(w.dir, 'synthetic-interrupted-target') });
       await staged.init();
-      await staged.putOriginal(Readable.from([w.plaintext.get('original')!]), w.target, object.ownerId);
+      await staged.putOriginal(Readable.from([expectPresent(w.plaintext.get('original'))]), w.target, object.ownerId);
       const targetBytes = await readFile(staged.migrationPath(object));
       const id = randomUUID();
       await w.journal.create(id);
@@ -223,7 +247,7 @@ for (const committed of [false, true]) {
         id,
         libraryId: 'library',
         source: w.source,
-        target: { id: w.target.id, ...w.target.reference! },
+        target: { id: w.target.id, ...expectPresent(w.target.reference) },
         object,
         phase: 'published',
         sourceFingerprint: 'interrupted-source',
@@ -231,7 +255,7 @@ for (const committed of [false, true]) {
           sourceCiphertext: hash(sourceBytes),
           targetCiphertext: hash(targetBytes),
           plaintext: object.address,
-          bytes: w.plaintext.get('original')!.length,
+          bytes: expectPresent(w.plaintext.get('original')).length,
         },
       };
       await writeFile(join(w.journal.directory(id), 'before'), sourceBytes);

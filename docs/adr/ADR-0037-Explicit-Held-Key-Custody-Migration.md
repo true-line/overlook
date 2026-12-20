@@ -55,8 +55,9 @@ manifests and objects that have not migrated continue naming the old identity.
 Discover originals, derivatives and sidecars using registry ownership plus their
 actual envelope identities, including retained references and Trash. Bound
 enumeration and streaming work; do not buffer the library or whole originals.
-An absent or unreadable object is reported as unresolved, never counted as
-migrated. Offloaded originals must first obtain verified custody through the
+An absent or unreadable original/companion is reported as unresolved, never
+counted as migrated. Missing optional derivative caches are skipped and are
+not counted as migrated or retained source-key custody. Offloaded originals must first obtain verified custody through the
 existing cancellable acquisition path; acquisition failure preserves their
 coverage and old binding.
 
@@ -90,9 +91,12 @@ back. A partial run does not claim that the held key has been retired. Progress
 and final results distinguish completed, pending, cancelled and failed work.
 
 Lock and library switch revoke the run, cancel supported IO and drain its
-custody boundary before releasing keys or the database. Uninterruptible work
-must have a measured bound and reconcile late completion without recreating
-cleaned staging or changing a newly opened library. Resumption revalidates both
+custody boundary before releasing keys or the database. Uninterruptible publication is limited to one outstanding atomic rename per
+physical envelope. Drain it and any compensating rollback before cleanup or
+reopening; filesystem completion has no guaranteed wall-clock bound. The
+existing teardown deadline fails closed and restart recovery reconciles the
+journal. Late completion cannot recreate cleaned staging or change a newly
+opened library. Resumption revalidates both
 key identities and current authorization; a changed target requires a fresh
 plan. Cleanup is idempotent and cannot delete an envelope another owner needs.
 

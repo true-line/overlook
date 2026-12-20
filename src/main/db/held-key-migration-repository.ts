@@ -1,7 +1,7 @@
 import type BetterSqlite3 from 'better-sqlite3-multiple-ciphers';
 
 import { queryAll, queryGet, run } from './sql.js';
-import { storedEnvelopeSchema, type StoredEnvelope } from '../blobs/stored-envelope.js';
+import type { StoredEnvelope } from '../blobs/stored-envelope.js';
 import type { EnvelopeMigrationCatalog } from '../crypto/held-key-envelope-migration.js';
 
 const CANDIDATE = `(p.key_id = @source OR EXISTS (SELECT 1 FROM retained_photo_keys r WHERE r.photo_id = p.id AND r.key_id = @source)
@@ -35,22 +35,6 @@ export class HeldKeyMigrationRepository implements EnvelopeMigrationCatalog {
       ) !== undefined
     )
       throw new Error('a source owner is in a protected migration');
-  }
-
-  page(source: number, after: StoredEnvelope | null, limit = 32): readonly StoredEnvelope[] {
-    const rows = queryAll<StoredEnvelope>(
-      this.db,
-      `WITH objects AS (
-      SELECT 'original' AS kind, p.content_hash AS address, coalesce(p.asset_owner_id, p.id) AS ownerId FROM photos p WHERE ${CANDIDATE}
-      UNION SELECT 'thumb', p.derivative_key, p.id FROM photos p WHERE ${CANDIDATE}
-      UNION SELECT 'mid', p.derivative_key, p.id FROM photos p WHERE ${CANDIDATE}
-      UNION SELECT 'sidecar', c.content_hash, coalesce(c.owner_id, c.photo_id) FROM photo_sidecars c
-        WHERE c.key_id = @source
-    ) SELECT kind, address, ownerId FROM objects
-      WHERE (kind, address, ownerId) > (@kind, @address, @ownerId) ORDER BY kind, address, ownerId LIMIT @limit`,
-      { source, kind: after?.kind ?? '', address: after?.address ?? '', ownerId: after?.ownerId ?? '', limit },
-    );
-    return rows.map((row) => storedEnvelopeSchema.parse(row));
   }
 
   private owners(object: StoredEnvelope): string {
@@ -155,11 +139,15 @@ export class HeldKeyMigrationRepository implements EnvelopeMigrationCatalog {
     source: number,
     afterId: string,
     limit = 32,
-  ): readonly { id: string; contentHash: string; derivativeKey: string; ownerId: string }[] {
+  ): readonly { id: string; contentHash: string; derivativeKey: string; ownerId: string; firstOriginal: number }[] {
     return queryAll(
       this.db,
       `SELECT p.id, p.content_hash AS contentHash, p.derivative_key AS derivativeKey,
-      coalesce(p.asset_owner_id, p.id) AS ownerId FROM photos p WHERE p.id > @afterId AND ${CANDIDATE} ORDER BY p.id LIMIT @limit`,
+      coalesce(p.asset_owner_id, p.id) AS ownerId,
+      NOT EXISTS (SELECT 1 FROM photos sibling WHERE sibling.content_hash = p.content_hash
+        AND coalesce(sibling.asset_owner_id, sibling.id) = coalesce(p.asset_owner_id, p.id)
+        AND sibling.id < p.id) AS firstOriginal
+      FROM photos p WHERE p.id > @afterId AND ${CANDIDATE} ORDER BY p.id LIMIT @limit`,
       { source, afterId, limit },
     );
   }
@@ -190,13 +178,18 @@ export class HeldKeyMigrationRepository implements EnvelopeMigrationCatalog {
     );
   }
 
-  companions(photoId: string, after: string, limit = 32): readonly StoredEnvelope[] {
+  companions(photoId: string, after: StoredEnvelope | null, firstOnly = false, limit = 32): readonly StoredEnvelope[] {
     return queryAll<StoredEnvelope>(
       this.db,
-      `SELECT 'sidecar' AS kind, content_hash AS address,
-      coalesce(owner_id, photo_id) AS ownerId FROM photo_sidecars WHERE photo_id = @photoId
-      AND content_hash > @after ORDER BY content_hash LIMIT @limit`,
-      { photoId, after, limit },
+      `SELECT DISTINCT 'sidecar' AS kind, content_hash AS address,
+      coalesce(c.owner_id, c.photo_id) AS ownerId FROM photo_sidecars c WHERE c.photo_id = @photoId
+      AND (@firstOnly = 0 OR NOT EXISTS (SELECT 1 FROM photo_sidecars sibling
+        WHERE sibling.content_hash = c.content_hash
+        AND coalesce(sibling.owner_id, sibling.photo_id) = coalesce(c.owner_id, c.photo_id)
+        AND sibling.photo_id < c.photo_id))
+      AND (c.content_hash, coalesce(c.owner_id, c.photo_id)) > (@address, @ownerId)
+      ORDER BY content_hash, ownerId LIMIT @limit`,
+      { photoId, address: after?.address ?? '', ownerId: after?.ownerId ?? '', firstOnly: firstOnly ? 1 : 0, limit },
     );
   }
 }

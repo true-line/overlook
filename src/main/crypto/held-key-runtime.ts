@@ -109,7 +109,8 @@ export class HeldKeyRuntime {
     const token = randomUUID();
     const now = Date.now();
     for (const [old, plan] of this.plans) if (plan.expires < now) this.plans.delete(old);
-    if (this.plans.size >= 8) this.plans.delete(this.plans.keys().next().value!);
+    const oldest = this.plans.keys().next().value;
+    if (this.plans.size >= 8 && oldest !== undefined) this.plans.delete(oldest);
     this.plans.set(token, {
       libraryId: this.options.libraryId(),
       epoch: this.options.epoch(),

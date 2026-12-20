@@ -3,8 +3,8 @@
 Governing decision:
 [ADR-0037](../adr/ADR-0037-Explicit-Held-Key-Custody-Migration.md), extending
 [ADR-0032 §2](../adr/ADR-0032-Sharing-And-End-To-End-Encrypted-Collaboration.md).
-This is an implementation acceptance plan. No execution evidence is claimed by
-the decision-only change.
+This plan covers the separate, explicit migration; ordinary rotation and key
+removal keep their existing ceremonies.
 
 ## Success and identity
 
@@ -12,9 +12,10 @@ the decision-only change.
    local write key, an original, both derivative sizes and a retained source
    sidecar. Include a sibling sharing the original, a variant with independent
    derivatives, a Trash row and an object retained under another key.
-2. Preflight **Migrate to local key**. Verify the source/target references,
-   affected physical objects and owners, required space and unresolved custody
-   are accurate. The database key, write key, missing keys and unsupported
+2. Preflight **Migrate KEY #N…**. Verify the source/target key numbers and
+   photo/companion reference counts. Restore offloaded originals first;
+   preflight refuses them without changing coverage. The worker checks staging
+   space for each physical envelope before copying it. The database key, write key, missing keys and unsupported
    protected/item/space domains cannot start this operation.
 3. Run the migration. Authenticate every target envelope with only the local
    target key and verify original/derivative/sidecar bytes and owner contexts.
@@ -42,7 +43,12 @@ completion while source-bound work remains.
 Exercise lock, library switch, source-key removal and target-key rotation while
 work awaits IO, including late success/failure from a bounded uninterruptible
 operation. No stale task may repopulate staging, mutate a new library or use
-revoked custody. Record the measured unavoidable bound.
+revoked custody. The worker permits one outstanding atomic publication and drains it before
+rollback or cleanup. Filesystem completion has no guaranteed wall-clock bound;
+the existing teardown deadline fails closed rather than claiming the IO stopped.
+After an interrupted process, the encrypted journal reconciles before content
+opens again. Injected late-success/failure tests prove this ordering, not a
+real-filesystem latency guarantee.
 
 Interleave duplicate import, sibling/variant creation, preview repair,
 protect/unprotect, purge, offload and backup at the same physical envelope.
@@ -76,3 +82,28 @@ focused fault injection from full hosted E2E/Storybook and live provider
 evidence. Run cheap local gates sequentially and leave heavy qualification to
 the ordinary hosted CI run. Keep #1132 open until implementation and required
 evidence satisfy this plan.
+
+### Automated evidence
+
+- `tests/crypto/held-key-envelope-migration.test.ts`: all envelope kinds,
+  target-only authentication, cancellation during active reads/writes, late
+  publication success/failure, catalog failure and restart reconciliation.
+- `tests/crypto/held-key-runtime.test.ts`: real SQLCipher catalog, key store,
+  shared original/sidecar ownership, independent variant derivatives, metadata
+  and exclusion preservation, stale/forged/replayed plans, IPC admission,
+  lock drain, partial completion, startup recovery, bounded paging across shared
+  owners (including Trash) and separate key removal.
+- `tests/crypto/held-key-retained-generation.test.ts`: original and companion
+  ciphertext before/after migration through the production immutable object map;
+  each retained binding decrypts only with its matching generation.
+- `tests/backup/sidecar-backup.test.ts`: a listed stale ciphertext is replaced
+  and verified; matching current ciphertext is reused.
+- `tests/dom/held-key-migration.test.tsx`: newer completion survives a delayed
+  start response. `KeyMigrationPanel.stories.tsx` exercises confirmation,
+  completion and restore-first refusal.
+- `tests/e2e/held-key-rotation.spec.ts`: production IPC and lifecycle from
+  import to migration, separate source removal and relaunch without locked tiles.
+
+Hosted E2E/Storybook results belong to the PR's checked head. Mock-provider
+assertions do not claim a live pCloud run. Physical power-loss timing and
+unbounded OS stalls remain manual observations, not automated latency claims.

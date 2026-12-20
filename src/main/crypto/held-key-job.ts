@@ -34,38 +34,55 @@ export async function runHeldKeyJob(options: {
     target: () => options.store.currentKey(),
     admit: options.admit,
   });
-  let after: StoredEnvelope | null = null;
   let scanned = 0,
     migrated = 0,
     failed = 0;
-  for (;;) {
+  const migrateObject = async (object: StoredEnvelope): Promise<void> => {
     options.signal.throwIfAborted();
     options.admit();
-    const page = catalog.page(options.source.id, after);
-    for (const object of page) {
-      options.signal.throwIfAborted();
-      options.admit();
-      const path = options.blobs.migrationPath(object);
-      try {
+    const path = options.blobs.migrationPath(object);
+    try {
+      if ((await readStoredEnvelopeKeyId(path, options.store.resolver())) === options.source.id) {
         const info = await stat(path);
         const space = await statfs(options.dataDir, { bigint: true });
         if (space.bavail * space.bsize < BigInt(info.size) + 2n * 1024n * 1024n) throw new Error('insufficient migration staging space');
         if (await migrate.migrate(object, options.source, options.signal)) migrated += 1;
-      } catch (error) {
-        if (options.signal.aborted) throw error;
-        if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT' && (object.kind === 'thumb' || object.kind === 'mid')))
-          failed += 1;
-        // An unresolved journal is a custody fence, not another per-file
-        // failure that permits subsequent work to race it.
-        for await (const _id of journal.ids()) throw new Error('held-key recovery is required', { cause: error });
       }
-      scanned += 1;
-      options.progress(scanned, migrated, failed);
-      after = object;
+    } catch (error) {
+      if (options.signal.aborted) throw error;
+      if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT' && (object.kind === 'thumb' || object.kind === 'mid')))
+        failed += 1;
+      for await (const _id of journal.ids()) throw new Error('held-key recovery is required', { cause: error });
     }
-    if (page.length < 32) break;
-  }
+    scanned += 1;
+    options.progress(scanned, migrated, failed);
+  };
+  // Walk the primary-key index instead of UNION/sorting every physical path
+  // for each page. Shared objects are resealed once: subsequent owners see
+  // their verified target header. Catalog commit pins all affected owners.
   let afterId = '';
+  for (;;) {
+    options.signal.throwIfAborted();
+    options.admit();
+    const photos = catalog.photoPage(options.source.id, afterId);
+    for (const photo of photos) {
+      if (photo.firstOriginal !== 0) await migrateObject({ kind: 'original', address: photo.contentHash, ownerId: photo.ownerId });
+      await migrateObject({ kind: 'thumb', address: photo.derivativeKey, ownerId: photo.id });
+      await migrateObject({ kind: 'mid', address: photo.derivativeKey, ownerId: photo.id });
+      let companionAfter: StoredEnvelope | null = null;
+      for (;;) {
+        const companions = catalog.companions(photo.id, companionAfter, true);
+        for (const object of companions) {
+          await migrateObject(object);
+          companionAfter = object;
+        }
+        if (companions.length < 32) break;
+      }
+      afterId = photo.id;
+    }
+    if (photos.length < 32) break;
+  }
+  afterId = '';
   const needsSource = async (object: StoredEnvelope): Promise<boolean> => {
     options.signal.throwIfAborted();
     options.admit();
@@ -87,12 +104,12 @@ export async function runHeldKeyJob(options: {
       ];
       let needed = false;
       for (const object of objects) if (await needsSource(object)) needed = true;
-      let companionAfter = '';
+      let companionAfter: StoredEnvelope | null = null;
       for (;;) {
         const companions = catalog.companions(photo.id, companionAfter);
         for (const object of companions) {
           if (await needsSource(object)) needed = true;
-          companionAfter = object.address;
+          companionAfter = object;
         }
         if (companions.length < 32) break;
       }
