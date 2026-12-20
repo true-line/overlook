@@ -86,6 +86,28 @@ describe('thumb URL contract', () => {
 });
 
 describe('ThumbService', () => {
+  test('revoking custody wipes an uncached thumbnail', async () => {
+    const bytes = Buffer.from('private thumbnail');
+    let allowed = true;
+    let finish!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const service = new ThumbService({
+      admit: () => allowed,
+      maxCacheBytes: 1,
+      loadThumb: async () => {
+        await gate;
+        return { bytes, contentHash: 'hash' };
+      },
+    });
+    const loading = service.getThumb('photo', 'thumb');
+    allowed = false;
+    finish();
+    assert.equal(await loading, null);
+    assert.deepEqual(bytes, Buffer.alloc(bytes.length));
+  });
+
   test('caches decrypts and serves repeats without reloading', async () => {
     let loads = 0;
     const service = new ThumbService({

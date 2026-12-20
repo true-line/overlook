@@ -49,7 +49,10 @@ export class KeyringAuthorizationError extends Error {
 }
 
 export interface KeyringDeps {
-  readonly keyStore: () => Pick<KeyStore, 'listKeys' | 'hasKey' | 'keyBytes' | 'adoptRegistryFacts' | 'importKey' | 'removeKey'>;
+  readonly keyStore: () => Pick<
+    KeyStore,
+    'listKeys' | 'hasKey' | 'keyBytes' | 'adoptRegistryFacts' | 'importKey' | 'removeKey' | 'mintScopedKey' | 'reserveKeyIdsThrough'
+  >;
   readonly repo: () => KeyringRepository;
   readonly now: () => string;
   /** Size-checked read of a candidate key file; rejects anything that is not exactly one. */
@@ -62,6 +65,8 @@ export interface KeyringDeps {
   readonly probe: (keyId: number, key: Buffer) => Promise<boolean>;
   /** Rows whose custody just changed: caches drop, the renderer refetches. */
   readonly custodyChanged: (photoIds: readonly string[]) => void;
+  readonly keyAvailabilityChanged?: (keyId: number, present: boolean) => void;
+  readonly close?: () => Promise<void>;
   readonly audit: (line: string) => void;
 }
 
@@ -80,6 +85,36 @@ function fingerprintAndWipe(key: Buffer | undefined): string | null {
 
 export class KeyringService {
   constructor(private readonly deps: KeyringDeps) {}
+
+  close(): Promise<void> {
+    return this.deps.close?.() ?? Promise.resolve();
+  }
+
+  /** Mint and register independent item/space custody without rotating the library key. */
+  mintScopedKey(kind: 'item' | 'space'): KeyringEntry {
+    const repo = this.deps.repo();
+    const store = this.deps.keyStore();
+    store.reserveKeyIdsThrough(repo.list().reduce((max, row) => Math.max(max, row.id), 0));
+    const key = store.mintScopedKey(kind);
+    const facts = store.listKeys().find((entry) => entry.id === key.id);
+    if (facts?.keyRef === undefined || facts.version === undefined) throw new KeyringError('scoped key has no registry identity');
+    repo.register([
+      {
+        id: key.id,
+        keyRef: facts.keyRef,
+        version: facts.version,
+        kind,
+        origin: 'local',
+        fingerprint: fingerprintAndWipe(store.keyBytes(key.id)),
+        createdAt: facts.createdAt,
+        retiredAt: facts.createdAt,
+        present: true,
+      },
+    ]);
+    const row = repo.get(key.id);
+    if (row === undefined) throw new KeyringError('scoped key could not be registered');
+    return this.entry(row);
+  }
 
   /** Registers every custody record and marks the rest absent. Pre-#517
    * records adopt the row's reference when the migration minted one, so a
@@ -127,10 +162,10 @@ export class KeyringService {
 
   removePreflight(id: number): KeyringRemovePreflight {
     const row = this.deps.repo().get(id);
-    const empty = { photos: 0, sidecars: 0, bytes: 0 };
+    const empty = { photos: 0, sidecars: 0, metadata: 0, bytes: 0 };
     if (row === undefined) return { allowed: false, reason: 'not-found', tier: 'structural', usage: empty, entry: null };
     const entry = this.entry(row);
-    const tier = entry.usage.photos + entry.usage.sidecars > 0 ? 'irreversible' : 'structural';
+    const tier = entry.usage.photos + entry.usage.sidecars + entry.usage.metadata > 0 ? 'irreversible' : 'structural';
     const reason: KeyringRemoveReason | null = !row.present
       ? 'not-present'
       : id === DATABASE_KEY_ID
@@ -155,12 +190,13 @@ export class KeyringService {
     const repo = this.deps.repo();
     this.deps.keyStore().removeKey(id);
     repo.setPresent(id, false);
+    this.deps.keyAvailabilityChanged?.(id, false);
     const photoIds = repo.photoIds(id);
     this.deps.audit(
-      `KEYRING-REMOVE key=${String(id)} ref=${plan.entry?.keyRef ?? '?'} photos=${String(plan.usage.photos)} sidecars=${String(plan.usage.sidecars)} bytes=${String(plan.usage.bytes)}`,
+      `KEYRING-REMOVE key=${String(id)} ref=${plan.entry?.keyRef ?? '?'} photos=${String(plan.usage.photos)} sidecars=${String(plan.usage.sidecars)} metadata=${String(plan.usage.metadata)} bytes=${String(plan.usage.bytes)}`,
     );
     this.deps.custodyChanged(photoIds);
-    return { removed: true, reason: null, locked: photoIds.length };
+    return { removed: true, reason: null, locked: photoIds.length + repo.standaloneMetadataCount(id) };
   }
 
   async exportKey(id: number, password: string): Promise<string | null> {
@@ -217,12 +253,19 @@ export class KeyringService {
       const fingerprint = keyFingerprintOf(key);
       if (result === 'already-present') return { outcome: 'already-present', keyId: row.id, fingerprint, unlocked: 0, reason: null };
       repo.register([{ id: row.id, ...registry, fingerprint, createdAt: row.createdAt, retiredAt: this.deps.now(), present: true }]);
+      this.deps.keyAvailabilityChanged?.(row.id, true);
       const photoIds = repo.photoIds(row.id);
       this.deps.audit(
         `KEYRING-IMPORT key=${String(row.id)} ref=${facts.keyRef} version=${String(facts.version)} unlocked=${String(photoIds.length)}`,
       );
       this.deps.custodyChanged(photoIds);
-      return { outcome: 'imported', keyId: row.id, fingerprint, unlocked: photoIds.length, reason: null };
+      return {
+        outcome: 'imported',
+        keyId: row.id,
+        fingerprint,
+        unlocked: photoIds.length + repo.standaloneMetadataCount(row.id),
+        reason: null,
+      };
     } finally {
       key.fill(0);
     }

@@ -6,6 +6,7 @@ import Database from 'better-sqlite3-multiple-ciphers';
 import { migrate, MIGRATIONS } from '../../src/main/db/migrations.js';
 import { ProtectedPhotoMigrationRepository } from '../../src/main/db/protected-photo-migration-repository.js';
 import { PhotosRepository } from '../../src/main/db/photos-repository.js';
+import { initializeScopedMetadataCache } from '../../src/main/db/scoped-metadata-repository.js';
 import { SidecarRepository } from '../../src/main/db/sidecar-repository.js';
 import { queryGet, run } from '../../src/main/db/sql.js';
 import { VariantRepository } from '../../src/main/db/variant-repository.js';
@@ -110,6 +111,7 @@ describe('shared companion references (#1120)', () => {
             'the legacy ordinary view really hides the journaled row',
           );
           migrate(db);
+          initializeScopedMetadataCache(db);
           new ProtectedPhotoMigrationRepository(db).rollbackPrecommit('interrupted');
           assert.ok(photos.get(hiddenId), 'startup rollback restores ordinary visibility');
           const sidecars = new SidecarRepository(db);
@@ -131,6 +133,7 @@ describe('shared companion references (#1120)', () => {
     const db = legacy();
     try {
       migrate(db);
+      initializeScopedMetadataCache(db);
       const photos = new PhotosRepository(db);
       const sidecars = new SidecarRepository(db);
       const variants = new VariantRepository(db);

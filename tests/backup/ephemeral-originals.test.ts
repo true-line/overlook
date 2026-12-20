@@ -40,6 +40,7 @@ async function world(
     readonly stageGate?: Promise<void>;
     readonly stageStarted?: (() => void) | undefined;
     readonly stageError?: Error;
+    readonly remoteRef?: (photoId: string) => string | undefined;
   } = {},
 ) {
   const provider = new MockProvider({ rootDir: mkdtempSync(join(tmpdir(), 'overlook-ephemeral-')) });
@@ -72,7 +73,9 @@ async function world(
   let permanentRestores = 0;
   let policy = options.policy ?? true;
   let providerConnected = true;
+  let locked = false;
   const service = new EphemeralOriginalService({
+    ...(options.remoteRef === undefined ? {} : { remoteRef: options.remoteRef }),
     custody: {
       resolve: async () => {
         if (!providerConnected) throw new CustodyResolutionError('custody-disconnected');
@@ -100,17 +103,22 @@ async function world(
       requiresRemoteCustody: (id) => statuses.get(id) === 'offloaded' || cleanRemoteErrors.has(id),
       setStatus: (id, status) => statuses.set(id, status),
     },
-    repo: { get: (id) => photos.get(id) },
+    repo: {
+      get: (id) => {
+        const photo = photos.get(id);
+        return photo === undefined ? undefined : { ...photo, locked };
+      },
+    },
     blobs: {
       hasOriginal: (hash) => durable.has(hash),
       durableStream: (hash) => Readable.from([Buffer.from(`durable-${hash}`)]),
       hasEphemeral: (hash) => ephemeral.has(hash),
-      stageEphemeral: async (hash, ciphertext) => {
+      stageEphemeral: async (_hash, ciphertext, _photoId, cacheKey) => {
         options.stageStarted?.();
         if (options.stageGate !== undefined) await options.stageGate;
         if (options.stageError !== undefined) throw options.stageError;
         const bytes = await buffer(ciphertext);
-        ephemeral.set(hash, bytes);
+        ephemeral.set(cacheKey, bytes);
         return bytes.length;
       },
       ephemeralStream: (hash) => Readable.from([ephemeral.get(hash) ?? Buffer.alloc(0)]),
@@ -152,6 +160,7 @@ async function world(
     storageChanges: () => storageChanges,
     permanentRestores: () => permanentRestores,
     setPolicy: (next: boolean) => (policy = next),
+    setLocked: (next: boolean) => (locked = next),
     setProviderConnected: (next: boolean) => (providerConnected = next),
     setErrorState: (photoId: string, cleanRemote: boolean) => {
       statuses.set(photoId, 'error');
@@ -162,6 +171,63 @@ async function world(
 }
 
 describe('ephemeral originals (#306)', () => {
+  test('locking while a scoped original downloads prevents its publication', async () => {
+    let proceed!: () => void;
+    let started!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      proceed = resolve;
+    });
+    const entered = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const ref = 'd'.repeat(64);
+    const w = await world({ remoteRef: () => ref, stageGate: gate, stageStarted: started });
+    await w.provider.put(`blobs/${ref.slice(0, 2)}/${ref}`, Readable.from([Buffer.from('opaque ciphertext')]));
+    const opening = w.service.open('P0', 'view');
+    await entered;
+    w.setLocked(true);
+    proceed();
+    await assert.rejects(opening, /locked or changed/u);
+    assert.equal(w.ephemeral.has(ref), false);
+    assert.equal(w.service.stats().entries, 0);
+  });
+
+  test('locking while a scoped original downloads prevents permanent promotion', async () => {
+    let proceed!: () => void;
+    let started!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      proceed = resolve;
+    });
+    const entered = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const ref = 'd'.repeat(64);
+    const w = await world({ remoteRef: () => ref, stageGate: gate, stageStarted: started });
+    await w.provider.put(`blobs/${ref.slice(0, 2)}/${ref}`, Readable.from([Buffer.from('opaque ciphertext')]));
+    const keeping = w.service.keepDownloaded('P0');
+    await entered;
+    w.setLocked(true);
+    proceed();
+    await assert.rejects(keeping, /locked or changed/u);
+    assert.equal(w.durable.has(HASH_A), false);
+    assert.equal(w.statuses.get('P0'), 'offloaded');
+  });
+
+  test('scoped originals with equal content hashes keep separate encrypted cache entries', async () => {
+    const firstRef = 'd'.repeat(64);
+    const secondRef = 'e'.repeat(64);
+    const w = await world({ remoteRef: (photoId) => (photoId === 'P0' ? firstRef : secondRef) });
+    await w.provider.put(`blobs/${firstRef.slice(0, 2)}/${firstRef}`, Readable.from([Buffer.from('first ciphertext')]));
+    await w.provider.put(`blobs/${secondRef.slice(0, 2)}/${secondRef}`, Readable.from([Buffer.from('second ciphertext')]));
+    const [first, second] = await Promise.all([w.service.open('P0', 'view'), w.service.open('P1', 'view')]);
+    assert.deepEqual(await buffer(first.stream), Buffer.from('first ciphertext'));
+    assert.deepEqual(await buffer(second.stream), Buffer.from('second ciphertext'));
+    assert.equal(w.service.stats().entries, 2);
+    await first.release?.();
+    assert.equal(w.ephemeral.has(secondRef), true);
+    await second.release?.();
+  });
+
   test('concurrent shared-hash opens download once and release respects active owners', async () => {
     const w = await world();
     const [first, second] = await Promise.all([w.service.open('P0', 'view'), w.service.open('P1', 'view')]);

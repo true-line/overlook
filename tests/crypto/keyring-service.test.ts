@@ -128,6 +128,21 @@ async function world() {
 }
 
 describe('keyring service (#517)', () => {
+  test('scoped custody is registered without replacing the library write key', async () => {
+    const w = await world();
+    try {
+      w.service.reconcile();
+      const item = w.service.mintScopedKey('item');
+      const space = w.service.mintScopedKey('space');
+      assert.equal(w.keyStore().currentKey().id, 1);
+      assert.equal(w.repo.byRef(item.keyRef, item.version)?.kind, 'item');
+      assert.equal(w.repo.byRef(space.keyRef, space.version)?.kind, 'space');
+      assert.notEqual(item.keyRef, space.keyRef);
+      assert.ok(item.fingerprint);
+    } finally {
+      w.db.close();
+    }
+  });
   test('recovered originals retain derivative custody through removal and key re-import (#1101)', async () => {
     const w = await world();
     const retired = w.keyStore().rotate();
@@ -224,6 +239,7 @@ describe('keyring service (#517)', () => {
     const pending: number[] = [];
     const repairs: string[][] = [];
     const service = createKeyringService({
+      libraryId: 'library',
       db: w.db,
       keyStore: w.keyStore(),
       blobStore: w.blobStore,
@@ -294,7 +310,7 @@ describe('keyring service (#517)', () => {
     const plan = w.service.removePreflight(2);
     assert.deepEqual(
       { allowed: plan.allowed, tier: plan.tier, usage: plan.usage },
-      { allowed: true, tier: 'irreversible', usage: { photos: 2, sidecars: 0, bytes: 4096 } },
+      { allowed: true, tier: 'irreversible', usage: { photos: 2, sidecars: 0, metadata: 0, bytes: 4096 } },
     );
     assert.throws(() => w.service.remove(2), KeyringAuthorizationError);
     assert.equal(w.keyStore().hasKey(2), true, 'a refused ceremony changes nothing');
@@ -306,7 +322,7 @@ describe('keyring service (#517)', () => {
       w.custody.map((ids) => [...ids].sort()),
       [['P2', 'P3']],
     );
-    assert.match(w.audit.at(-1) ?? '', /^KEYRING-REMOVE key=2 ref=[0-9a-f]{32} photos=2 sidecars=0 bytes=4096$/u);
+    assert.match(w.audit.at(-1) ?? '', /^KEYRING-REMOVE key=2 ref=[0-9a-f]{32} photos=2 sidecars=0 metadata=0 bytes=4096$/u);
     assert.equal(w.photos.get('P2')?.locked, true);
     assert.equal(w.photos.get('P1')?.locked, false);
     assert.equal(w.service.list().find((entry) => entry.id === 2)?.present, false);

@@ -5,7 +5,7 @@ import { randomBytes } from 'node:crypto';
 import { mkdtempSync, readFileSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Readable } from 'node:stream';
+import { PassThrough, Readable } from 'node:stream';
 import { buffer } from 'node:stream/consumers';
 
 import { BlobStore } from '../../src/main/blobs/blob-store.js';
@@ -85,6 +85,75 @@ describe('RAF preview extraction', () => {
 });
 
 describe('FullService (#91)', () => {
+  test('revoking custody closes an active video stream', async () => {
+    const source = new PassThrough();
+    const service = new FullService({
+      loadOriginal: () => Promise.resolve(null),
+      openVideoStream: () => Promise.resolve({ stream: source, totalBytes: 100, mime: 'video/mp4' }),
+    });
+    assert.equal((await service.videoResponse('photo', null))?.status, 200);
+    service.invalidate('photo');
+    assert.equal(source.destroyed, true);
+  });
+
+  test('revoking custody wipes an uncached full image', async () => {
+    const bytes = Buffer.from('private image');
+    let allowed = true;
+    let finish!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const service = new FullService({
+      admit: () => allowed,
+      maxCacheBytes: 1,
+      loadOriginal: async () => {
+        await gate;
+        return original(bytes, 'jpeg');
+      },
+    });
+    const loading = service.getFull('photo');
+    allowed = false;
+    finish();
+    assert.equal(await loading, null);
+    assert.deepEqual(bytes, Buffer.alloc(bytes.length));
+  });
+
+  test('runtime discards a full image if scoped custody locks during the read', async () => {
+    let locked = false;
+    let release!: () => void;
+    let started!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const entered = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const runtime = createFullRuntime({
+      repo: { get: () => ({ id: 'P0', contentHash: 'hash', fileKind: 'jpeg', syncState: 'local', locked }) } as unknown as PhotosRepository,
+      blobs: {
+        getStream: () =>
+          Readable.from(
+            (async function* () {
+              started();
+              await gate;
+              yield sampleJpeg(4);
+            })(),
+          ),
+      } as unknown as BlobStore,
+      resolveKey: () => undefined,
+      ephemeral: () => {
+        throw new Error('unexpected remote fetch');
+      },
+      cacheMb: '1',
+    });
+    const loading = runtime.getFull('P0');
+    await entered;
+    locked = true;
+    release();
+    assert.equal(await loading, null);
+    assert.equal(runtime.stats().cachedBytes, 0);
+  });
+
   test('runtime delegates offloaded and integrity-error originals to exact custody policy (#306, #734)', async () => {
     const bytes = sampleJpeg(42);
     let syncState: PhotoRecord['syncState'] = 'local';

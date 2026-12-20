@@ -48,6 +48,7 @@ function runtimeWith(overrides: Partial<OriginalCustodyRuntimeOptions> = {}) {
     } as unknown as SyncLedger,
     repo: {
       get: () => undefined,
+      scopedOriginalRef: () => undefined,
       countByContentHash: () => 1,
       offloadedPhotoIds: () => ['P0'],
     } as unknown as PhotosRepository,
@@ -81,6 +82,7 @@ for (const outcome of ['verified', 'rejected', 'already-present'] as const) {
       custody: { resolve: () => Promise.resolve({ authority: {} as CustodyAuthority, provider }) },
       repo: {
         get: () => ({ id: 'P0', contentHash: 'hash', assetOwnerId: 'owner' }),
+        scopedOriginalRef: () => undefined,
         countByContentHash: () => 1,
       } as unknown as PhotosRepository,
       blobs: {

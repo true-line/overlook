@@ -11,6 +11,8 @@ import { buffer } from 'node:stream/consumers';
 import { createHash } from 'node:crypto';
 
 import { BlobStore, BlobStoreError } from '../blobs/blob-store.js';
+import { ScopedOriginalStore } from '../blobs/scoped-original-store.js';
+import { restoreBlobs } from './restore-originals.js';
 import { ProtectedBlobStore, ProtectedBlobStoreError } from '../blobs/protected-blob-store.js';
 import { KeyStore, type SafeStorageLike } from '../crypto/keystore.js';
 import { rememberOpenedMaster } from '../crypto/library-master-port.js';
@@ -58,7 +60,6 @@ import {
   verifyObjectCount,
   type ScanTicker,
 } from './restore-verify-scan.js';
-import { assetOwnerOf } from '../../shared/library/asset-owner.js';
 
 const SCRATCH_BYTES = 16 * 1024 * 1024;
 
@@ -388,7 +389,17 @@ export class RestoreEngine {
     const protectedStore = new ProtectedBlobStore(paths.stagingDir);
     await store.init();
     await protectedStore.init();
-    checkpoint = await this.restoreBlobs(paths, store, discovery, candidate, checkpoint, missing, request.signal);
+    checkpoint = await restoreBlobs(
+      this.deps,
+      this.emit.bind(this),
+      paths,
+      store,
+      discovery,
+      candidate,
+      checkpoint,
+      missing,
+      request.signal,
+    );
     checkpoint = await this.restoreSidecars(paths, store, discovery, candidate, checkpoint, missing, request.signal);
     checkpoint = await this.restoreProtectedBlobs(paths, protectedStore, discovery, candidate, checkpoint, missing, request.signal);
     const restoreCandidate =
@@ -608,83 +619,6 @@ export class RestoreEngine {
     return checkpoint;
   }
 
-  private async restoreBlobs(
-    paths: RestorePaths,
-    store: BlobStore,
-    discovery: RestoreDiscovery,
-    candidate: RestoreCandidate,
-    checkpoint: RestoreCheckpoint,
-    missing: MissingObjects,
-    signal?: AbortSignal,
-  ): Promise<RestoreCheckpoint> {
-    // Excluded records (ADR-0033 §4) have nothing to download; their rows
-    // are placeholders the catalog restore writes on its own.
-    const carried = blobPhotos(candidate.manifest.photos);
-    const manifestIds = new Set(carried.map((photo) => photo.id));
-    const completed = new Set(checkpoint.completedBlobIds.filter((id) => manifestIds.has(id)));
-    await custody.pruneUnverifiedCompletedBlobs(store, discovery.resolveKey, carried, completed);
-    checkpoint = { ...checkpoint, completedBlobIds: [...completed] };
-    await saveCheckpoint(paths, checkpoint);
-    const remote = new Map((await discovery.provider.list('blobs', signal)).map((entry) => [entry.path, entry]));
-    const skipped = new Set((missing ?? []).map((item) => item.path));
-    const pending = carried.filter((photo) => !completed.has(photo.id) && !skipped.has(photo.blobPath));
-    // #969: list() is a size hint only. A listing miss is not NOT FOUND —
-    // getStream decides presence. Manifest bytes cover omitted paths.
-    // Variants share one original (#496): its bytes count once.
-    let requiredBytes = SCRATCH_BYTES;
-    const counted = new Set<string>();
-    for (const photo of pending) {
-      if (counted.has(photo.blobPath)) continue;
-      counted.add(photo.blobPath);
-      requiredBytes += remote.get(photo.blobPath)?.bytes ?? photo.bytes;
-    }
-    const available = await (this.deps.availableBytes ?? defaultAvailableBytes)(dirname(paths.targetDir));
-    if (available < requiredBytes) {
-      throw new RestoreError('disk-space', `restore needs ${String(requiredBytes)} bytes but only ${String(available)} are available`);
-    }
-    let done = completed.size;
-    this.emit('downloading', done, carried.length, null);
-    for (const photo of pending) {
-      assertNotAborted(signal);
-      try {
-        // Variants share one original (#496): a sibling already restored and
-        // verified this blob, so it is not downloaded twice.
-        const shared =
-          store.hasOriginal(photo.contentHash) &&
-          (await store.verifyOriginal(photo.contentHash, discovery.resolveKey, assetOwnerOf(photo)));
-        if (!shared) {
-          const remoteStream = await discovery.provider.getStream(photo.blobPath, signal);
-          await store.restoreOriginal(
-            photo.contentHash,
-            signal === undefined ? remoteStream : addAbortSignal(signal, remoteStream),
-            discovery.resolveKey,
-            assetOwnerOf(photo),
-          );
-        }
-      } catch (error) {
-        if (missing !== null && (error instanceof BlobStoreError || (error instanceof ProviderError && error.kind === 'not-found'))) {
-          missing.push({
-            path: photo.blobPath,
-            kind: 'original',
-            photoId: photo.id,
-            reason: error instanceof BlobStoreError ? 'failed-verification' : 'not-found',
-          });
-          await custody.deleteUnownedRestoredOriginal(store, discovery.resolveKey, carried, completed, photo.contentHash);
-          continue;
-        }
-        if (error instanceof BlobStoreError) throw new RestoreError('corrupt', error.message);
-        if (error instanceof ProviderError && error.kind === 'not-found') throw missingRemoteError(photo.blobPath);
-        throw error;
-      }
-      completed.add(photo.id);
-      done += 1;
-      checkpoint = { ...checkpoint, completedBlobIds: [...completed] };
-      await saveCheckpoint(paths, checkpoint);
-      this.emit('downloading', done, carried.length, photo.id);
-    }
-    return checkpoint;
-  }
-
   private async restoreThumbnails(
     paths: RestorePaths,
     store: BlobStore,
@@ -697,7 +631,12 @@ export class RestoreEngine {
   ): Promise<RestoreCheckpoint> {
     const thumbnails = this.deps.thumbnails(store);
     const skip = missingOriginalIds(missing);
-    const carried = blobPhotos(candidate.manifest.photos);
+    const scopedIds = new Set(
+      candidate.manifest.schema === 17
+        ? candidate.manifest.scopedMetadata.filter((entry) => entry.kind === 'item').map((entry) => entry.objectId)
+        : [],
+    );
+    const carried = blobPhotos(candidate.manifest.photos).filter((photo) => !scopedIds.has(photo.id));
     const manifestIds = new Set(carried.map((photo) => photo.id));
     const completed = new Set(checkpoint.completedThumbnailIds.filter((id) => manifestIds.has(id)));
     for (const photo of carried) {
@@ -743,6 +682,9 @@ export class RestoreEngine {
     }
     const recovered = KeyStore.open({ safeStorage: this.deps.safeStorage, dataDir: paths.stagingDir, recordMasterBackup: false });
     try {
+      if ('keyring' in candidate.manifest) {
+        recovered.reserveKeyIdsThrough(candidate.manifest.keyring.reduce((max, entry) => Math.max(max, entry.keyId), 0));
+      }
       // A synced copy and its source can keep writing independently.
       const currentGeneration = discovery.bootstrap.schema === 2 && candidate.generation === discovery.bootstrap.manifestGeneration;
       if (request.syncLibraryId !== undefined || !currentGeneration) {
@@ -753,7 +695,8 @@ export class RestoreEngine {
           if (request.syncLibraryId !== undefined) recovered.forkForSync();
           else recovered.rotate();
         } else {
-          const expectedRotatedId = Math.max(...discovery.bootstrap.keys.map((key) => key.id)) + 1;
+          const registryIds = 'keyring' in candidate.manifest ? candidate.manifest.keyring.map((key) => key.keyId) : [];
+          const expectedRotatedId = Math.max(...discovery.bootstrap.keys.map((key) => key.id), ...registryIds) + 1;
           if (activeId !== expectedRotatedId) {
             throw new RestoreError('corrupt', 'recovery staging has an unexpected active key');
           }
@@ -784,7 +727,7 @@ export class RestoreEngine {
     const db = openLibraryDatabase({ path: dbPath, dbKey });
     try {
       const repo = new PhotosRepository(db);
-      repo.restoreManifest(candidate.manifest, recoveredKeys.exportWrappedKeys());
+      repo.restoreManifest(candidate.manifest, recoveredKeys.exportWrappedKeys(), skip);
       // The restored library starts owing a manifest generation (#741): the
       // provider selected after relaunch may not be the restore source, and
       // the first run's publication preflight reconciles the difference —
@@ -819,7 +762,7 @@ export class RestoreEngine {
       if (candidate.manifest.schema !== 2 && candidate.manifest.schema !== 3) {
         new ActivityRepository(db).restoreSnapshot(candidate.manifest.activity);
       }
-      const rebuilt = repo.manifestSnapshot();
+      const rebuilt = candidate.manifest.schema === 17 ? repo.scopedManifestSnapshot() : repo.manifestSnapshot();
       const expectedBoards = 'boards' in candidate.manifest ? candidate.manifest.boards : [];
       const expected = {
         keyIds: candidate.manifest.keyIds,
@@ -839,7 +782,28 @@ export class RestoreEngine {
         boards: boardsSnapshot(db),
       };
       if (!isDeepStrictEqual(actual, expected)) throw new RestoreError('corrupt', 'rebuilt catalog does not match the verified projection');
-      await custody.verifyRestoredCustody(db, store, discovery.resolveKey, recoveredKeys, blobPhotos(candidate.manifest.photos), skip);
+      const scopedIds = new Set(
+        candidate.manifest.schema === 17
+          ? candidate.manifest.scopedMetadata.filter((entry) => entry.kind === 'item').map((entry) => entry.objectId)
+          : [],
+      );
+      await custody.verifyRestoredCustody(
+        db,
+        store,
+        discovery.resolveKey,
+        recoveredKeys,
+        blobPhotos(candidate.manifest.photos).filter((photo) => !scopedIds.has(photo.id)),
+        skip,
+      );
+      if (candidate.manifest.schema === 17) {
+        const scopedStore = new ScopedOriginalStore(paths.stagingDir);
+        for (const entry of candidate.manifest.scopedMetadata) {
+          if (entry.kind !== 'item' || entry.ciphertext === null || skip.has(entry.objectId)) continue;
+          if (entry.blobRef === null || !(await scopedStore.verify(entry.blobRef, entry.ciphertext))) {
+            throw new RestoreError('corrupt', 'final scoped ciphertext verification failed');
+          }
+        }
+      }
       await custody.verifyRestoredCompanions(store, discovery.resolveKey, candidate.manifest, missingPaths);
       if (candidate.manifest.schema !== 2) {
         const protectedRepo = new ProtectedRecoveryRepository(db);

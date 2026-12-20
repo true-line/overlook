@@ -65,7 +65,7 @@ test('keyring: export, Tier D removal locks the photos, import unlocks them', as
     await expect(confirm).toBeDisabled();
     await page.getByText('I have an exported copy of this key').click();
     await confirm.click();
-    await expect(page.getByTestId('keyring-done')).toContainText('KEY #2 removed · 2 photos locked');
+    await expect(page.getByTestId('keyring-done')).toContainText('KEY #2 removed · 2 items locked');
     await page.getByTestId('keyring-dialog-done').click();
     await expect(page.getByTestId('keyring-row-2')).toContainText('Not on this device');
     await page.keyboard.press('Escape');
@@ -83,7 +83,7 @@ test('keyring: export, Tier D removal locks the photos, import unlocks them', as
     await expect(page.getByRole('alert')).toContainText('Wrong password', { timeout: 30_000 });
     await page.getByLabel('Password', { exact: true }).fill(PASSWORD);
     await page.getByTestId('keyring-dialog-import').click();
-    await expect(page.getByTestId('keyring-done')).toContainText('KEY #2 imported · 2 photos unlocked', { timeout: 30_000 });
+    await expect(page.getByTestId('keyring-done')).toContainText('KEY #2 imported · 2 items unlocked', { timeout: 30_000 });
     await page.getByTestId('keyring-dialog-done').click();
     await expect(page.getByTestId('keyring-row-2')).toContainText('Imported');
     await page.keyboard.press('Escape');

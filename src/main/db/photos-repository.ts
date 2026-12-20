@@ -64,6 +64,15 @@ export class PhotosRepository {
     this.metadata = new PhotoMetadataRepository(db);
   }
 
+  private hasScopedPhotos(): boolean {
+    return (
+      queryGet<{ present: number }>(
+        this.db,
+        `SELECT 1 AS present FROM sqlite_temp_master WHERE type = 'view' AND name = 'ordinary_visible_photos'`,
+      ) !== undefined
+    );
+  }
+
   /** Inserts the photo and its sync_ledger row (status local, dirty) atomically. */
   insert(photo: PhotoInsert): void {
     this.db.transaction(() => {
@@ -111,9 +120,10 @@ export class PhotosRepository {
    * A query that tokenizes to nothing (pure punctuation/whitespace) falls
    * back to the legacy case-insensitive substring match. */
   page(request: PageRequest): PageResult {
-    const plan = buildQueryPlan(request, this.galleryPolicy());
-    // The ranked branch's ORDER BY must stay the literal `rank` token (see
-    // fromRanked) — it can't reuse ORDERINGS' generic `sort_key`/tuple-
+    const plan = buildQueryPlan(request, this.galleryPolicy(), this.hasScopedPhotos());
+    // The ordinary ranked branch keeps the literal `rank` token (see
+    // fromRanked). Scoped search merges two indexes and adds rowid as a
+    // deterministic tie break. Neither can reuse ORDERINGS' generic `sort_key`/tuple-
     // cursor shape without losing the index-order optimization, so the tie
     // break for its cursor lives in an OR'd WHERE predicate instead. The tie
     // break itself must be `ph.rowid`, not `p.id`: FTS5 only guarantees rank
@@ -125,7 +135,7 @@ export class PhotosRepository {
     let fromClause: string, orderByClause: string, cursorClause: string;
     if (plan.ftsQuery !== null) {
       fromClause = plan.fromClause;
-      orderByClause = 'ORDER BY rank';
+      orderByClause = plan.orderByClause;
       cursorClause =
         request.cursor === undefined
           ? ''
@@ -173,11 +183,11 @@ export class PhotosRepository {
 
   /** Top keyword candidates used by ADR-0018 reciprocal-rank fusion. */
   searchIds(request: LibraryQuery, limit: number): readonly string[] {
-    const plan = buildQueryPlan(request, this.galleryPolicy());
+    const plan = buildQueryPlan(request, this.galleryPolicy(), this.hasScopedPhotos());
     const order = request.order ?? 'date';
     return queryAll<{ id: string }>(
       this.db,
-      `${plan.ftsQuery !== null ? selectRankedWithProjection('p.id') : selectWithProjection(order, 'p.id')}
+      `${plan.ftsQuery !== null ? selectRankedWithProjection('p.id', plan.scopedSearch) : selectWithProjection(order, 'p.id')}
        WHERE ${plan.whereClause}
        ${plan.orderByClause}
        LIMIT @limit`,
@@ -203,11 +213,11 @@ export class PhotosRepository {
 
   /** Returns every ID in the logical collection, independent of paging. */
   selectAllIds(request: LibraryQuery): readonly string[] {
-    const plan = buildQueryPlan(request, this.galleryPolicy());
+    const plan = buildQueryPlan(request, this.galleryPolicy(), this.hasScopedPhotos());
     const order = request.order ?? 'date';
     const rows = queryAll<{ id: string }>(
       this.db,
-      `${plan.ftsQuery !== null ? selectRankedWithProjection('p.id') : selectWithProjection(order, 'p.id')}
+      `${plan.ftsQuery !== null ? selectRankedWithProjection('p.id', plan.scopedSearch) : selectWithProjection(order, 'p.id')}
        WHERE ${plan.whereClause}
        ${plan.orderByClause}`,
       plan.params,
@@ -217,11 +227,11 @@ export class PhotosRepository {
 
   /** Resolves one inclusive range against the complete active projection. */
   selectionRange(request: SelectionRangeRequest): readonly string[] {
-    const plan = buildQueryPlan(request, this.galleryPolicy());
+    const plan = buildQueryPlan(request, this.galleryPolicy(), this.hasScopedPhotos());
     const order = request.order ?? 'date';
     const ids = queryAll<{ id: string }>(
       this.db,
-      `${plan.ftsQuery !== null ? selectRankedWithProjection('p.id') : selectWithProjection(order, 'p.id')}
+      `${plan.ftsQuery !== null ? selectRankedWithProjection('p.id', plan.scopedSearch) : selectWithProjection(order, 'p.id')}
        WHERE ${plan.whereClause}
        ${plan.orderByClause}`,
       plan.params,
@@ -802,6 +812,16 @@ export class PhotosRepository {
 
   manifestSnapshot(): ReturnType<typeof readManifestSnapshot> {
     return readManifestSnapshot(this.db, toRecord);
+  }
+
+  /** Snapshot sealed items as their durable placeholders, never their projection. */
+  scopedManifestSnapshot(): ReturnType<typeof readManifestSnapshot> {
+    return readManifestSnapshot(this.db, toRecord, true);
+  }
+
+  scopedOriginalRef(photoId: string): string | undefined {
+    return queryGet<{ ref: string }>(this.db, "SELECT blob_ref AS ref FROM scoped_metadata WHERE kind = 'item' AND object_id = ?", photoId)
+      ?.ref;
   }
 
   /** Rebuilds a fresh catalog from a verified manifest (#288). The staged

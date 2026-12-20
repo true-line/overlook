@@ -1902,7 +1902,7 @@
     "defaultMessage": "Passwords don't match."
   },
   "keyring.export.note": {
-    "defaultMessage": "This key opens every photo sealed under it. Anyone with the file and the password can read those photos."
+    "defaultMessage": "This key opens everything sealed under it. Anyone with the file and the password can read those items."
   },
   "keyring.export.password": {
     "defaultMessage": "Encrypt key file with password"
@@ -1923,7 +1923,7 @@
     "defaultMessage": "Import failed — nothing was installed."
   },
   "keyring.import.imported": {
-    "defaultMessage": "KEY #{id} imported · {count, plural, =0 {nothing was locked} one {# photo unlocked} other {# photos unlocked}}"
+    "defaultMessage": "KEY #{id} imported · {count, plural, =0 {nothing was locked} one {# item unlocked} other {# items unlocked}}"
   },
   "keyring.import.invalid": {
     "defaultMessage": "Not an Overlook key file."
@@ -1935,10 +1935,10 @@
     "defaultMessage": "A different key already holds that reference on this device. Nothing was installed."
   },
   "keyring.import.noMatchingObject": {
-    "defaultMessage": "The password opened the file, but the key does not open any photo it claims to seal. Nothing was installed."
+    "defaultMessage": "The password opened the file, but the key does not open any item it claims to seal. Nothing was installed."
   },
   "keyring.import.note": {
-    "defaultMessage": "Import a key file exported from another device. Locked photos sealed under it open as soon as the key is verified."
+    "defaultMessage": "Import a key file exported from another device. Locked items sealed under it open as soon as the key is verified."
   },
   "keyring.import.title": {
     "defaultMessage": "Import encryption key"
@@ -1950,13 +1950,16 @@
     "defaultMessage": "Password"
   },
   "keyring.remove.ack": {
-    "defaultMessage": "I have an exported copy of this key, or I accept that these photos become locked."
+    "defaultMessage": "I have an exported copy of this key, or I accept that these items become locked."
   },
   "keyring.remove.checking": {
     "defaultMessage": "Checking what this key seals…"
   },
   "keyring.remove.count.bytes": {
     "defaultMessage": "Sealed"
+  },
+  "keyring.remove.count.metadata": {
+    "defaultMessage": "Metadata documents"
   },
   "keyring.remove.count.photos": {
     "defaultMessage": "Photos"
@@ -1965,7 +1968,7 @@
     "defaultMessage": "Sidecars"
   },
   "keyring.remove.done": {
-    "defaultMessage": "KEY #{id} removed · {count, plural, =0 {nothing became locked} one {# photo locked} other {# photos locked}}"
+    "defaultMessage": "KEY #{id} removed · {count, plural, =0 {nothing became locked} one {# item locked} other {# items locked}}"
   },
   "keyring.remove.failed": {
     "defaultMessage": "Removal failed — the key is still on this device."
@@ -3485,8 +3488,14 @@
   "settings.keyring.badge.imported": {
     "defaultMessage": "Imported"
   },
+  "settings.keyring.badge.item": {
+    "defaultMessage": "Item key"
+  },
   "settings.keyring.badge.retired": {
     "defaultMessage": "Retired"
+  },
+  "settings.keyring.badge.space": {
+    "defaultMessage": "Space key"
   },
   "settings.keyring.badge.writeKey": {
     "defaultMessage": "Write key"
@@ -3498,7 +3507,7 @@
     "defaultMessage": "Export…"
   },
   "settings.keyring.hint": {
-    "defaultMessage": "Every key this library has sealed photos under. Export a key before removing it — photos under a removed key stay locked until the same key is imported again."
+    "defaultMessage": "Every key this library has used. Export a key before removing it — items under a removed key stay locked until the same key is imported again."
   },
   "settings.keyring.import": {
     "defaultMessage": "Import key…"
@@ -3519,7 +3528,7 @@
     "defaultMessage": "Encryption keys"
   },
   "settings.keyring.usage": {
-    "defaultMessage": "{photos, plural, =0 {nothing sealed} one {# photo} other {# photos}}{sidecars, plural, =0 {} one { · # sidecar} other { · # sidecars}} · {bytes}"
+    "defaultMessage": "{photos, plural, =0 {no photos} one {# photo} other {# photos}}{sidecars, plural, =0 {} one { · # sidecar} other { · # sidecars}}{metadata, plural, =0 {} one { · # metadata document} other { · # metadata documents}} · {bytes}"
   },
   "settings.keys.copyFileName": {
     "defaultMessage": "recovery key filename"

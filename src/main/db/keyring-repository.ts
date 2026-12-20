@@ -25,6 +25,7 @@ export interface KeyringRow {
 export interface KeyringUsage {
   readonly photos: number;
   readonly sidecars: number;
+  readonly metadata: number;
   readonly bytes: number;
 }
 
@@ -94,7 +95,10 @@ export class KeyringRepository {
     const photos = queryGet<{ count: number; bytes: number | null }>(
       this.db,
       `SELECT count(*) AS count, sum(bytes) AS bytes FROM photos p WHERE key_id = @id
-       OR EXISTS (SELECT 1 FROM retained_photo_keys r WHERE r.photo_id = p.id AND r.key_id = @id)`,
+       OR EXISTS (SELECT 1 FROM retained_photo_keys r WHERE r.photo_id = p.id AND r.key_id = @id)
+       OR EXISTS (SELECT 1 FROM scoped_metadata s WHERE s.kind = 'item' AND s.object_id = p.id AND s.key_id = @id)
+       OR EXISTS (SELECT 1 FROM scoped_item_spaces link JOIN scoped_metadata s
+         ON s.kind = 'space' AND s.object_id = link.space_id WHERE link.photo_id = p.id AND s.key_id = @id)`,
       { id },
     );
     const sidecars = queryGet<{ count: number; bytes: number | null }>(
@@ -102,10 +106,16 @@ export class KeyringRepository {
       `SELECT count(*) AS count, sum(bytes) AS bytes FROM photo_sidecars WHERE key_id = ?`,
       id,
     );
+    const metadata = queryGet<{ count: number; bytes: number | null }>(
+      this.db,
+      'SELECT count(*) AS count, sum(length(sealed)) AS bytes FROM scoped_metadata WHERE key_id = ?',
+      id,
+    );
     return {
       photos: photos?.count ?? 0,
       sidecars: sidecars?.count ?? 0,
-      bytes: (photos?.bytes ?? 0) + (sidecars?.bytes ?? 0),
+      metadata: metadata?.count ?? 0,
+      bytes: (photos?.bytes ?? 0) + (sidecars?.bytes ?? 0) + (metadata?.bytes ?? 0),
     };
   }
 
@@ -116,9 +126,25 @@ export class KeyringRepository {
       `SELECT id FROM photos WHERE key_id = @id
        UNION SELECT photo_id AS id FROM retained_photo_keys WHERE key_id = @id
        UNION SELECT photo_id AS id FROM photo_sidecars WHERE key_id = @id
+       UNION SELECT s.object_id AS id FROM scoped_metadata s JOIN photos p ON p.id = s.object_id
+         WHERE s.kind = 'item' AND s.key_id = @id
+       UNION SELECT link.photo_id AS id FROM scoped_item_spaces link JOIN scoped_metadata s
+         ON s.kind = 'space' AND s.object_id = link.space_id WHERE s.key_id = @id
        ORDER BY id`,
       { id },
     ).map((row) => row.id);
+  }
+
+  /** Metadata with no photo row still represents an object that will lock. */
+  standaloneMetadataCount(id: number): number {
+    return (
+      queryGet<{ count: number }>(
+        this.db,
+        `SELECT count(*) AS count FROM scoped_metadata s WHERE s.key_id = ?
+       AND (s.kind = 'space' OR NOT EXISTS (SELECT 1 FROM photos p WHERE p.id = s.object_id))`,
+        id,
+      )?.count ?? 0
+    );
   }
 
   lockedIds(): readonly number[] {

@@ -99,6 +99,8 @@ function hasSealingAuthority(record: KeyDisplay): boolean {
 export interface KeysFile {
   readonly version: 1;
   readonly keys: readonly WrappedKeyRecord[];
+  /** Next local id; retained after key removal so registry ids are never reused. */
+  readonly nextKeyId?: number;
 }
 
 const MASTER_FILE = 'master.key';
@@ -201,6 +203,7 @@ export class KeyStore {
     private readonly masterKey: Buffer,
     private records: readonly WrappedKeyRecord[],
     private keys: Map<number, Buffer>,
+    private nextKeyId: number,
   ) {}
 
   /** First run generates the master key + KEY #1; later runs load + unwrap. */
@@ -259,9 +262,11 @@ export class KeyStore {
   private static fromMaster(options: KeyStoreOptions, masterKey: Buffer, isFirstRun: boolean): KeyStore {
     const keysPath = join(options.dataDir, KEYS_FILE);
     let records: readonly WrappedKeyRecord[];
+    let nextKeyId: number | undefined;
     if (existsSync(keysPath)) {
       const parsed = JSON.parse(readFileSync(keysPath, 'utf8')) as KeysFile;
       records = parsed.keys;
+      nextKeyId = parsed.nextKeyId;
     } else {
       records = [];
     }
@@ -285,7 +290,11 @@ export class KeyStore {
       migratedNonceState = true;
       return { ...record, nonceHighWater: legacyNonceStart().toString() };
     });
-    const store = new KeyStore(options, masterKey, records, new Map());
+    const minimumNextId = records.reduce((max, record) => Math.max(max, record.id), 0) + 1;
+    if (nextKeyId !== undefined && (!Number.isSafeInteger(nextKeyId) || nextKeyId < minimumNextId)) {
+      throw new KeyCustodyError('key id high-water mark is malformed');
+    }
+    const store = new KeyStore(options, masterKey, records, new Map(), nextKeyId ?? minimumNextId);
     try {
       for (const record of records) {
         store.keys.set(record.id, unwrapKey(masterKey, record.id, record.wrappedKey));
@@ -305,34 +314,67 @@ export class KeyStore {
 
   private persist(): void {
     if (this.options.readonly) throw new KeyCustodyError('read-only key store cannot change custody');
-    const file: KeysFile = { version: 1, keys: this.records };
+    const file: KeysFile = { version: 1, keys: this.records, nextKeyId: this.nextKeyId };
     writeFileAtomic(join(this.options.dataDir, KEYS_FILE), JSON.stringify(file, null, 2));
   }
 
-  private createKey(): EnvelopeKey {
+  private createKey(kind: KeyKind = 'library'): EnvelopeKey {
     if (this.options.readonly) throw new KeyCustodyError('read-only key store cannot change custody');
-    const id = this.records.reduce((max, record) => Math.max(max, record.id), 0) + 1;
+    const id = this.nextKeyId;
+    if (id > 0xffff_ffff) throw new KeyCustodyError('key id space exhausted');
     const keyBytes = randomBytes(32);
     const createdAt = (this.options.now?.() ?? new Date()).toISOString();
     const record: WrappedKeyRecord = {
       id,
       createdAt,
-      status: 'active',
+      status: kind === 'library' ? 'active' : 'retired',
       wrappedKey: wrapKey(this.masterKey, id, keyBytes),
       nonceHighWater: '0',
       keyRef: randomBytes(16).toString('hex'),
       version: 1,
-      kind: 'library',
+      kind,
       origin: 'local',
     };
+    const previous = this.records;
     this.records = [
-      ...this.records.map((existing) => (existing.status === 'active' ? { ...existing, status: 'retired' as const } : existing)),
+      ...(kind === 'library'
+        ? previous.map((existing) => (existing.status === 'active' ? { ...existing, status: 'retired' as const } : existing))
+        : previous),
       record,
     ];
     this.keys.set(id, keyBytes);
     this.nextNonceByKey.set(id, 0n);
-    this.persist();
+    this.nextKeyId = id + 1;
+    try {
+      this.persist();
+    } catch (error) {
+      this.records = previous;
+      this.nextKeyId = id;
+      this.keys.delete(id);
+      this.nextNonceByKey.delete(id);
+      keyBytes.fill(0);
+      throw error;
+    }
     return this.envelopeKey(id, keyBytes);
+  }
+
+  /** Create independent locally wrapped custody without changing the library write key. */
+  mintScopedKey(kind: 'item' | 'space'): EnvelopeKey {
+    return this.createKey(kind);
+  }
+
+  /** Reserve ids already known to the registry, including absent custody. */
+  reserveKeyIdsThrough(id: number): void {
+    if (!Number.isSafeInteger(id) || id < 0 || id > 0xffff_ffff) throw new KeyCustodyError('invalid key id high-water mark');
+    if (this.nextKeyId > id) return;
+    const previous = this.nextKeyId;
+    this.nextKeyId = id + 1;
+    try {
+      this.persist();
+    } catch (error) {
+      this.nextKeyId = previous;
+      throw error;
+    }
   }
 
   private envelopeKey(id: number, key: Buffer): EnvelopeKey {
@@ -420,6 +462,7 @@ export class KeyStore {
    * allocator. Publish the held records and fresh write key atomically. */
   forkForSync(): EnvelopeKey {
     const previous = this.records;
+    const priorNextKeyId = this.nextKeyId;
     const priorIds = new Set(previous.map((record) => record.id));
     const priorNonces = new Map(this.nextNonceByKey);
     this.records = previous.map(({ nonceHighWater: _nonce, ...record }) => ({
@@ -437,6 +480,7 @@ export class KeyStore {
           this.keys.delete(id);
         }
       this.records = previous;
+      this.nextKeyId = priorNextKeyId;
       this.nextNonceByKey.clear();
       for (const [id, nonce] of priorNonces) this.nextNonceByKey.set(id, nonce);
       throw error;
@@ -498,6 +542,7 @@ export class KeyStore {
     if (this.records.some((record) => record.id === id)) {
       throw new KeyCustodyError(`key ${String(id)} has a custody record without material`);
     }
+    this.reserveKeyIdsThrough(id);
     const record: WrappedKeyRecord = {
       id,
       createdAt: (this.options.now?.() ?? new Date()).toISOString(),

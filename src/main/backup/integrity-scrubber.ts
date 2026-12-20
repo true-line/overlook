@@ -36,6 +36,7 @@ export interface BackupIntegrityScrubberDeps {
   readonly batchSize: number;
   readonly items: (page: { readonly afterId: string | null; readonly limit: number }) => readonly BackupIntegrityItem[];
   readonly isAvailable?: ((photoId: string) => boolean) | undefined;
+  readonly remoteRef?: ((photoId: string) => string | undefined) | undefined;
   readonly hasLocal: (contentHash: string) => boolean;
   readonly encryptedStream: (contentHash: string) => Readable;
   readonly verifyRemoteCiphertext: (item: BackupIntegrityItem, ciphertext: Readable) => Promise<boolean>;
@@ -124,7 +125,8 @@ export class BackupIntegrityScrubber {
   }
 
   private async checkLocalBacked(item: BackupIntegrityItem): Promise<number> {
-    const path = blobPath(item.contentHash);
+    const ref = this.deps.remoteRef?.(item.id) ?? item.contentHash;
+    const path = blobPath(ref);
     let local: { readonly sha256: string; readonly bytes: number };
     try {
       local = await digest(this.deps.encryptedStream(item.contentHash));
@@ -163,13 +165,14 @@ export class BackupIntegrityScrubber {
       if (!this.isAvailable(item)) return 0;
       throw error;
     }
-    this.deps.audit(`INTEGRITY-REPAIRED photo=${item.id} hash=${item.contentHash}`);
+    this.deps.audit(`INTEGRITY-REPAIRED photo=${item.id} hash=${ref}`);
     this.deps.markVerified?.(item.id);
     return 1;
   }
 
   private async checkRemoteOnly(item: BackupIntegrityItem): Promise<number> {
-    const path = blobPath(item.contentHash);
+    const ref = this.deps.remoteRef?.(item.id) ?? item.contentHash;
+    const path = blobPath(ref);
     let valid = false;
     try {
       const ciphertext = await this.deps.provider.getStream(path);
@@ -190,7 +193,7 @@ export class BackupIntegrityScrubber {
       return 0;
     }
     this.deps.markUnrecoverable(item.id);
-    this.deps.audit(`INTEGRITY-UNRECOVERABLE photo=${item.id} hash=${item.contentHash}`);
+    this.deps.audit(`INTEGRITY-UNRECOVERABLE photo=${item.id} hash=${ref}`);
     return 1;
   }
 }

@@ -89,6 +89,7 @@ export class RehydrateError extends Error {
 
 export interface OffloadDeps {
   readonly beforeOffload?: () => Promise<void>;
+  readonly remoteRef?: ((photoId: string) => string | undefined) | undefined;
   readonly provider: StorageProvider;
   /** Settings/provider-registry truth. The active-provider facade has a
    * fallback target while disconnected, so authState alone is insufficient. */
@@ -102,7 +103,9 @@ export interface OffloadDeps {
   readonly repo: {
     readonly get: (
       id: string,
-    ) => { contentHash: string; bytes: number; deletedAt: string | null; assetOwnerId?: string | null | undefined } | undefined;
+    ) =>
+      | { contentHash: string; bytes: number; deletedAt: string | null; assetOwnerId?: string | null | undefined; locked?: boolean }
+      | undefined;
     /** Live photos (not deleted) sharing this content hash. */
     readonly countByContentHash: (hash: string) => number;
     readonly offloadedIds: () => readonly string[];
@@ -171,8 +174,18 @@ export class OffloadService {
         continue;
       }
       let authorityId: number;
+      const ref = this.deps.remoteRef?.(photoId);
       try {
         authorityId = await this.deps.offloadAuthority(photo.bytes);
+        const latest = this.deps.repo.get(photoId);
+        if (
+          latest === undefined ||
+          latest.locked === true ||
+          latest.contentHash !== photo.contentHash ||
+          this.deps.remoteRef?.(photoId) !== ref
+        ) {
+          throw new Error('photo custody changed during offload');
+        }
         // The authority may have become provider-required after identity was
         // captured. Keep the prospective hint conservative, then let the
         // ledger's transactional state check refuse the binding.
@@ -231,6 +244,7 @@ export class OffloadService {
   private async classify(photoId: string, providerState: ProviderAuthState | 'offline'): Promise<OffloadPreflightItem> {
     const photo = this.deps.repo.get(photoId);
     if (photo === undefined) return { photoId, bytes: 0, eligible: false, reason: 'missing-photo' };
+    if (photo.locked === true) return { photoId, bytes: photo.bytes, eligible: false, reason: 'missing-original' };
     if (photo.deletedAt !== null) return { photoId, bytes: photo.bytes, eligible: false, reason: 'deleted' };
     const status = this.deps.ledger.status(photoId);
     const statusReason: Partial<Record<SyncStatus, OffloadSkipReason>> = {
@@ -253,8 +267,18 @@ export class OffloadService {
     }
     if (providerState === 'expired') return { photoId, bytes: photo.bytes, eligible: false, reason: 'provider-expired' };
     if (providerState === 'offline') return { photoId, bytes: photo.bytes, eligible: false, reason: 'provider-offline' };
+    const ref = this.deps.remoteRef?.(photoId);
     const remoteReason = await this.verifyActiveRemote(photoId, photo.contentHash);
     if (remoteReason !== null) return { photoId, bytes: photo.bytes, eligible: false, reason: remoteReason };
+    const latest = this.deps.repo.get(photoId);
+    if (
+      latest === undefined ||
+      latest.locked === true ||
+      latest.contentHash !== photo.contentHash ||
+      this.deps.remoteRef?.(photoId) !== ref
+    ) {
+      return { photoId, bytes: photo.bytes, eligible: false, reason: 'missing-original' };
+    }
     return { photoId, bytes: photo.bytes, eligible: true, reason: null };
   }
 
@@ -267,7 +291,7 @@ export class OffloadService {
       return 'missing-original';
     }
     try {
-      const remote = await this.deps.provider.verify(blobPath(contentHash));
+      const remote = await this.deps.provider.verify(blobPath(this.deps.remoteRef?.(photoId) ?? contentHash));
       if (remote.sha256 !== local.sha256 || remote.bytes !== local.bytes) {
         this.deps.audit(`OFFLOAD-VERIFY-FAIL photo=${photoId} side=remote reason=mismatch`);
         return 'remote-mismatch';
@@ -313,6 +337,19 @@ export class OffloadService {
     if (photo === undefined || this.deps.ledger.status(photoId) !== 'offloaded') {
       throw new RehydrateError(`photo ${photoId} is not offloaded`, 'not-offloaded');
     }
+    const ref = this.deps.remoteRef?.(photoId);
+    const requireCustody = (): void => {
+      const current = this.deps.repo.get(photoId);
+      if (
+        current === undefined ||
+        current.locked === true ||
+        current.contentHash !== photo.contentHash ||
+        this.deps.remoteRef?.(photoId) !== ref
+      ) {
+        throw new RehydrateError('photo custody is unavailable', 'custody-unavailable');
+      }
+    };
+    requireCustody();
     let custody: CustodyHandle;
     try {
       custody = await this.deps.custody.resolve(photoId);
@@ -325,10 +362,16 @@ export class OffloadService {
     if (!this.deps.blobs.hasOriginal(photo.contentHash)) {
       let ciphertext: Readable;
       try {
-        ciphertext = await custody.provider.getStream(blobPath(photo.contentHash));
+        ciphertext = await custody.provider.getStream(blobPath(ref ?? photo.contentHash));
       } catch (error) {
         this.deps.audit(`REHYDRATE-FAIL photo=${photoId} stage=download`);
         throw new RehydrateError(error instanceof ProviderError ? error.message : 'download failed', 'download-failed');
+      }
+      try {
+        requireCustody();
+      } catch (error) {
+        ciphertext.destroy();
+        throw error;
       }
       // restoreOriginal verifies (decrypt + re-hash against the content
       // address) BEFORE publishing; a bad download never becomes local
@@ -340,6 +383,7 @@ export class OffloadService {
           throw new RehydrateError(error instanceof Error ? error.message : 'restore failed', 'verify-failed');
         });
     }
+    requireCustody();
     this.deps.ledger.setStatus(photoId, 'synced');
     this.deps.custodyChanged();
     this.deps.audit(`REHYDRATE-OK photo=${photoId}`);

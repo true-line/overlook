@@ -9,7 +9,8 @@ import { events } from '../shared/ipc/channels.js';
 import { createActivityFacade } from './activity/activity-publication.js';
 import { createHistoryService } from './history/history-runtime.js';
 import { createEmitter } from '../shared/ipc/registry.js';
-import { BlobStore, BlobStoreError } from './blobs/blob-store.js';
+import { BlobStoreError } from './blobs/blob-store.js';
+import { openLibraryBlobStore } from './library/library-blob-store.js';
 import { broadcast, registerWindowAllClosedQuit, reloadContentWindowsForLock, relaunchLocked } from './app-window.js';
 import { createAppLockRuntime, registerAppLockIpc } from './crypto/app-lock-runtime.js';
 import { heldKeyAdmission } from './crypto/held-key-admission.js';
@@ -20,7 +21,6 @@ import { RecoveryExportReceipt } from './crypto/recovery-export-receipt.js';
 import { pickSafeStorage } from './crypto/safe-storage-runtime.js';
 import { createIntegrityAvailabilityNotifications, createOriginalRecoveryNotification } from './db/original-availability.js';
 import { openLibraryDatabase } from './db/database.js';
-import { KeyringRepository } from './db/keyring-repository.js';
 import { PhotosRepository, verifyInAllPhotosAsync, verifySearchIndexAsync } from './db/photos-repository.js';
 import type { FullService } from './fullres/full-service.js';
 import { createFullRuntime } from './fullres/full-runtime.js';
@@ -110,11 +110,10 @@ const registryRuntime = new LibraryRegistryRuntime({
   lockHolder: (dir) => readLockHolder(dir, instanceId),
 });
 const libraryDataDir = configureSettingsLibrary(() => registryRuntime.dataDir());
-let resetAppearance: () => void;
 
 const instanceId = ulid();
 const libraryLock = new LibraryLockSlot(libraryDataDir, instanceId);
-let libraryParts: LibraryParts | undefined;
+let resetAppearance: () => void, libraryParts: LibraryParts | undefined;
 const masterSlot = new AuthorizedLibraryActivation(productionInterop.unlockDesktop, () => egressRuntime.activateLibrary(getLibraryService));
 
 function getLibraryService(): LibraryService {
@@ -134,16 +133,15 @@ function getLibraryService(): LibraryService {
     const db = openLibraryDatabase({ path: path.join(dataDir, 'library.db'), dbKey });
     registryRuntime.markOpened();
     refreshCustodyHints(db, registryRuntime);
-    const keyRegistry = new KeyringRepository(db);
-    const store = new BlobStore({ dataDir, keyIdForReference: (reference) => keyRegistry.byRef(reference.keyRef, reference.version)?.id });
-    const blobStoreReady = store.init();
+    const { store, ready: blobStoreReady } = openLibraryBlobStore(db, dataDir);
+    const libraryId = getProviderRuntime().libraryId();
     keyringService = createKeyringService({
-      ...{ db, keyStore, blobStore: store, harnessEnv, libraryChanged: applicationEvents.libraryChanged },
+      ...{ db, keyStore, libraryId, blobStore: store, harnessEnv, libraryChanged: applicationEvents.libraryChanged },
+      scopedRecovery: { dataDir, ready: blobStoreReady },
       invalidate: (id) => [thumbService, fullService].forEach((service) => service?.invalidate(id)),
       pendingCountChanged: (count) => emitPendingCount({ count }),
       schedulePreviewRepair: (hashes) => ensureMaintenanceServices().rawRepair.schedule(hashes),
     });
-    const libraryId = getProviderRuntime().libraryId();
     const protectedRuntime = new ProtectedRuntime({
       dataDir,
       db,
@@ -275,7 +273,7 @@ function getThumbService(): ThumbService {
     const parts = requireParts('thumb service');
     const repo = new PhotosRepository(parts.db);
     thumbService = new ThumbService({
-      admit: (photoId) => repo.get(photoId) !== undefined,
+      admit: (photoId) => repo.get(photoId)?.locked === false,
       loadThumb: async (photoId, size) => {
         const photo = repo.get(photoId);
         if (photo === undefined) return null;
@@ -657,7 +655,7 @@ async function closeLibraryResources(mode: 'restore' | 'lock' | 'switch'): Promi
     libraryParts?.protected.drain() ?? Promise.resolve(),
     purgeRuntime?.drain() ?? Promise.resolve(),
     embeddingRuntime?.close() ?? Promise.resolve(),
-    startupMaintenance.drain(),
+    Promise.all([startupMaintenance.drain(), keyringService?.close() ?? Promise.resolve()]),
     custodyRoutingLifecycle?.close() ?? Promise.resolve(),
     Promise.allSettled([
       ...activeBackupRuns,

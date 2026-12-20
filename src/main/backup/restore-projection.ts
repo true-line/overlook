@@ -50,6 +50,16 @@ export function projectVerifiedManifest(
     const protectedPhotos = manifest.protectedPhotos.filter((photo) =>
       photo.objects.every((object) => object.status === 'offloaded' || !missingPaths.has(object.path)),
     );
+    if (manifest.schema === 17)
+      return {
+        ...manifest,
+        ...ordinary,
+        protectedPhotos,
+        scopedMetadata: manifest.scopedMetadata.filter((entry) => entry.kind === 'space' || retainedPhotoIds.has(entry.objectId)),
+        sidecars: manifest.sidecars.filter((sidecar) => retainedPhotoIds.has(sidecar.photoId) && !missingPaths.has(sidecar.blobPath)),
+        variantFamilies: manifest.variantFamilies.filter((family) => retainedPhotoIds.has(family.representativeId)),
+        coverage: coverageTotals(ordinary.photos),
+      };
     if (manifest.schema === 16)
       return {
         ...manifest,

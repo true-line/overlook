@@ -37,7 +37,7 @@ const fakeSafeStorage: SafeStorageLike = {
 // needed — over the REAL store/ledger/provider, backed up by the REAL
 // engine first (eligibility trusts #106's verified bit).
 
-async function world(count: number, providerConnected = true) {
+async function world(count: number, providerConnected = true, remoteRef?: (photoId: string) => string | undefined) {
   const dataDir = mkdtempSync(join(tmpdir(), 'overlook-offload-'));
   const db = openLibraryDatabase({ path: join(dataDir, 'library.db'), dbKey: randomBytes(32) });
   run(db, `INSERT OR IGNORE INTO keys (id, wrapped_key, created_at) VALUES (1, 'test', '2026-07-13T00:00:00.000Z')`);
@@ -113,6 +113,7 @@ async function world(count: number, providerConnected = true) {
   const changed: { id: string; syncState: string }[][] = [];
   let storageChanges = 0;
   const service = new OffloadService({
+    ...(remoteRef === undefined ? {} : { remoteRef }),
     provider,
     providerConnected: () => providerConnected,
     offloadAuthority: async (bytes) => {
@@ -167,6 +168,43 @@ async function world(count: number, providerConnected = true) {
 }
 
 describe('offload + rehydrate (#107)', () => {
+  test('offload and rehydration use an opaque scoped address', async () => {
+    const ref = randomBytes(32).toString('hex');
+    const w = await world(1, true, () => ref);
+    await w.engine.run();
+    const photo = w.repo.get('P0');
+    assert.ok(photo);
+    const ciphertext = await buffer(w.store.getEncryptedStream(photo.contentHash));
+    await w.provider.put(`blobs/${ref.slice(0, 2)}/${ref}`, Readable.from([ciphertext]));
+    await w.provider.delete(`blobs/${photo.contentHash.slice(0, 2)}/${photo.contentHash}`);
+    assert.equal((await w.service.offload(['P0'])).offloaded, 1);
+    assert.equal(w.store.hasOriginal(photo.contentHash), false);
+    await w.service.rehydrate('P0');
+    assert.deepEqual(await buffer(w.store.getStream(photo.contentHash, () => w.key.key, 'P0')), w.plaintexts.get('P0'));
+    assert.equal(
+      (await w.provider.list('blobs')).some((item) => item.path.endsWith(photo.contentHash)),
+      false,
+    );
+  });
+
+  test('offload does not delete a local original when custody locks during verification', async () => {
+    const ref = randomBytes(32).toString('hex');
+    const w = await world(1, true, () => ref);
+    await w.engine.run();
+    const photo = w.repo.get('P0');
+    assert.ok(photo);
+    await w.provider.put(`blobs/${ref.slice(0, 2)}/${ref}`, w.store.getEncryptedStream(photo.contentHash));
+    const verify = w.provider.verify.bind(w.provider);
+    w.provider.verify = async (path) => {
+      const result = await verify(path);
+      run(w.db, 'UPDATE keys SET material_present = 0 WHERE id = 1');
+      return result;
+    };
+    const result = await w.service.offload(['P0']);
+    assert.equal(result.offloaded, 0);
+    assert.equal(w.store.hasOriginal(photo.contentHash), true);
+  });
+
   test('EXIT CRITERIA: verified-synced offloads — original gone, THUMBS STAY, stats shift', async () => {
     const w = await world(2);
     await w.engine.run();

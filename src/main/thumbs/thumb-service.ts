@@ -54,6 +54,7 @@ export class ThumbService {
     }
     const loaded = await this.lru.get(`${photoId} ${size}`, () => this.loadThumb(photoId, size), signal);
     if (!this.admit(photoId)) {
+      loaded?.bytes.fill(0);
       this.invalidate(photoId);
       return null;
     }

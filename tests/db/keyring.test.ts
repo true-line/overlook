@@ -123,7 +123,7 @@ describe('keyring registry (#517, migration 36)', () => {
     photos.insert(photo('P2', 2, 58));
     photos.insert(photo('P3', 2, 10));
     photos.softDelete(['P3']);
-    assert.deepEqual(keyring.usage(2), { photos: 2, sidecars: 0, bytes: 68 });
+    assert.deepEqual(keyring.usage(2), { photos: 2, sidecars: 0, metadata: 0, bytes: 68 });
     assert.deepEqual([...keyring.photoIds(2)].sort(), ['P2', 'P3']);
     assert.deepEqual(keyring.lockedIds(), []);
 

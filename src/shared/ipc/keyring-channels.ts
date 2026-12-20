@@ -22,6 +22,7 @@ const keyIdSchema = z.number().int().positive();
 export const keyringUsageSchema = z.object({
   photos: z.number().int().nonnegative(),
   sidecars: z.number().int().nonnegative(),
+  metadata: z.number().int().nonnegative(),
   bytes: z.number().int().nonnegative(),
 });
 

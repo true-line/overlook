@@ -6,6 +6,7 @@ import Database from 'better-sqlite3-multiple-ciphers';
 
 import { migrate, MIGRATIONS } from '../../src/main/db/migrations.js';
 import { PhotosRepository } from '../../src/main/db/photos-repository.js';
+import { initializeScopedMetadataCache } from '../../src/main/db/scoped-metadata-repository.js';
 import { VariantRepository } from '../../src/main/db/variant-repository.js';
 import { UNAVAILABLE_WHERE } from '../../src/main/db/photo-clauses.js';
 import { run, queryGet, queryAll } from '../../src/main/db/sql.js';
@@ -57,6 +58,7 @@ test('schemas 41/42 queue older variants without declaring them unavailable befo
     run(db, "UPDATE sync_ledger SET dirty = 0, status = 'offloaded'");
     assert.equal(migrate(db), MIGRATIONS.filter(({ version }) => version >= 41).length);
     assert.equal(migrate(db), 0);
+    initializeScopedMetadataCache(db);
     // INDEXED BY fails preparation if the partial index cannot serve this predicate.
     const plan = queryAll<{ detail: string }>(
       db,
