@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { AuthorizedLibraryActivation } from '../../src/main/crypto/authorized-library-activation.js';
-import { readFile, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { LibraryLockSlot } from '../../src/main/library/library-lock-slot.js';
@@ -134,6 +135,38 @@ test('recovery stays fenced if private custody fails before the database opens',
   } finally {
     master.fill(0);
     heldKeyAdmission.recovery(w.dir, false);
+    await lock.close(() => Promise.resolve());
+    await w.close();
+  }
+});
+
+test('a virtual first-run directory defers its lock until ordinary activation creates the directory', async () => {
+  const w = await heldKeyWorld();
+  const dataDir = join(w.dir, 'not-created-yet');
+  const lock = new LibraryLockSlot(() => dataDir, 'first-open');
+  const safeStorage = {
+    isEncryptionAvailable: () => true,
+    encryptString: (text: string) => Buffer.from(text),
+    decryptString: (bytes: Buffer) => bytes.toString(),
+  };
+  let opened = false;
+  try {
+    assert.equal(existsSync(dataDir), false);
+    await openHeldKeyLibrary({
+      dataDir,
+      libraryId: 'virtual',
+      safeStorage,
+      claim: lock.claim,
+      open: async () => {
+        assert.equal(existsSync(dataDir), false, 'recovery must not create first-run custody');
+        await mkdir(dataDir);
+        lock.claim();
+        opened = true;
+      },
+    });
+    assert.equal(opened, true);
+    assert.notEqual(readLockHolder(dataDir, 'observer'), null);
+  } finally {
     await lock.close(() => Promise.resolve());
     await w.close();
   }

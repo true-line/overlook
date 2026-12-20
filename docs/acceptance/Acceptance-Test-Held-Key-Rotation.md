@@ -121,3 +121,14 @@ unbounded OS stalls remain manual observations, not automated latency claims.
   source-key custody, refuse before migration changes bytes or custody authority.
 - A listed sidecar lost before verification is repaired on `not-found`; auth and
   transport failures propagate without selecting an upload fallback.
+
+Companion-only re-sealing preserves the unchanged original's authority and
+status. This also holds when the original is missing locally: the partial run
+must retain its recorded remote source for recovery. Previously backed-up Trash
+with a synced original and new companion ciphertext remains in the upload
+queue; its original ciphertext remains byte-identical.
+
+A virtual first-run directory without a journal follows ordinary activation's
+existing directory/lock creation. A positive journal-directory probe acquires
+the process lock before any recovery read or mutation; a negative probe never
+falls through into unlocked recovery if another writer creates that directory.

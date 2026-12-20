@@ -63,6 +63,7 @@ export class HeldKeyJournalStore {
 
   async create(id: string): Promise<void> {
     await mkdir(this.root, { recursive: true });
+    await syncDirectoryEntry(dirname(this.root));
     await mkdir(this.directory(id));
     await syncDirectoryEntry(this.root);
   }

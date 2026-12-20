@@ -12,6 +12,15 @@ export class HeldKeyMigrationRepository implements EnvelopeMigrationCatalog {
   constructor(private readonly db: BetterSqlite3.Database) {}
 
   assertOrdinary(source: number): void {
+    if (
+      queryGet(
+        this.db,
+        `SELECT 1 FROM photos p JOIN keys k ON k.id = p.key_id
+      WHERE ${CANDIDATE} AND k.kind <> 'library' LIMIT 1`,
+        { source },
+      ) !== undefined
+    )
+      throw new Error('scoped original custody requires its own migration');
     const scoped = queryGet<{ found: number }>(
       this.db,
       "SELECT 1 AS found FROM sqlite_master WHERE type = 'table' AND name = 'scoped_metadata'",
@@ -98,10 +107,11 @@ export class HeldKeyMigrationRepository implements EnvelopeMigrationCatalog {
           params,
         );
       }
-      // Explicit verified custody replacement is outside the upload state
-      // machine. It invalidates the current remote claim without touching
-      // exclusions, old immutable remote versions or their recovery bundles.
-      if (object.kind === 'original' || object.kind === 'sidecar') {
+      // Replacing an original invalidates its remote claim. A companion or
+      // derivative replacement owes publication while preserving the unchanged
+      // original's status and authority, including a missing local original.
+      // Exclusions and retained remote generations remain unchanged.
+      if (object.kind === 'original') {
         run(
           this.db,
           `UPDATE sync_ledger SET status = 'local', dirty = 1, custody_authority_id = NULL

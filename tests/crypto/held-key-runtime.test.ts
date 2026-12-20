@@ -10,6 +10,7 @@ import { BlobStore } from '../../src/main/blobs/blob-store.js';
 import { HeldKeyJournalStore, type HeldKeyJournal } from '../../src/main/crypto/held-key-journal.js';
 import { recoverHeldKeyMigrations } from '../../src/main/crypto/held-key-startup.js';
 import { heldKeyWorld, expectPresent } from './held-key-test-world.js';
+import { CustodyAuthorityRepository } from '../../src/main/backup/custody-authority-repository.js';
 import { BackupEngine, sidecarBackupDeps } from '../../src/main/backup/backup-engine.js';
 import { MockProvider } from '../../src/main/backup/mock-provider.js';
 import { ProviderError } from '../../src/main/backup/provider.js';
@@ -240,6 +241,15 @@ test('plans refuse stale epochs, changed write keys, unsupported publication and
 test('a missing original yields partial completion without deleting keys or changing exclusion', async () => {
   const w = await fixture();
   try {
+    const authority = new CustodyAuthorityRepository(w.db).create({
+      providerId: 'pcloud',
+      accountId: 'test-account',
+      accountLabel: 'Test account',
+      remoteRoot: 'test-library',
+      createdAt: '2026-12-20T00:00:00Z',
+    });
+    run(w.db, "UPDATE sync_ledger SET custody_authority_id = ? WHERE photo_id = 'variant'", authority.id);
+    const before = queryGet(w.db, "SELECT status, last_backup_at, custody_authority_id FROM sync_ledger WHERE photo_id = 'variant'");
     await unlink(w.blobs.migrationPath(expectPresent(w.objects.find((object) => object.kind === 'original'))));
     const plan = w.runtime.preflight(w.source.id);
     w.runtime.start(expectPresent(plan.token));
@@ -248,6 +258,10 @@ test('a missing original yields partial completion without deleting keys or chan
     assert.equal(w.runtime.snapshot().failed, 1);
     assert.equal(new PhotosRepository(w.db).get('owner')?.coverage, 'excluded');
     assert.equal(w.currentStore.hasKey(w.source.id), true);
+    assert.deepEqual(
+      queryGet(w.db, "SELECT status, last_backup_at, custody_authority_id FROM sync_ledger WHERE photo_id = 'variant'"),
+      before,
+    );
   } finally {
     await w.cleanup();
   }
@@ -550,6 +564,76 @@ test('explicit local-only custody permits migration with a mutable selected prov
     assert.equal(photos.get('owner')?.coverage, 'excluded');
     assert.equal(photos.get('variant')?.coverage, 'excluded');
     assert.deepEqual(photos.dirtyPhotos(), []);
+  } finally {
+    await w.cleanup();
+  }
+});
+
+test('companion-only migration preserves an unchanged original authority and queues previously backed-up Trash', async () => {
+  const w = await fixture();
+  try {
+    const migrate = new HeldKeyEnvelopeMigration({ ...w.options, catalog: new HeldKeyMigrationRepository(w.db) });
+    for (const object of w.objects.filter((object) => object.kind !== 'sidecar')) await migrate.migrate(object, w.source);
+    run(w.db, 'DELETE FROM retained_photo_keys WHERE key_id = ?', w.source.id);
+    const authority = new CustodyAuthorityRepository(w.db).create({
+      providerId: 'pcloud',
+      accountId: 'test-account',
+      accountLabel: 'Test account',
+      remoteRoot: 'test-library',
+      createdAt: '2026-12-20T00:00:00Z',
+    });
+    run(w.db, "UPDATE sync_ledger SET status = 'synced', dirty = 0, custody_authority_id = ? WHERE photo_id = 'variant'", authority.id);
+    run(w.db, "UPDATE photos SET deleted_at = '2026-12-20T00:00:00Z' WHERE id = 'variant'");
+    const before = queryGet(w.db, "SELECT status, last_backup_at, custody_authority_id FROM sync_ledger WHERE photo_id = 'variant'");
+    const original = expectPresent(w.objects.find((object) => object.kind === 'original'));
+    const ciphertext = await readFile(w.blobs.migrationPath(original));
+    const plan = w.runtime.preflight(w.source.id);
+    w.runtime.start(expectPresent(plan.token));
+    await w.runtime.drain();
+    assert.equal(w.runtime.snapshot().status, 'complete');
+    assert.equal(w.runtime.snapshot().migrated, 1);
+    assert.deepEqual(
+      queryGet(w.db, "SELECT status, last_backup_at, custody_authority_id FROM sync_ledger WHERE photo_id = 'variant'"),
+      before,
+    );
+    assert.deepEqual(await readFile(w.blobs.migrationPath(original)), ciphertext);
+    const photos = new PhotosRepository(w.db);
+    assert.deepEqual(
+      photos.dirtyPhotos().map((photo) => photo.id),
+      ['variant'],
+    );
+    assert.equal(photos.pendingCount(), 1);
+    assert.ok(photos.manifestSnapshot().photos.some((photo) => photo.id === 'variant'));
+  } finally {
+    await w.cleanup();
+  }
+});
+
+test('a library source key cannot migrate an item-key owner through a retained derivative even before scoped metadata exists', async () => {
+  const w = await fixture();
+  try {
+    run(
+      w.db,
+      `INSERT INTO keys(id, wrapped_key, created_at, key_ref, version, kind, origin, material_present)
+      VALUES (4, 'unavailable', '2026-12-20T00:00:00Z', '44444444444444444444444444444444', 1, 'item', 'imported', 0)`,
+    );
+    const owner = expectPresent(new PhotosRepository(w.db).get('owner'));
+    new PhotosRepository(w.db).insert({
+      ...owner,
+      id: 'scoped-owner',
+      contentHash: 'f'.repeat(64),
+      derivativeKey: 'e'.repeat(64),
+      assetOwnerId: null,
+      keyId: 4,
+    });
+    run(w.db, "INSERT INTO retained_photo_keys(photo_id, key_id) VALUES ('scoped-owner', ?)", w.source.id);
+    const original = expectPresent(w.objects.find((object) => object.kind === 'original'));
+    const before = await readFile(w.blobs.migrationPath(original));
+    const plan = w.runtime.preflight(w.source.id);
+    assert.equal(plan.allowed, false);
+    assert.equal(plan.reason, 'unsupported-domain');
+    assert.equal(plan.token, null);
+    assert.deepEqual(await readFile(w.blobs.migrationPath(original)), before);
   } finally {
     await w.cleanup();
   }
