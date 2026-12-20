@@ -130,6 +130,32 @@ v1 contract and its product-role sync resolver remain unchanged; cloud-library
 sync uses a separate journal. Plaintext stays in memory or the encrypted catalog;
 no provider API receives plaintext photo data, metadata or keys.
 
+### Amendment: scoped metadata custody (#1130)
+
+Schema 17 carries item/space metadata as authenticated sealed documents and
+uses opaque references for item-owned originals. Its cloud projection carries
+stable key references and versions, not device-local key IDs, private metadata,
+or plaintext original hashes. Ordinary libraries retain schema 16 behavior.
+Older clients must refuse a schema-17 bundle rather than strip scoped records
+and publish an incomplete replacement.
+
+An item's placeholder, sealed document, key identity and opaque original claim
+form one conflict unit. Concurrent versions require an explicit local/cloud
+choice; merge must not splice a document from one copy with another copy's
+ciphertext or custody. Space documents also merge as indivisible units. Existing
+conditional publication, retention, exclusion and stale-review checks apply.
+
+Local and restored item originals retain distinct storage identities even when
+their plaintext matches an ordinary original or another item. Reconciliation
+can retain verified ciphertext without its scoped key. Only authenticated
+documents enter the process-local search projection after custody returns.
+Projection/recovery work participates in library cancellation and draining;
+the database, keys and library lock remain held until late filesystem work
+retires. Cancellation does not impose a fictitious filesystem deadline.
+
+This amendment implements ADR-0032 §2 within private library custody. It adds no
+sharing/pairing ceremony or shared-space provider namespace from #518.
+
 ## Validation and consequences
 
 ### Amendment: registration and unsettled uploads
