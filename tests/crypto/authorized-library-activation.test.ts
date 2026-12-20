@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { LibraryLockSlot } from '../../src/main/library/library-lock-slot.js';
 import { LibraryLockError, readLockHolder } from '../../src/main/library/library-lock.js';
 import { heldKeyAdmission } from '../../src/main/crypto/held-key-admission.js';
+import { recoverHeldKeyMigrations } from '../../src/main/crypto/held-key-startup.js';
 import { openHeldKeyLibrary } from '../../src/main/crypto/held-key-authorized-open.js';
 import { openLibraryDatabase } from '../../src/main/db/database.js';
 import { heldKeyWorld, expectPresent } from './held-key-test-world.js';
@@ -91,6 +92,49 @@ test('a second instance cannot inspect or recover a live migration journal; the 
     master.fill(0);
     await second.close(() => Promise.resolve());
     await first.close(() => Promise.resolve());
+    await w.close();
+  }
+});
+
+test('recovery stays fenced if private custody fails before the database opens', async () => {
+  const w = await heldKeyWorld();
+  const lock = new LibraryLockSlot(() => w.dir, 'recovery-owner');
+  const master = w.store.masterKeyBytes();
+  const safeStorage = {
+    isEncryptionAvailable: () => true,
+    encryptString: (text: string) => Buffer.from(text),
+    decryptString: (bytes: Buffer) => bytes.toString(),
+  };
+  try {
+    lock.claim();
+    openLibraryDatabase({ path: join(w.dir, 'library.db'), dbKey: expectPresent(w.store.resolver()(1)) }).close();
+    const id = randomUUID();
+    await w.journal.create(id);
+    await w.journal.save(
+      {
+        schema: 1,
+        id,
+        libraryId: 'library',
+        source: w.source,
+        target: { id: w.target.id, ...expectPresent(w.target.reference) },
+        object: expectPresent(w.objects[0]),
+        phase: 'copying',
+        sourceFingerprint: 'interrupted',
+        verification: null,
+      },
+      w.target,
+    );
+    const before = await readFile(join(w.journal.directory(id), 'journal.ovlk'));
+    const options = { dataDir: w.dir, libraryId: 'library', safeStorage };
+    await assert.rejects(recoverHeldKeyMigrations({ ...options, master: Buffer.alloc(32) }));
+    assert.throws(() => heldKeyAdmission.content(w.dir), /recovery/u);
+    assert.deepEqual(await readFile(join(w.journal.directory(id), 'journal.ovlk')), before);
+    await recoverHeldKeyMigrations({ ...options, master });
+    heldKeyAdmission.content(w.dir);
+  } finally {
+    master.fill(0);
+    heldKeyAdmission.recovery(w.dir, false);
+    await lock.close(() => Promise.resolve());
     await w.close();
   }
 });

@@ -9,13 +9,22 @@ import { openLibraryDatabase } from '../db/database.js';
 import { HeldKeyMigrationRepository } from '../db/held-key-migration-repository.js';
 import { BlobStore } from '../blobs/blob-store.js';
 
-/** Finish/roll back verified journal state before any ordinary service opens. */
-export async function recoverHeldKeyMigrations(options: {
+interface HeldKeyRecoveryOptions {
   readonly dataDir: string;
   readonly libraryId: string;
   readonly safeStorage: SafeStorageLike;
   readonly master?: Buffer;
-}): Promise<void> {
+}
+
+/** Fence every recovery failure, including directory/key-store IO before a
+ * private database exists. Only successful reconciliation releases content. */
+export async function recoverHeldKeyMigrations(options: HeldKeyRecoveryOptions): Promise<void> {
+  heldKeyAdmission.recovery(options.dataDir, true);
+  await reconcile(options);
+  heldKeyAdmission.recovery(options.dataDir, false);
+}
+
+async function reconcile(options: HeldKeyRecoveryOptions): Promise<void> {
   if (!existsSync(join(options.dataDir, 'key-migrations'))) return;
   const journals = new HeldKeyJournalStore(options.dataDir, options.libraryId);
   let pending = false;
@@ -23,10 +32,7 @@ export async function recoverHeldKeyMigrations(options: {
     pending = true;
     break;
   }
-  if (!pending) {
-    heldKeyAdmission.recovery(options.dataDir, false);
-    return;
-  }
+  if (!pending) return;
   const config = { dataDir: options.dataDir, safeStorage: options.safeStorage, recordMasterBackup: false };
   const store = options.master === undefined ? KeyStore.open(config) : KeyStore.openWithMaster(config, options.master);
   let db: ReturnType<typeof openLibraryDatabase> | undefined;
@@ -59,12 +65,11 @@ export async function recoverHeldKeyMigrations(options: {
         admit: () => undefined,
       }).recover(record);
     }
-    heldKeyAdmission.recovery(options.dataDir, false);
-  } catch (error) {
-    heldKeyAdmission.recovery(options.dataDir, true);
-    throw error;
   } finally {
-    db?.close();
-    store.close();
+    try {
+      db?.close();
+    } finally {
+      store.close();
+    }
   }
 }

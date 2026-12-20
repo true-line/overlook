@@ -1,4 +1,3 @@
-import { heldKeyAdmission } from './held-key-admission.js';
 import { recoverHeldKeyMigrations } from './held-key-startup.js';
 import type { SafeStorageLike } from './keystore.js';
 
@@ -15,13 +14,11 @@ export async function openHeldKeyLibrary(
   master?: Buffer,
 ): Promise<void> {
   options.claim();
-  heldKeyAdmission.recovery(options.dataDir, true);
   await recoverHeldKeyMigrations({
     dataDir: options.dataDir,
     libraryId: options.libraryId,
     safeStorage: options.safeStorage,
     ...(master === undefined ? {} : { master }),
   });
-  heldKeyAdmission.recovery(options.dataDir, false);
   await options.open(master);
 }
