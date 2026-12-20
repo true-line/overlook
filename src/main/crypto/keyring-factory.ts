@@ -8,6 +8,7 @@ import type BetterSqlite3 from 'better-sqlite3-multiple-ciphers';
 import { probeKeyAgainstStore, readKeyFile } from './keyring-probe.js';
 import { KeyringService } from './keyring-service.js';
 import { ScopedMetadataService } from './scoped-metadata-service.js';
+import { scopedRemovalNeedsLocalCopy } from './keyring-removal-custody.js';
 import { ScopedKeyringTasks } from './scoped-keyring-tasks.js';
 import type { KeyStore } from './keystore.js';
 import { pickKeyFileDestination, pickRecoveryKeyPath } from './recovery-key-picker.js';
@@ -120,6 +121,7 @@ export function createKeyringService(options: KeyringFactoryOptions): LibraryKey
             : composeStreams(restored.encryptedStream(ref, scope), createDecryptStream(resolveKey, { photoId: id }), () => undefined);
         },
       }),
+    removalNeedsLocalCopy: (keyId) => scopedRemovalNeedsLocalCopy(options.db, options.blobStore, restored, keyId),
     keyAvailabilityChanged: (keyId, present, signal) => {
       scopedRepository.dropKey(keyId);
       if (present)

@@ -1979,6 +1979,9 @@
   "keyring.remove.refused.database": {
     "defaultMessage": "KEY #1 also keys the database and cannot be removed."
   },
+  "keyring.remove.refused.local-copy": {
+    "defaultMessage": "Restore an original to this device before removing this key, so its key file can be verified when imported again."
+  },
   "keyring.remove.refused.missing": {
     "defaultMessage": "This key is no longer in the registry."
   },
@@ -3528,7 +3531,7 @@
     "defaultMessage": "Encryption keys"
   },
   "settings.keyring.usage": {
-    "defaultMessage": "{photos, plural, =0 {no photos} one {# photo} other {# photos}}{sidecars, plural, =0 {} one { · # sidecar} other { · # sidecars}}{metadata, plural, =0 {} one { · # metadata document} other { · # metadata documents}} · {bytes}"
+    "defaultMessage": "{objects, plural, =0 {nothing sealed} other {{photos, plural, =0 {no photos} one {# photo} other {# photos}}{sidecars, plural, =0 {} one { · # sidecar} other { · # sidecars}}{metadata, plural, =0 {} one { · # metadata document} other { · # metadata documents}}}} · {bytes}"
   },
   "settings.keys.copyFileName": {
     "defaultMessage": "recovery key filename"

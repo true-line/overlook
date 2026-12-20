@@ -73,7 +73,7 @@ test('held-key migration uses real IPC, survives reopening and permits separate 
     await page.getByTestId('keyring-migration-close').click();
     await expect(page.getByTestId('keyring-row-2')).toContainText('nothing sealed');
     const keys = await page.evaluate(() => (globalThis as unknown as { overlook: OverlookApi }).overlook.keyring.list());
-    expect(keys.keys.find((key) => key.id === 2)?.usage).toEqual({ photos: 0, sidecars: 0, bytes: 0 });
+    expect(keys.keys.find((key) => key.id === 2)?.usage).toEqual({ photos: 0, sidecars: 0, metadata: 0, bytes: 0 });
     // Removal is a separate Tier M ceremony; migration never removes the key.
     await page.getByTestId('keyring-remove-2').click();
     await expect(page.getByRole('button', { name: 'Remove key', exact: true })).toBeEnabled();

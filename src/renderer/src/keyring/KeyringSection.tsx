@@ -39,7 +39,7 @@ const messages = defineMessages({
   usage: {
     id: 'settings.keyring.usage',
     defaultMessage:
-      '{photos, plural, =0 {no photos} one {# photo} other {# photos}}{sidecars, plural, =0 {} one { · # sidecar} other { · # sidecars}}{metadata, plural, =0 {} one { · # metadata document} other { · # metadata documents}} · {bytes}',
+      '{objects, plural, =0 {nothing sealed} other {{photos, plural, =0 {no photos} one {# photo} other {# photos}}{sidecars, plural, =0 {} one { · # sidecar} other { · # sidecars}}{metadata, plural, =0 {} one { · # metadata document} other { · # metadata documents}}}} · {bytes}',
   },
   empty: { id: 'settings.keyring.empty', defaultMessage: 'The keyring is unavailable until the library opens.' },
 });
@@ -108,6 +108,7 @@ export function KeyringSection(): ReactElement {
                     fingerprint: key.fingerprint ?? intl.formatMessage(messages.noFingerprint),
                     usage: intl.formatMessage(messages.usage, {
                       photos: key.usage.photos,
+                      objects: key.usage.photos + key.usage.sidecars + key.usage.metadata,
                       sidecars: key.usage.sidecars,
                       metadata: key.usage.metadata,
                       bytes: formatBytes(key.usage.bytes),

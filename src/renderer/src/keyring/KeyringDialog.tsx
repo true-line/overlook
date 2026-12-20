@@ -74,6 +74,10 @@ const messages = defineMessages({
   removeRefusedDatabase: { id: 'keyring.remove.refused.database', defaultMessage: 'KEY #1 also keys the database and cannot be removed.' },
   removeRefusedWrite: { id: 'keyring.remove.refused.write', defaultMessage: 'The write key seals new imports and cannot be removed.' },
   removeRefusedAbsent: { id: 'keyring.remove.refused.absent', defaultMessage: 'This key is not on this device.' },
+  removeRefusedLocalCopy: {
+    id: 'keyring.remove.refused.local-copy',
+    defaultMessage: 'Restore an original to this device before removing this key, so its key file can be verified when imported again.',
+  },
   removeRefusedMissing: { id: 'keyring.remove.refused.missing', defaultMessage: 'This key is no longer in the registry.' },
   photos: { id: 'keyring.remove.count.photos', defaultMessage: 'Photos' },
   sidecars: { id: 'keyring.remove.count.sidecars', defaultMessage: 'Sidecars' },
@@ -261,6 +265,7 @@ export function KeyringDialog({ mode, entry, onClose }: KeyringDialogProps): Rea
             'write-key': messages.removeRefusedWrite,
             'not-present': messages.removeRefusedAbsent,
             'not-found': messages.removeRefusedMissing,
+            'local-copy-required': messages.removeRefusedLocalCopy,
           }[preflight.reason ?? 'not-found'],
         );
 

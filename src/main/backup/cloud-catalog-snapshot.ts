@@ -29,15 +29,17 @@ export function snapshotCloudCatalog(db: BetterSqlite3.Database, libraryId: stri
       ...(scoped.length === 0
         ? {}
         : {
-            scopedMetadata: scoped.map((entry) => ({
-              kind: entry.kind,
-              objectId: entry.objectId,
-              keyId: entry.keyId,
-              blobRef: entry.blobRef,
-              spaceId: entry.spaceId,
-              sealedMetadata: entry.sealed.toString('base64'),
-              ciphertext: null,
-            })),
+            scopedMetadata: scoped
+              .filter((entry) => entry.kind === 'space' || ids.has(entry.objectId))
+              .map((entry) => ({
+                kind: entry.kind,
+                objectId: entry.objectId,
+                keyId: entry.keyId,
+                blobRef: entry.blobRef,
+                spaceId: entry.spaceId,
+                sealedMetadata: entry.sealed.toString('base64'),
+                ciphertext: null,
+              })),
           }),
       libraryId,
       generatedAt: new Date().toISOString(),

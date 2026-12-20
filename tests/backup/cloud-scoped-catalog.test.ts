@@ -8,6 +8,7 @@ import { cloudCatalogSchema, materializeCloudCatalog, projectCloudCatalog } from
 import { cloudLocalIdentity } from '../../src/main/backup/cloud-local-bindings.js';
 import { mergeCloudValues } from '../../src/shared/backup/cloud-sync-merge.js';
 import type { CloudBundle } from '../../src/main/backup/cloud-sync-format.js';
+import { run } from '../../src/main/db/sql.js';
 import { ID, now } from './cloud-catalog-fixture.js';
 
 function required<T>(value: T | undefined): T {
@@ -125,3 +126,19 @@ test('concurrent scoped item edits choose a complete family and space documents 
   const spaceCloud = snapshotCloudCatalog(w.db, ID);
   assert.equal(mergeCloudValues(cloud, spaceLocal, spaceCloud).unresolved.length, 1);
 });
+
+for (const status of ['local', 'synced'] as const) {
+  test(`scoped cloud Trash inventory retains only recoverable items (${status})`, async (t) => {
+    const w = await scopedWorld(ID);
+    t.after(w.close);
+    run(w.db, "UPDATE sync_ledger SET status = ? WHERE photo_id = 'item'", status);
+    run(w.db, "UPDATE photos SET deleted_at = '2026-12-20T00:00:00Z' WHERE id = 'item'");
+    const value = snapshotCloudCatalog(w.db, ID);
+    const catalog = cloudCatalogSchema.parse(value);
+    assert.equal(catalog.photos.length, status === 'synced' ? 1 : 0);
+    assert.equal(catalog.scopedMetadata?.filter((row) => row.kind === 'item').length, catalog.photos.length);
+    assert.equal(catalog.scopedMetadata?.filter((row) => row.kind === 'space').length, 1);
+    assert.deepEqual(mergeCloudValues(value, value, value).unresolved, []);
+    assert.ok(w.metadata.get('item', 'item'), 'snapshot preserves local Trash custody');
+  });
+}

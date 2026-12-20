@@ -665,6 +665,10 @@
           ]
         },
         {
+          "type": "storybook",
+          "path": "src/renderer/src/keyring/KeyringSection.stories.tsx"
+        },
+        {
           "type": "manual",
           "reason": "Follow docs/acceptance/Acceptance-Test-Keyring.md for packaged Settings/grid/media behavior with a main-created scoped fixture. Production-factory, two-device and active-IO tests prove main-process custody; sharing/pairing UI remains #518 and no signed or live-provider pass is claimed."
         }

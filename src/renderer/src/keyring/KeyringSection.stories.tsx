@@ -72,7 +72,7 @@ const KEYS: readonly KeyringEntry[] = [
   },
 ];
 
-function installStub(): void {
+function installStub(localCopyRequired = false): void {
   const keyring: OverlookApi['keyring'] = {
     list: () => Promise.resolve({ keys: KEYS }),
     export: () => Promise.resolve({ path: '/Users/ansel/Desktop/overlook-key-a1b2c3d4-v1.key' }),
@@ -82,17 +82,19 @@ function installStub(): void {
       const entry = KEYS.find((key) => key.id === id) ?? null;
       const usage = entry?.usage ?? { photos: 0, sidecars: 0, metadata: 0, bytes: 0 };
       return Promise.resolve({
-        allowed: entry !== null && entry.present && !entry.databaseKey && !entry.active,
+        allowed: entry !== null && entry.present && !entry.databaseKey && !entry.active && !localCopyRequired,
         reason:
-          entry === null
-            ? 'not-found'
-            : entry.databaseKey
-              ? 'database-key'
-              : entry.active
-                ? 'write-key'
-                : entry.present
-                  ? null
-                  : 'not-present',
+          localCopyRequired && id === 2
+            ? 'local-copy-required'
+            : entry === null
+              ? 'not-found'
+              : entry.databaseKey
+                ? 'database-key'
+                : entry.active
+                  ? 'write-key'
+                  : entry.present
+                    ? null
+                    : 'not-present',
         tier: usage.photos + usage.sidecars + usage.metadata > 0 ? 'irreversible' : 'structural',
         usage,
         entry,
@@ -108,8 +110,8 @@ const meta: Meta<typeof KeyringSection> = {
   title: 'App/KeyringSection',
   component: KeyringSection,
   decorators: [
-    (Story) => {
-      installStub();
+    (Story, context) => {
+      installStub(context.id.endsWith('--original-key-needs-local-copy'));
       return (
         <div style={{ width: 640 }}>
           <Story />
@@ -129,6 +131,7 @@ export const Registry: Story = {
       await expect(canvas.getByTestId('keyring-row-4')).toBeVisible();
     });
     await expect(canvas.getByTestId('keyring-row-1')).toHaveTextContent('Database');
+    await expect(canvas.getByTestId('keyring-row-1')).toHaveTextContent('nothing sealed');
     await expect(canvas.getByTestId('keyring-row-3')).toHaveTextContent('Write key');
     await expect(canvas.getByTestId('keyring-row-4')).toHaveTextContent('Not on this device');
     await expect(canvas.getByTestId('keyring-row-4')).toHaveTextContent('Studio laptop');
@@ -178,5 +181,22 @@ export const ImportCeremony: Story = {
     await waitFor(async () => {
       await expect(body.getByTestId('keyring-done')).toHaveTextContent('KEY #4 imported · 3 items unlocked');
     });
+  },
+};
+
+export const OriginalKeyNeedsLocalCopy: Story = {
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const body = within(canvasElement.ownerDocument.body);
+    await waitFor(async () => {
+      await expect(canvas.getByTestId('keyring-remove-2')).toBeEnabled();
+    });
+    await userEvent.click(canvas.getByTestId('keyring-remove-2'));
+    await waitFor(async () => {
+      await expect(
+        body.getByText('Restore an original to this device before removing this key, so its key file can be verified when imported again.'),
+      ).toBeVisible();
+    });
+    await expect(body.getByRole('button', { name: destructiveActions.removeEncryptionKey.label })).toBeDisabled();
   },
 };

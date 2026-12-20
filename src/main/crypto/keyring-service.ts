@@ -17,7 +17,7 @@ import { keyFileName } from '../../shared/keyring/types.js';
 export const DATABASE_KEY_ID = 1;
 
 export type KeyringImportReason = 'invalid' | 'wrong-password' | 'matches-nothing' | 'no-matching-object' | 'mismatch';
-export type KeyringRemoveReason = 'not-found' | 'not-present' | 'database-key' | 'write-key';
+export type KeyringRemoveReason = 'not-found' | 'not-present' | 'database-key' | 'write-key' | 'local-copy-required';
 
 export interface KeyringEntry extends KeyringRow {
   readonly databaseKey: boolean;
@@ -65,6 +65,7 @@ export interface KeyringDeps {
   readonly probe: (keyId: number, key: Buffer, signal?: AbortSignal) => Promise<boolean>;
   /** Rows whose custody just changed: caches drop, the renderer refetches. */
   readonly custodyChanged: (photoIds: readonly string[]) => void;
+  readonly removalNeedsLocalCopy?: (keyId: number) => boolean;
   readonly keyAvailabilityChanged?: (keyId: number, present: boolean, signal?: AbortSignal) => void | Promise<void>;
   readonly perform?: <T>(work: (signal: AbortSignal) => Promise<T>) => Promise<T>;
   readonly close?: () => Promise<void>;
@@ -173,7 +174,9 @@ export class KeyringService {
         ? 'database-key'
         : row.active
           ? 'write-key'
-          : null;
+          : this.deps.removalNeedsLocalCopy?.(id) === true
+            ? 'local-copy-required'
+            : null;
     return { allowed: reason === null, reason, tier, usage: entry.usage, entry };
   }
 

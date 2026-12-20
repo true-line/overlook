@@ -666,6 +666,7 @@ export const en = {
   "keyring.remove.failed": "Removal failed — the key is still on this device.",
   "keyring.remove.refused.absent": "This key is not on this device.",
   "keyring.remove.refused.database": "KEY #1 also keys the database and cannot be removed.",
+  "keyring.remove.refused.local-copy": "Restore an original to this device before removing this key, so its key file can be verified when imported again.",
   "keyring.remove.refused.missing": "This key is no longer in the registry.",
   "keyring.remove.refused.write": "The write key seals new imports and cannot be removed.",
   "keyring.remove.title": "Remove KEY #{id}?",
@@ -1182,7 +1183,7 @@ export const en = {
   "settings.keyring.noFingerprint": "—",
   "settings.keyring.remove": "Remove…",
   "settings.keyring.title": "Encryption keys",
-  "settings.keyring.usage": "{photos, plural, =0 {no photos} one {# photo} other {# photos}}{sidecars, plural, =0 {} one { · # sidecar} other { · # sidecars}}{metadata, plural, =0 {} one { · # metadata document} other { · # metadata documents}} · {bytes}",
+  "settings.keyring.usage": "{objects, plural, =0 {nothing sealed} other {{photos, plural, =0 {no photos} one {# photo} other {# photos}}{sidecars, plural, =0 {} one { · # sidecar} other { · # sidecars}}{metadata, plural, =0 {} one { · # metadata document} other { · # metadata documents}}}} · {bytes}",
   "settings.keys.copyFileName": "recovery key filename",
   "settings.keys.copyFingerprint": "library key fingerprint",
   "settings.keys.macMasterBackup": "This Mac keeps a login-keychain copy of the master key. Without that copy and the exported recovery key, the library cannot be decrypted.",
@@ -1651,7 +1652,7 @@ interface InterpolatedMessageArguments {
   "settings.general.trashRetention.days": { "days": MessageValue };
   "settings.keyring.keyName": { "id": MessageValue };
   "settings.keyring.meta": { "fingerprint": MessageValue; "usage": MessageValue };
-  "settings.keyring.usage": { "bytes": MessageValue; "metadata": number; "photos": number; "sidecars": number };
+  "settings.keyring.usage": { "bytes": MessageValue; "metadata": number; "objects": number; "photos": number; "sidecars": number };
   "settings.provider.capacityBar": { "name": MessageValue };
   "settings.provider.capacityDetail": { "total": MessageValue; "used": MessageValue };
   "settings.provider.capacityRoute": { "name": MessageValue };

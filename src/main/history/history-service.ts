@@ -152,10 +152,28 @@ export class HistoryService {
 
     if (capability.reason !== 'ready') return { applied: false, direction, capability };
 
-    const result = this.commands.transaction(() => {
-      this.applyLibraryChange(record, direction);
+    const complete = (): HistoryExecutionResult => {
+      if (this.commands.top(direction)?.recordId !== record.recordId) throw new Error('history changed before publication');
       return this.complete(record, direction, requestId, capability, now, direction === 'undo' ? 'command.undone' : 'command.redone');
-    });
+    };
+    let result: HistoryExecutionResult;
+    if (record.inverse.kind === 'favorite' || record.inverse.kind === 'favorites') {
+      const changes =
+        record.inverse.kind === 'favorite'
+          ? [{ photoId: record.inverse.photoId, favorite: direction === 'undo' ? record.inverse.before : record.inverse.after }]
+          : record.inverse.changes.map(({ photoId, before, after }) => ({ photoId, favorite: direction === 'undo' ? before : after }));
+      let committed: HistoryExecutionResult | undefined;
+      await this.library.setFavorites(changes, () => {
+        committed = complete();
+      });
+      if (committed === undefined) throw new Error('favorite history publication did not complete');
+      result = committed;
+    } else {
+      result = this.commands.transaction(() => {
+        this.applyLibraryChange(record, direction);
+        return complete();
+      });
+    }
     // Every committed Undo/Redo mutates manifest-backed state (`trash` both
     // 'live' and 'trashed', `favorite`, `favorites`, `album-membership`,
     // `album-order`, `board-layout`, plus the appended activity event).
@@ -196,20 +214,9 @@ export class HistoryService {
 
   private applyLibraryChange(record: CommandRecord, direction: 'undo' | 'redo'): void {
     switch (record.inverse.kind) {
-      case 'favorite': {
-        const target = direction === 'undo' ? record.inverse.before : record.inverse.after;
-        this.library.setFavorite(record.inverse.photoId, target);
-        break;
-      }
-      case 'favorites': {
-        this.library.setFavorites(
-          record.inverse.changes.map(({ photoId, before, after }) => ({
-            photoId,
-            favorite: direction === 'undo' ? before : after,
-          })),
-        );
-        break;
-      }
+      case 'favorite':
+      case 'favorites':
+        throw new Error('Favorite history requires presealed publication');
       case 'album-membership': {
         const target = direction === 'undo' ? record.inverse.before : record.inverse.after;
         if (target === 'present') this.library.addToAlbum(record.inverse.albumId, record.inverse.photoIds);

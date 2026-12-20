@@ -99,8 +99,10 @@ ceremonies remain the UI for import and removal.
    taking custody. Report only objects that actually unlock; impostor material
    is refused. Closing during a stalled import aborts/drains it without late
    projection writes or notifications.
-4. Edit title, description and tags through the normal library metadata API,
-   mixing ordinary and scoped items. **Expected:** one atomic publication;
+4. Edit title, description, tags and Favorite through the normal library metadata API,
+   mixing ordinary and scoped items. Favorite Undo/Redo commits sealed state and
+   history together; missing custody refuses history execution, and failed history
+   publication or stale preparation rolls back the whole batch. **Expected:** one atomic publication;
    concurrent metadata changes or cancellation leave no partial batch. A received
    document gets fresh local scoped write custody rather than nonce authority
    over a received key. Original ciphertext/key identity and backup exclusion
@@ -112,15 +114,24 @@ ceremonies remain the UI for import and removal.
    synchronize despite different numeric handles. Concurrent edits require a
    complete local/cloud choice for the item (or space), never a field-spliced
    sealed document. Original ciphertext stays byte-for-byte unchanged. Legacy
-   adoption keeps local scoped records and validates schema-17 originals by their
+   comparison omits never-backed-up Trash items while retaining recoverable Trash
+   and space documents. Legacy adoption keeps local scoped records and validates schema-17 originals by their
    ciphertext claims/header references, including with a locally removed item key.
 6. Remove a key locally, then synchronize against an older wrapped-key set.
    **Expected:** local removal survives sync and restart. Fresh recovery without
    the scoped key completes with locked records and retained encrypted originals;
    explicit key import authenticates/materializes them. Locked staged rows are
    not reported lost by consistency repair. Scoped placeholder defaults must
-   round-trip through recovery without weakening catalog verification.
-7. Stall cloud original input after a partial destination write, then cancel,
+   round-trip through recovery without weakening catalog verification. If both
+   original and metadata keys are present, recovery authenticates the original
+   under its bound key and compares its plaintext hash/size with the sealed item
+   before activation; a mismatch refuses activation.
+7. Offload an item after its document moves to a different key. **Expected:**
+   removing its original key is refused while no local original/staged proof
+   remains; restore an original first. The offloaded ledger state takes precedence
+   over an extra file awaiting unlink. A retained staged original permits removal
+   and validates explicit reimport; no unbound provider read is attempted.
+8. Stall cloud original input after a partial destination write, then cancel,
    remove the key, or corrupt the remaining ciphertext. **Expected:** cancellation
    drains/removes the partial file without a catalog row; revocation retains a
    locked encrypted object; corruption refuses publication. A stalled restore
@@ -146,7 +157,8 @@ Automated main-process evidence: `tests/blobs/scoped-library-storage.test.ts`,
 `tests/backup/cloud-legacy-catalog.test.ts`,
 `tests/backup/cloud-legacy-scoped.test.ts` and
 `tests/blobs/scoped-original-store.test.ts`. Existing keyring E2E/Storybook cover
-its established UI. These synthetic tests do not claim a signed packaged-device
+its established UI; `KeyringSection › OriginalKeyNeedsLocalCopy` checks the
+removal refusal and disabled confirmation. These synthetic tests do not claim a signed packaged-device
 or live-provider manual pass; verify Settings/grid/media behavior on that build.
 
 ## Locked backup work (#1134)

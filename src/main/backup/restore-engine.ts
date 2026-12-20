@@ -12,6 +12,7 @@ import { createHash } from 'node:crypto';
 
 import { BlobStore, BlobStoreError } from '../blobs/blob-store.js';
 import { ScopedOriginalStore } from '../blobs/scoped-original-store.js';
+import { verifyRestoredScopedCustody } from './restore-scoped-custody.js';
 import { restoreBlobs } from './restore-originals.js';
 import { ProtectedBlobStore, ProtectedBlobStoreError } from '../blobs/protected-blob-store.js';
 import { KeyStore, type SafeStorageLike } from '../crypto/keystore.js';
@@ -425,7 +426,7 @@ export class RestoreEngine {
     try {
       await this.restoreThumbnails(paths, store, recoveredKeys, discovery, candidate, checkpoint, missing, request.signal);
       this.emit('rebuilding', 0, restoreCandidate.manifest.photos.length, null);
-      await this.rebuildCatalog(paths, store, protectedStore, recoveredKeys, discovery, restoreCandidate, missing);
+      await this.rebuildCatalog(paths, store, protectedStore, recoveredKeys, discovery, restoreCandidate, missing, request.signal);
     } finally {
       recoveredKeys.close();
     }
@@ -717,6 +718,7 @@ export class RestoreEngine {
     discovery: RestoreDiscovery,
     candidate: RestoreCandidate,
     missing: MissingObjects,
+    signal?: AbortSignal,
   ): Promise<void> {
     const dbKey = discovery.resolveKey(1);
     if (dbKey === undefined) throw new RestoreError('wrong-key', 'recovery bootstrap does not contain database key #1');
@@ -795,15 +797,14 @@ export class RestoreEngine {
         blobPhotos(candidate.manifest.photos).filter((photo) => !scopedIds.has(photo.id)),
         skip,
       );
-      if (candidate.manifest.schema === 17) {
-        const scopedStore = new ScopedOriginalStore(paths.stagingDir);
-        for (const entry of candidate.manifest.scopedMetadata) {
-          if (entry.kind !== 'item' || entry.ciphertext === null || skip.has(entry.objectId)) continue;
-          if (entry.blobRef === null || !(await scopedStore.verify(entry.blobRef, entry.ciphertext))) {
-            throw new RestoreError('corrupt', 'final scoped ciphertext verification failed');
-          }
-        }
-      }
+      if (candidate.manifest.schema === 17)
+        await verifyRestoredScopedCustody(
+          new ScopedOriginalStore(paths.stagingDir),
+          discovery.resolveKey,
+          candidate.manifest,
+          skip,
+          signal,
+        );
       await custody.verifyRestoredCompanions(store, discovery.resolveKey, candidate.manifest, missingPaths);
       if (candidate.manifest.schema !== 2) {
         const protectedRepo = new ProtectedRecoveryRepository(db);

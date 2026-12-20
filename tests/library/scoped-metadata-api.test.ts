@@ -16,6 +16,9 @@ import { PhotoMetadataRepository } from '../../src/main/db/photo-metadata-reposi
 import { ScopedMetadataRepository } from '../../src/main/db/scoped-metadata-repository.js';
 import { queryGet, run } from '../../src/main/db/sql.js';
 import { openLibraryBlobStore } from '../../src/main/library/library-blob-store.js';
+import { createActivityFacade } from '../../src/main/activity/activity-publication.js';
+import { HistoryService } from '../../src/main/history/history-service.js';
+import { toggleFavoriteWithActivity, toggleFavoritesWithActivity } from '../../src/main/library/favorite-mutation-handler.js';
 import { LibraryService } from '../../src/main/library/library-service.js';
 
 function required<T>(value: T | undefined): T {
@@ -230,5 +233,121 @@ for (const phase of ['ordinary', 'scoped', 'cancel'] as const) {
     assert.equal(w.photos.get('scoped')?.title, phase === 'scoped' ? 'newer scoped' : 'before');
     if (phase !== 'scoped') assert.deepEqual(w.metadata.get('item', 'scoped')?.sealed, before);
     assert.deepEqual(w.events, []);
+  });
+}
+
+test('scoped Favorite and mixed bulk Undo/Redo publish sealed state and history atomically', async (t) => {
+  const w = await world();
+  t.after(w.close);
+  const activity = createActivityFacade(w.db, () => undefined);
+  const history = new HistoryService(w.db, w.library);
+  assert.equal(
+    (
+      await toggleFavoriteWithActivity(
+        () => w.library,
+        () => activity,
+        'scoped',
+      )
+    ).favorite,
+    true,
+  );
+  assert.equal(w.library.favoriteState('scoped'), true);
+  assert.equal((await history.undo('single-undo')).applied, true);
+  assert.equal(w.library.favoriteState('scoped'), false);
+  assert.equal((await history.redo('single-redo')).applied, true);
+  const bulk = await toggleFavoritesWithActivity(
+    () => w.library,
+    () => activity,
+    ['scoped', 'ordinary', 'missing', 'scoped'],
+  );
+  assert.equal(bulk.updated, 2);
+  assert.equal(bulk.missing, 1);
+  assert.equal(w.library.favoriteState('scoped'), false);
+  assert.equal(w.library.favoriteState('ordinary'), true);
+  assert.equal((await history.undo('bulk-undo')).applied, true);
+  assert.equal(w.library.favoriteState('scoped'), true);
+  assert.equal(w.library.favoriteState('ordinary'), false);
+  assert.equal((await history.redo('bulk-redo')).applied, true);
+  assert.equal(w.library.favoriteState('scoped'), false);
+  assert.equal(w.library.favoriteState('ordinary'), true);
+  assert.equal(queryGet<{ favorite: number }>(w.db, "SELECT favorite FROM main.photos WHERE id = 'scoped'")?.favorite, 0);
+  assert.equal(queryGet<{ coverage: string }>(w.db, "SELECT coverage FROM sync_ledger WHERE photo_id = 'scoped'")?.coverage, 'excluded');
+  w.keys.removeKey(required(w.metadata.get('item', 'scoped')).keyId);
+  w.keyring.reconcile();
+  assert.equal(w.library.favoriteState('scoped'), undefined);
+  assert.equal((await history.undo('locked-undo')).applied, false);
+  assert.equal((await w.library.toggleFavorites(['scoped', 'ordinary'])).missing, 1);
+});
+
+test('failed Favorite history publication rolls back ordinary and sealed writes without notifications', async (t) => {
+  const w = await world();
+  t.after(w.close);
+  const activity = createActivityFacade(w.db, () => undefined);
+  const before = required(w.metadata.get('item', 'scoped')).sealed;
+  run(
+    w.db,
+    "CREATE TEMP TRIGGER reject_favorite_activity BEFORE INSERT ON activity_events BEGIN SELECT RAISE(ABORT, 'history rejected'); END",
+  );
+  await assert.rejects(
+    toggleFavoritesWithActivity(
+      () => w.library,
+      () => activity,
+      ['ordinary', 'scoped'],
+    ),
+    /history rejected/u,
+  );
+  assert.equal(w.library.favoriteState('ordinary'), false);
+  assert.equal(w.library.favoriteState('scoped'), false);
+  assert.deepEqual(w.metadata.get('item', 'scoped')?.sealed, before);
+  assert.deepEqual(w.events, []);
+  assert.equal(activity.page(10).events.length, 0);
+});
+
+for (const phase of ['ordinary', 'scoped', 'key-removal', 'close'] as const) {
+  test(`Favorite preparation rejects ${phase} races without partial history`, async (t) => {
+    const w = await world(),
+      entered = deferred(),
+      release = deferred();
+    t.after(async () => {
+      release.resolve();
+      await w.close();
+    });
+    const activity = createActivityFacade(w.db, () => undefined);
+    // eslint-disable-next-line @typescript-eslint/unbound-method -- Original is rebound with apply(this, args).
+    const prepare = ScopedMetadataService.prototype.preparePut;
+    let first = true;
+    t.mock.method(
+      ScopedMetadataService.prototype,
+      'preparePut',
+      async function (this: ScopedMetadataService, ...args: Parameters<ScopedMetadataService['preparePut']>) {
+        const publish = await prepare.apply(this, args);
+        if (first) {
+          first = false;
+          entered.resolve();
+          await release.promise;
+        }
+        return publish;
+      },
+    );
+    const pending = toggleFavoritesWithActivity(
+      () => w.library,
+      () => activity,
+      ['ordinary', 'scoped'],
+    );
+    void pending.catch(() => undefined);
+    await entered.promise;
+    let closing: Promise<void> | undefined;
+    if (phase === 'ordinary') w.photos.toggleFavorite('ordinary');
+    else if (phase === 'scoped') await w.library.updateMetadata({ photoIds: ['scoped'], title: 'newer edit' });
+    else if (phase === 'key-removal') {
+      w.keys.removeKey(required(w.metadata.get('item', 'scoped')).keyId);
+      w.keyring.reconcile();
+    } else closing = w.keyring.close();
+    release.resolve();
+    await assert.rejects(pending, phase === 'close' ? /abort/iu : /changed/iu);
+    await closing;
+    assert.equal(w.library.favoriteState('ordinary'), phase === 'ordinary');
+    assert.equal(w.library.favoriteState('scoped'), phase === 'key-removal' ? undefined : false);
+    assert.equal(activity.page(10).events.length, 0);
   });
 }

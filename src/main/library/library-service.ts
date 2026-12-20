@@ -6,6 +6,7 @@ import { deleteFolder, moveCollection, setAlbumTags, setCollectionVisibility, ty
 import { facetValues, type FacetValue } from '../db/smart-album-queries.js';
 import { createSmartAlbum, duplicateSmartAlbum, setSmartAlbumPredicate } from '../db/smart-album-repository.js';
 import { PhotoMetadataRepository, type PhotoMetadataMutationResult, type PhotoMetadataPlan } from '../db/photo-metadata-repository.js';
+import { LibraryFavorites, type FavoriteResult, type FavoritesResult } from './library-favorites.js';
 import { HistoryLibraryRepository } from '../history/history-library-repository.js';
 import { deleteBoard, getBoard, listBoards, saveBoard } from '../db/board-repository.js';
 import type {
@@ -42,6 +43,7 @@ export interface LibraryEvents {
 export class LibraryService {
   private readonly repo: PhotosRepository;
   private readonly historyRepo: HistoryLibraryRepository;
+  private readonly favorites: LibraryFavorites;
   private readonly metadataRepo: PhotoMetadataRepository;
   private readonly semanticSearch: SemanticSearch;
 
@@ -55,6 +57,15 @@ export class LibraryService {
     this.db = db;
     this.repo = new PhotosRepository(db);
     this.historyRepo = new HistoryLibraryRepository(db);
+    this.favorites = new LibraryFavorites(
+      db,
+      this.repo,
+      (ids, pendingCount) => {
+        this.events.libraryChanged(ids, 'favorite');
+        this.events.pendingCountChanged(pendingCount);
+      },
+      scoped,
+    );
     this.metadataRepo = new PhotoMetadataRepository(db);
     this.semanticSearch = new SemanticSearch(db);
   }
@@ -176,47 +187,25 @@ export class LibraryService {
     return { repaired, pendingCount };
   }
 
-  toggleFavorite(photoId: string): { favorite: boolean; pendingCount: number } {
-    const favorite = this.repo.toggleFavorite(photoId);
-    const pendingCount = this.repo.pendingCount();
-    this.events.libraryChanged([photoId], 'favorite');
-    this.events.pendingCountChanged(pendingCount);
+  toggleFavorite(photoId: string, record?: (result: FavoriteResult) => void): Promise<FavoriteResult> {
+    return this.favorites.toggleFavorite(photoId, record);
+  }
+
+  toggleFavorites(photoIds: readonly string[], record?: (result: FavoritesResult) => void): Promise<FavoritesResult> {
+    return this.favorites.toggleFavorites(photoIds, record);
+  }
+
+  async setFavorite(photoId: string, favorite: boolean): Promise<FavoriteResult> {
+    const pendingCount = await this.favorites.set([{ photoId, favorite }]);
     return { favorite, pendingCount };
   }
 
-  toggleFavorites(photoIds: readonly string[]): {
-    updated: number;
-    missing: number;
-    pendingCount: number;
-    changes: readonly { readonly id: string; readonly favorite: boolean }[];
-  } {
-    const result = this.repo.toggleFavorites(photoIds);
-    const pendingCount = this.repo.pendingCount();
-    const changedIds = result.changed.map(({ id }) => id);
-    if (changedIds.length > 0) {
-      this.events.libraryChanged(changedIds, 'favorite');
-      this.events.pendingCountChanged(pendingCount);
-    }
-    return { updated: result.changed.length, missing: result.missing.length, pendingCount, changes: result.changed };
-  }
-
-  setFavorite(photoId: string, favorite: boolean): { favorite: boolean; pendingCount: number } {
-    const updated = this.historyRepo.setFavorite(photoId, favorite);
-    const pendingCount = this.repo.pendingCount();
-    this.events.libraryChanged([photoId], 'favorite');
-    this.events.pendingCountChanged(pendingCount);
-    return { favorite: updated, pendingCount };
-  }
-
-  setFavorites(changes: readonly { readonly photoId: string; readonly favorite: boolean }[]): void {
-    const changedIds = this.historyRepo.setFavorites(changes);
-    if (changedIds.length === 0) return;
-    this.events.libraryChanged(changedIds, 'favorite');
-    this.events.pendingCountChanged(this.repo.pendingCount());
+  async setFavorites(changes: readonly { readonly photoId: string; readonly favorite: boolean }[], record?: () => void): Promise<void> {
+    await this.favorites.set(changes, record);
   }
 
   favoriteState(photoId: string): boolean | undefined {
-    return this.historyRepo.favoriteState(photoId);
+    return this.favorites.state(photoId);
   }
 
   counts(recentSince: string): SourceCounts {
