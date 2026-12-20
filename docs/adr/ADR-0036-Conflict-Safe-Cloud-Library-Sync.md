@@ -139,6 +139,16 @@ or plaintext original hashes. Ordinary libraries retain schema 16 behavior.
 Older clients must refuse a schema-17 bundle rather than strip scoped records
 and publish an incomplete replacement.
 
+The original and its sealed metadata may retain different scoped key versions
+or locally minted writer identities. Editing received metadata uses fresh local
+scoped custody when its existing key is held/read-only; it never grants nonce
+allocation to received material or rewrites the original. The manifest binds
+both original and document identities to the same logical item. A projection
+requires all of the item's original, metadata and containing-space custody.
+Key removal drops dependent projections; synchronization must not silently
+reacquire material deliberately removed on this device. Explicit key import can
+restore that local custody.
+
 An item's placeholder, sealed document, key identity and opaque original claim
 form one conflict unit. Concurrent versions require an explicit local/cloud
 choice; merge must not splice a document from one copy with another copy's
