@@ -94,8 +94,15 @@ import type { HistogramService } from './library/histogram-service.js';
 import type { VariantService } from './library/variant-service.js';
 import { registerOriginalRecoveryHandlers } from './library/original-recovery-ipc.js';
 import type { OriginalRecoveryService } from './library/original-recovery-service.js';
+import type { LibraryParts } from './library/library-parts.js';
+import { HeldKeyRuntime } from './crypto/held-key-runtime.js';
+import { heldKeyAdmission } from './crypto/held-key-admission.js';
+import { registerHeldKeyHandlers } from './crypto/held-key-ipc.js';
 
 export interface AppServicesOptions {
+  readonly getHeldKeyParts: () => LibraryParts;
+  readonly quiesceForKeyMigration: () => Promise<void>;
+  readonly reopenAfterKeyMigration: (master: Buffer) => void;
   readonly getOriginalRecovery: () => OriginalRecoveryService;
   readonly dataDir: () => string;
   readonly libraryOpen: () => boolean;
@@ -228,7 +235,34 @@ async function pickDiagnosticsExport(options: AppServicesOptions): Promise<strin
   return result.canceled ? null : (result.filePath ?? null);
 }
 
-export function registerAppServices(options: AppServicesOptions): () => void {
+export function registerAppServices(input: AppServicesOptions): () => void {
+  const options = {
+    ...input,
+    requireContentAccess: () => {
+      input.requireContentAccess();
+      heldKeyAdmission.idle();
+    },
+  };
+  const heldKeys = new HeldKeyRuntime({
+    parts: input.getHeldKeyParts,
+    keyring: input.getKeyring,
+    dataDir: input.dataDir,
+    libraryId: input.activeLibraryId,
+    epoch: input.authorizationEpoch,
+    unlocked: () => ['unconfigured-unlocked', 'unlocked'].includes(input.lockState()),
+    safeStorage: input.safeStorage,
+    busy: input.providerBusy,
+    providerId: () => getSettingsStore().get().providerId,
+    quiesce: input.quiesceForKeyMigration,
+    reopen: input.reopenAfterKeyMigration,
+    workChanged: input.backup.workChanged,
+    changed: () => {
+      input.broadcast(events.libraryChanged.name, { photoIds: [], membership: 'library' });
+    },
+    progress: (state) => input.broadcast(events.heldKeyMigrationProgress.name, state),
+    audit: (line) => console.info(`[overlook] ${line}`),
+  });
+  registerHeldKeyHandlers(heldKeys, input.requireContentAccess);
   installLibraryMasterBackup(createLibraryMasterBackup({ platform: process.platform }));
   registerCustodyHandlers(() => readProbedLibraryCustody(options.libraryOpen(), options.dataDir(), options.safeStorage()));
   registerOriginalRecoveryHandlers(options.getOriginalRecovery, options.requireContentAccess, options.authorizationEpoch, async () => {

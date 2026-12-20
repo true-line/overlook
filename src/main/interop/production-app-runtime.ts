@@ -31,7 +31,7 @@ export interface ProductionInteropAppRuntime {
   runHeadless(): Promise<boolean>;
   startDesktop(): Promise<void>;
   lockDesktop(): Promise<void>;
-  unlockDesktop(): void;
+  unlockDesktop(this: void): void;
   closeDesktop(): Promise<void>;
 }
 

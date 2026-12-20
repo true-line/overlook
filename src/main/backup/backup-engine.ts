@@ -1,3 +1,4 @@
+import { ensureCurrentSidecar } from './current-sidecar-custody.js';
 import { collectCloudBackup, isCloudBackupConflict, type CloudBackupHooks } from './cloud-backup-hooks.js';
 import { publishLegacyManifest } from './legacy-manifest-publication.js';
 import { ManifestPublication, type ManifestPublicationJournal, type PendingManifestMutation } from './manifest-publication.js';
@@ -717,26 +718,21 @@ export class BackupEngine {
       // photo is not backed up while its companions are not.
       for (const sidecar of this.deps.sidecarsForPhoto?.(item.id) ?? []) {
         const sidecarRemote = sidecarPath(sidecarOwnerOf(sidecar), sidecar.contentHash);
-        const alreadyPresent = this.presenceFor().verified.has(sidecarRemote) || (await this.listedPaths('sidecars')).has(sidecarRemote);
+        const verifiedHere = this.presenceFor().verified.has(sidecarRemote);
         requireCustody();
-        if (!alreadyPresent) {
-          await this.uploadWithRetry(
-            sidecarRemote,
-            () => {
-              requireCustody();
-              return this.encryptedSidecar(sidecar);
-            },
+        if (!verifiedHere) {
+          await ensureCurrentSidecar({
+            provider: this.deps.provider,
+            path: sidecarRemote,
+            fileName: sidecar.fileName,
             signal,
-          );
-          requireCustody();
-          const localSidecar = await this.hashStream(this.encryptedSidecar(sidecar));
-          requireCustody();
-          const remoteSidecar = await this.deps.provider.verify(sidecarRemote, signal);
-          requireCustody();
-          if (remoteSidecar.sha256 !== localSidecar.sha256 || remoteSidecar.bytes !== localSidecar.bytes) {
-            this.deps.audit(`VERIFY-MISMATCH sidecar=${sidecarRemote}`);
-            throw new ProviderError(`verify mismatch for ${sidecar.fileName}`, 'corrupt');
-          }
+            admit: requireCustody,
+            stream: () => this.encryptedSidecar(sidecar),
+            hash: (source) => this.hashStream(source),
+            listed: async () => (await this.listedPaths('sidecars')).has(sidecarRemote),
+            upload: (open) => this.uploadWithRetry(sidecarRemote, open, signal),
+            audit: this.deps.audit,
+          });
           this.notePresent(sidecarRemote);
         }
       }

@@ -6,6 +6,8 @@ import { createAppLockFacade, type AppLockFacadeOptions } from './app-lock-facad
 import { OsCredentialAnchorStore } from './credential-anchor.js';
 import type { SafeStorageLike } from './keystore.js';
 import { UnlockThrottle } from './unlock-throttle.js';
+import { openHeldKeyLibrary } from './held-key-authorized-open.js';
+import { heldKeyAdmission } from './held-key-admission.js';
 import { events } from '../../shared/ipc/channels.js';
 import { createEmitter } from '../../shared/ipc/registry.js';
 import { registerAppLockHandlers } from '../ipc.js';
@@ -19,6 +21,7 @@ import { registerInspectorWindowHandlers } from '../inspector-window-runtime.js'
 import { LibraryLockError } from '../library/library-lock.js';
 
 export interface AppLockRuntimeOptions {
+  readonly library?: { readonly id: string; readonly claim: () => void };
   readonly dataDir: string;
   readonly safeStorage: SafeStorageLike;
   readonly openAuthorized: (masterKey?: Buffer) => void | Promise<void>;
@@ -41,7 +44,20 @@ export function createAppLockRuntime(options: AppLockRuntimeOptions): AppLockCon
     credentials,
     touchId: new TouchIdService(options.dataDir, touchIdAdapter, credentials),
     throttle: new UnlockThrottle({ dataDir: options.dataDir, safeStorage: options.safeStorage }),
-    openAuthorized: options.openAuthorized,
+    openAuthorized: async (master) => {
+      if (options.library === undefined) await options.openAuthorized(master);
+      else
+        await openHeldKeyLibrary(
+          {
+            dataDir: options.dataDir,
+            libraryId: options.library.id,
+            safeStorage: options.safeStorage,
+            claim: options.library.claim,
+            open: options.openAuthorized,
+          },
+          master,
+        );
+    },
     closeAuthorized: options.closeAuthorized,
     failClosed: options.failClosed,
     classifyOpenError: (error) => (error instanceof LibraryLockError ? 'library-in-use' : undefined),
@@ -54,7 +70,10 @@ export interface AppLockIpcOptions extends AppLockFacadeOptions {
 }
 
 export function registerAppLockIpc(options: AppLockIpcOptions): () => void {
-  setContentAdmissionGate(() => options.controller.requireContentAccess());
+  setContentAdmissionGate(() => {
+    options.controller.requireContentAccess();
+    heldKeyAdmission.idle();
+  });
   registerAppLockHandlers(() => createAppLockFacade(options));
   registerInspectorWindowHandlers(() => options.controller.requireContentAccess());
   const emit = createEmitter(events.appLockStateChanged, (name, payload) => options.send(name, payload));

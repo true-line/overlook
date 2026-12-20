@@ -1,3 +1,4 @@
+import { RETAINED_BACKUP_DEBT_SQL } from './backup-replacement-debt.js';
 import type BetterSqlite3 from 'better-sqlite3-multiple-ciphers';
 
 import type { BackupManifestSnapshot, BackupManifestSnapshotV15, RestorableBackupManifest } from '../backup/backup-manifest.js';
@@ -39,7 +40,7 @@ export function keyringSnapshot(db: BetterSqlite3.Database): readonly BackupMani
 
 export function manifestSnapshot(db: BetterSqlite3.Database, toRecord: (row: PhotoRow) => PhotoRecord): ManifestSnapshotWithKeyring {
   return db.transaction(() => {
-    const recoverable = `(p.deleted_at IS NULL OR (p.deleted_at IS NOT NULL AND l.status IN ('synced', 'offloaded')))`;
+    const recoverable = `(p.deleted_at IS NULL OR l.status IN ('synced', 'offloaded') OR ${RETAINED_BACKUP_DEBT_SQL})`;
     const photos = queryAll<PhotoRow>(db, `${select('date')} WHERE ${recoverable} ORDER BY p.imported_at, p.id`).map(
       (row): BackupManifestPhotoV14 => {
         const {

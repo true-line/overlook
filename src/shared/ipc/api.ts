@@ -303,6 +303,15 @@ export interface OverlookApi {
     readonly import: (request: Req<typeof channels.keysImport>) => Promise<Res<typeof channels.keysImport>>;
   };
   /** The keyring registry (#517, ADR-0032 §2). */
+  readonly keyMigration: {
+    readonly preflight: (
+      request: Req<typeof channels.heldKeyMigrationPreflight>,
+    ) => Promise<Res<typeof channels.heldKeyMigrationPreflight>>;
+    readonly start: (request: Req<typeof channels.heldKeyMigrationStart>) => Promise<Res<typeof channels.heldKeyMigrationStart>>;
+    readonly status: () => Promise<Res<typeof channels.heldKeyMigrationStatus>>;
+    readonly cancel: () => Promise<Res<typeof channels.heldKeyMigrationCancel>>;
+    readonly onProgress: (listener: (payload: z.output<typeof events.heldKeyMigrationProgress.payload>) => void) => () => void;
+  };
   readonly keyring: {
     readonly list: () => Promise<Res<typeof channels.keyringList>>;
     readonly export: (request: Req<typeof channels.keyringExport>) => Promise<Res<typeof channels.keyringExport>>;

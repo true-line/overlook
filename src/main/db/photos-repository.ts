@@ -1,3 +1,4 @@
+import { BACKUP_UPLOAD_OWNER_SQL } from './backup-replacement-debt.js';
 import { PHOTO_HAS_ABSENT_KEY_SQL } from './backup-key-availability.js';
 import type BetterSqlite3 from 'better-sqlite3-multiple-ciphers';
 
@@ -813,7 +814,8 @@ export class PhotosRepository {
     restoreManifestFromBackup(this.db, manifest, keys, missingPhotoIds);
   }
 
-  /** The backup queue's input (#105): dirty, not-deleted, included photos.
+  /** The backup queue's input (#105): dirty included owners, including
+   * previously backed-up Trash with replacement-ciphertext debt.
    * Excluded and locked rows never enter the queue, dirty or not. */
   dirtyPhotos(): readonly { id: string; contentHash: string; bytes: number; fileName: string; keyId: number; status: SyncStatus }[] {
     // status rides along so the engine never re-queries the ledger per item
@@ -822,7 +824,7 @@ export class PhotosRepository {
       this.db,
       `SELECT p.id, p.content_hash AS contentHash, p.bytes, p.file_name AS fileName, p.key_id AS keyId, l.status AS status
          FROM ordinary_visible_photos p JOIN sync_ledger l ON l.photo_id = p.id
-        WHERE l.dirty = 1 AND l.coverage = 'included' AND p.deleted_at IS NULL
+        WHERE l.dirty = 1 AND l.coverage = 'included' AND ${BACKUP_UPLOAD_OWNER_SQL}
           AND NOT (${PHOTO_HAS_ABSENT_KEY_SQL})
         ORDER BY p.imported_at, p.id`,
     );
@@ -865,13 +867,13 @@ export class PhotosRepository {
 
   /** pendingCount source: dirty ledger rows (design §backup dirtiness). */
   pendingCount(): number {
-    // Deleted rows leave the pending count (#120): they neither upload
-    // (dirtyPhotos filters them) nor belong in provider upload progress.
+    // Match the actual upload worklist: never-backed Trash stays out; a
+    // previously backed-up owner's replacement bytes remain recoverable.
     return (
       queryAll<{ n: number }>(
         this.db,
         `SELECT count(*) AS n FROM sync_ledger l JOIN ordinary_visible_photos p ON p.id = l.photo_id
-          WHERE l.dirty = 1 AND l.coverage = 'included' AND p.deleted_at IS NULL
+          WHERE l.dirty = 1 AND l.coverage = 'included' AND ${BACKUP_UPLOAD_OWNER_SQL}
             AND NOT (${PHOTO_HAS_ABSENT_KEY_SQL})`,
       )[0]?.n ?? 0
     );

@@ -31,6 +31,8 @@ import { ephemeralFailureReasonSchema, photoCustodyStatusSchema } from '../backu
 import { diagnosticsChannels } from './diagnostics-channels.js';
 import { coverageChannels } from './coverage-channels.js';
 import { keyringChannels } from './keyring-channels.js';
+import { heldKeyMigrationChannels } from './held-key-migration-channels.js';
+import { heldKeyMigrationStateSchema } from '../keyring/migration.js';
 import { disclosureChannels } from './disclosure-channels.js';
 import { llmChannels, llmEvents } from './llm-channels.js';
 import {
@@ -881,6 +883,7 @@ export const channels = {
   ...diagnosticsChannels,
   ...coverageChannels,
   ...keyringChannels,
+  ...heldKeyMigrationChannels,
   ...disclosureChannels,
   libraryCustody: defineChannel('library:custody', z.object({}), z.object({ state: z.enum(libraryCustodyStates) })),
   libraryStats: defineChannel(
@@ -1055,6 +1058,7 @@ export const channels = {
 } as const;
 
 export const events = {
+  heldKeyMigrationProgress: defineEvent('keyring:migration-progress', heldKeyMigrationStateSchema),
   ...windowEvents,
   nativeDragSession: defineEvent('native-drag:session', nativeDragSessionSchema),
   commandInvoked: defineEvent('commands:invoked', z.object({ id: commandIdSchema })),
