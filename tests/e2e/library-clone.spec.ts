@@ -129,58 +129,66 @@ async function recoverLibrary(page: Page, recoveryPassword: string): Promise<voi
   await unlockLibrary(page, newPassword);
 }
 
-test('ACCEPTANCE: the library switcher clones an active library and opens the independent package (#687)', async ({ launchOverlook }) => {
-  test.setTimeout(90_000);
-  const destination = mkE2eTmpDir('overlook-e2e-clone-destination-');
-  const launched = await launchOverlook({
-    prefix: 'overlook-e2e-clone-active-',
-    env: { ...fixtureEnvironment, OVERLOOK_SEED: '3', OVERLOOK_PICK_LIBRARY_CLONE_DIR: destination },
-  });
-  const { page } = launched;
-  const source = (await listLibraries(page)).libraries.find((library) => library.open);
-  expect(source).toBeDefined();
-  const sourceRemote = join(launched.userData, 'mock-remote', source?.id ?? '');
-  expect(await backup(page)).toMatchObject({ failed: 0, skipped: null });
-  const sourceBackup = await snapshotBackup(sourceRemote);
-  expect(sourceBackup.length).toBeGreaterThan(0);
+function testActiveClone(mounted: boolean): void {
+  const medium = mounted ? 'on a mounted disk image' : 'on the local volume';
+  test(`ACCEPTANCE: the library switcher clones and opens an active library ${medium} (#687)`, async ({ launchOverlook }) => {
+    test.setTimeout(90_000);
+    const destination =
+      mounted && diskMount !== undefined ? join(diskMount, 'active-clone') : mkE2eTmpDir('overlook-e2e-clone-destination-');
+    if (mounted) await mkdir(destination);
+    const launched = await launchOverlook({
+      prefix: 'overlook-e2e-clone-active-',
+      env: { ...fixtureEnvironment, OVERLOOK_SEED: '3', OVERLOOK_PICK_LIBRARY_CLONE_DIR: destination },
+    });
+    const { page } = launched;
+    const source = (await listLibraries(page)).libraries.find((library) => library.open);
+    if (source === undefined) throw new Error('Cannot locate the active fixture source');
+    if (mounted) expect((await stat(destination)).dev).not.toBe((await stat(source.path)).dev);
+    const sourceRemote = join(launched.userData, 'mock-remote', source.id);
+    expect(await backup(page)).toMatchObject({ failed: 0, skipped: null });
+    const sourceBackup = await snapshotBackup(sourceRemote);
+    expect(sourceBackup.length).toBeGreaterThan(0);
 
-  await chooseClone(page, 'My Library');
-  await expect(page.getByRole('textbox', { name: 'Display name' })).toHaveValue('Copy of My Library');
-  await page.getByRole('textbox', { name: 'Display name' }).fill('Independent copy');
-  await page.getByRole('button', { name: 'Choose destination…' }).click();
-  await expect(page.getByRole('status').filter({ hasText: 'available' })).toBeVisible();
-  await page.getByRole('button', { name: 'Clone', exact: true }).click();
-  await expect(page.getByText('Created Independent copy.')).toBeVisible();
+    await chooseClone(page, 'My Library');
+    await expect(page.getByRole('textbox', { name: 'Display name' })).toHaveValue('Copy of My Library');
+    await page.getByRole('textbox', { name: 'Display name' }).fill('Independent copy');
+    await page.getByRole('button', { name: 'Choose destination…' }).click();
+    await expect(page.getByRole('status').filter({ hasText: 'available' })).toBeVisible();
+    await page.getByRole('button', { name: 'Clone', exact: true }).click();
+    await expect(page.getByText('Created Independent copy.')).toBeVisible();
 
-  const clone = (await listLibraries(page)).libraries.find((library) => library.name === 'Independent copy');
-  if (clone === undefined) throw new Error('Cannot locate the independent fixture clone');
-  expect(clone.id).not.toBe(source?.id);
-  expect(clone.open).toBe(false);
-  expect(dirname(clone.path)).toBe(await realpath(destination));
-  const cloneRemote = join(launched.userData, 'mock-remote', clone.id);
-  expect(existsSync(cloneRemote)).toBe(false);
-  await expectRendererReload(launched, () => page.getByRole('button', { name: 'Open clone' }).click());
-  await expect(page.getByTestId('library-trigger')).toContainText('Independent copy');
-  await expect(page.getByTestId('virtual-grid').locator('.ovl-grid__cell')).toHaveCount(3);
-  expect(await backup(page)).toMatchObject({ uploaded: 3, failed: 0, skipped: null });
-  expect((await snapshotBackup(cloneRemote)).length).toBeGreaterThan(0);
-  expect(await snapshotBackup(sourceRemote)).toEqual(sourceBackup);
-  const added = await page.evaluate(async () => {
-    const api = (globalThis as unknown as { overlook: OverlookApi }).overlook;
-    const { album } = await api.albums.create({ name: 'Only in the clone' });
-    return album.name;
+    const clone = (await listLibraries(page)).libraries.find((library) => library.name === 'Independent copy');
+    if (clone === undefined) throw new Error('Cannot locate the independent fixture clone');
+    expect(clone.id).not.toBe(source.id);
+    expect(clone.open).toBe(false);
+    expect(dirname(clone.path)).toBe(await realpath(destination));
+    const cloneRemote = join(launched.userData, 'mock-remote', clone.id);
+    expect(existsSync(cloneRemote)).toBe(false);
+    await expectRendererReload(launched, () => page.getByRole('button', { name: 'Open clone' }).click());
+    await expect(page.getByTestId('library-trigger')).toContainText('Independent copy');
+    await expect(page.getByTestId('virtual-grid').locator('.ovl-grid__cell')).toHaveCount(3);
+    expect(await backup(page)).toMatchObject({ uploaded: 3, failed: 0, skipped: null });
+    expect((await snapshotBackup(cloneRemote)).length).toBeGreaterThan(0);
+    expect(await snapshotBackup(sourceRemote)).toEqual(sourceBackup);
+    const added = await page.evaluate(async () => {
+      const api = (globalThis as unknown as { overlook: OverlookApi }).overlook;
+      const { album } = await api.albums.create({ name: 'Only in the clone' });
+      return album.name;
+    });
+    expect(added).toBe('Only in the clone');
+    expect((await listLibraries(page)).libraries.find((library) => library.id === source.id)?.path).toBe(source.path);
+    expect(await readFile(join(source.path, 'library-id'), 'utf8')).toBe(source.id);
+    await expectRendererReload(launched, async () => {
+      await page.getByTestId('library-trigger').click();
+      await page.getByTestId('library-row-My Library').click();
+    });
+    await expect(page.getByTestId('library-trigger')).toContainText('My Library');
+    const originalAlbums = await page.evaluate(() => (globalThis as unknown as { overlook: OverlookApi }).overlook.library.albums());
+    expect(originalAlbums.albums.map(({ name }) => name)).not.toContain('Only in the clone');
   });
-  expect(added).toBe('Only in the clone');
-  expect((await listLibraries(page)).libraries.find((library) => library.id === source?.id)?.path).toBe(source?.path);
-  expect(await readFile(join(source?.path ?? '', 'library-id'), 'utf8')).toBe(source?.id);
-  await expectRendererReload(launched, async () => {
-    await page.getByTestId('library-trigger').click();
-    await page.getByTestId('library-row-My Library').click();
-  });
-  await expect(page.getByTestId('library-trigger')).toContainText('My Library');
-  const originalAlbums = await page.evaluate(() => (globalThis as unknown as { overlook: OverlookApi }).overlook.library.albums());
-  expect(originalAlbums.albums.map(({ name }) => name)).not.toContain('Only in the clone');
-});
+}
+testActiveClone(false);
+if (diskImage !== undefined) testActiveClone(true);
 
 function testCrashRecovery(mounted: boolean): void {
   const medium = mounted ? 'on a mounted disk image' : 'on the local volume';
@@ -302,6 +310,8 @@ function testLockedClone(native: boolean): void {
       if (added !== 1) throw new Error('Could not add the selected original to the protected album');
       const result = await api.protectedAlbums.protect({ albumId: album.id, password });
       if (!result.ok || result.albumId === null) throw new Error('Cannot provision the fixture album');
+      const authorized = await api.protectedAlbums.unlock({ albumId: result.albumId, password });
+      if (!authorized.ok) throw new Error('Cannot verify the protected source membership');
       const { photos: sealed } = await api.protectedAlbums.page({ albumId: result.albumId, limit: 10 });
       await api.protectedAlbums.relock({ albumId: result.albumId });
       return { albumId: result.albumId, expected: photo.id, sealed: sealed.map(({ id }) => id) };
