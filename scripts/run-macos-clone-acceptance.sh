@@ -8,7 +8,7 @@ fi
 
 fixture_root=$(mktemp -d "$RUNNER_TEMP/overlook-clone.XXXXXXXX")
 keychain="$fixture_root/overlook-fixture.keychain-db"
-image="$fixture_root/overlook-fixture.dmg"
+image="$fixture_root/overlook-fixture.sparseimage"
 mount="$fixture_root/mount"
 
 cleanup() {
@@ -29,7 +29,7 @@ keychain_password=$(node -e 'process.stdout.write(require("node:crypto").randomB
 unset keychain_password
 
 mkdir "$mount"
-/usr/bin/hdiutil create -size 256m -fs APFS -format UDRW -volname OverlookCloneFixture "$image"
+/usr/bin/hdiutil create -size 256m -type SPARSE -fs APFS -volname OverlookCloneFixture "$image"
 /usr/bin/hdiutil attach "$image" -mountpoint "$mount" -nobrowse
 export OVERLOOK_CLONE_DISK_IMAGE="$image" OVERLOOK_CLONE_DISK_MOUNT="$mount"
 npm run test:e2e:inner -- tests/e2e/library-clone.spec.ts

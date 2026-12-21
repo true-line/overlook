@@ -107,7 +107,7 @@ describe('governed CI lifecycle (ENG-0004)', () => {
     assert.match(ci, /npm run test:e2e:windows-import:inner/u);
     assert.match(
       ci,
-      /name: Real copy-import and independent clone E2E\s+timeout-minutes: 15\s+run: \|[\s\S]*?npm run test:e2e:inner -- tests\/e2e\/library-clone\.spec\.ts/u,
+      /name: Real copy-import and independent clone E2E\s+timeout-minutes: 15\s+run: \|[\s\S]*?& \.\/scripts\/run-windows-clone-acceptance\.ps1/u,
     );
     assert.match(ci, /^ {2}windows-main-smoke:\n {4}name: Windows \$\{\{ matrix\.arch \}\} source import$/mu);
     assert.match(ci, /arch: arm64\s+runner: windows-11-arm/u);
@@ -115,6 +115,12 @@ describe('governed CI lifecycle (ENG-0004)', () => {
     assert.match(gate, /needs:[\s\S]{0,300}windows-tests,[\s\S]{0,100}windows-main-smoke,[\s\S]{0,300}post-merge,/u);
     assert.match(gate, /test "\$WINDOWS_TESTS" = success/u);
     assert.match(gate, /test "\$WINDOWS_MAIN" = success/u);
+  });
+
+  test('runs clone acceptance on hosted macOS as part of exact-head CI (#687)', () => {
+    assert.match(ci, /^ {2}macos-clone:\n {4}name: macOS library clone[\s\S]*?runs-on: macos-latest/mu);
+    assert.match(ci, /run: bash scripts\/run-macos-clone-acceptance\.sh/u);
+    assert.match(ci, /test "\$MACOS_CLONE" = success/u);
   });
 
   test('enforces finite workflow runtime with the reviewed immutable contract', () => {

@@ -41,13 +41,13 @@ and recovery key through the ordinary app-lock recovery view. For source
 custody that cannot be proved, verify cloning fails before registration.
 
 Hosted macOS and Windows x64 also run the locked clone against the OS credential
-store, restart it, and recover it through the lock screen. macOS checks copy and
-resume across a mounted APFS disk image, including detaching it after a crash,
-refusing registration while it is absent, and resuming after remount. This
-exercises a separate filesystem and a real OS unmount. Physical drives, USB
-disconnects, and device-specific biometric enrollment need a separate check on
-authorized disposable hardware. The unit fixture simulates a missing or replaced
-destination by moving its directory.
+store, restart it, and recover it through the lock screen. Both check copy and
+resume across a mounted disk image (APFS on macOS, NTFS on Windows). They detach
+it after a crash, refuse registration while it is absent, and resume after
+remount. This exercises a separate filesystem and a real OS unmount. Physical
+drives, USB disconnects, and device-specific biometric enrollment need a
+separate check on authorized disposable hardware. The unit fixture simulates a
+missing or replaced destination by moving its directory.
 
 The hosted Electron fixtures record total clone time and sampled IPC round-trip
 latency while a synthetic copy runs. The timing artifact is informational.

@@ -374,7 +374,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:PLAYWRIGHT_HTML_OUTPUT_DIR = 'playwright-report-clone'
           $env:OVERLOOK_CLONE_HOSTED_NATIVE = '1'
-          npm run test:e2e:inner -- tests/e2e/library-clone.spec.ts
+          & ./scripts/run-windows-clone-acceptance.ps1
       - name: Upload Windows Playwright report
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

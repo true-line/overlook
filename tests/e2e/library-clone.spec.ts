@@ -26,8 +26,33 @@ if (
 if (useNativeStores && process.platform !== 'darwin' && process.platform !== 'win32') {
   throw new Error('Native clone acceptance requires macOS or Windows');
 }
-if ((diskImage === undefined) !== (diskMount === undefined) || (diskImage !== undefined && process.platform !== 'darwin')) {
-  throw new Error('The mounted image fixture requires both macOS paths');
+if (
+  (diskImage === undefined) !== (diskMount === undefined) ||
+  (diskImage !== undefined && process.platform !== 'darwin' && process.platform !== 'win32')
+) {
+  throw new Error('The mounted image fixture requires both paths on macOS or Windows');
+}
+
+async function changeFixtureMount(operation: 'Attach' | 'Detach', image: string, mount: string): Promise<void> {
+  if (process.platform === 'win32') {
+    await run('powershell.exe', [
+      '-NoLogo',
+      '-NoProfile',
+      '-NonInteractive',
+      '-File',
+      'scripts/run-windows-clone-acceptance.ps1',
+      '-Operation',
+      operation,
+      '-ImagePath',
+      image,
+      '-MountPath',
+      mount,
+    ]);
+  } else if (operation === 'Attach') {
+    await run('/usr/bin/hdiutil', ['attach', image, '-mountpoint', mount, '-nobrowse']);
+  } else {
+    await run('/usr/bin/hdiutil', ['detach', mount]);
+  }
 }
 
 async function chooseClone(page: Page, source: string): Promise<void> {
@@ -188,8 +213,8 @@ function testCrashRecovery(mounted: boolean): void {
 
     const [folder] = await readdir(destination);
     expect(folder).toBeDefined();
-    if (mounted && diskMount !== undefined) {
-      await run('/usr/bin/hdiutil', ['detach', diskMount]);
+    if (mounted && diskImage !== undefined && diskMount !== undefined) {
+      await changeFixtureMount('Detach', diskImage, diskMount);
       expect(existsSync(destination)).toBe(false);
     }
     const restarted = await launchOverlook({ userData: launched.userData, env: fixtureEnvironment });
@@ -201,7 +226,7 @@ function testCrashRecovery(mounted: boolean): void {
       await resume.click();
       await expect(restarted.page.getByText('Reconnect or choose the destination again.')).toBeVisible();
       expect((await listLibraries(restarted.page)).libraries).toHaveLength(2);
-      await run('/usr/bin/hdiutil', ['attach', diskImage, '-mountpoint', diskMount, '-nobrowse']);
+      await changeFixtureMount('Attach', diskImage, diskMount);
       expect(existsSync(join(destination, folder ?? ''))).toBe(true);
     }
     const directAdd = await restarted.page.evaluate(
@@ -218,7 +243,7 @@ function testCrashRecovery(mounted: boolean): void {
 testCrashRecovery(false);
 if (diskImage !== undefined) testCrashRecovery(true);
 
-if (diskImage !== undefined) {
+if (process.platform !== 'win32' && process.getuid?.() !== 0) {
   test('ACCEPTANCE: a read-only destination directory cannot register a clone (#687)', async ({ launchOverlook }) => {
     const destination = mkE2eTmpDir('overlook-e2e-clone-readonly-');
     const { page } = await launchOverlook({
@@ -267,16 +292,22 @@ function testLockedClone(native: boolean): void {
     const destinationPassword = 'Fixture destination app password 92!';
     const albumPassword = 'Fixture original album password 41!';
     const nextAlbumPassword = 'Fixture destination album password 76!';
-    const protectedId = await page.evaluate(async (password) => {
+    const fixture = await page.evaluate(async (password) => {
       const api = (globalThis as unknown as { overlook: OverlookApi }).overlook;
       const { album } = await api.albums.create({ name: 'Sealed fixture album' });
       const { photos } = await api.library.page({ source: 'all', limit: 10 });
-      await api.albums.addPhotos({ albumId: album.id, photoIds: [photos[0]?.id ?? 'missing'] });
+      const [photo] = photos;
+      if (photos.length !== 3 || photo === undefined) throw new Error('Expected three seeded originals');
+      const { added } = await api.albums.addPhotos({ albumId: album.id, photoIds: [photo.id] });
+      if (added !== 1) throw new Error('Could not add the selected original to the protected album');
       const result = await api.protectedAlbums.protect({ albumId: album.id, password });
       if (!result.ok || result.albumId === null) throw new Error('Cannot provision the fixture album');
+      const { photos: sealed } = await api.protectedAlbums.page({ albumId: result.albumId, limit: 10 });
       await api.protectedAlbums.relock({ albumId: result.albumId });
-      return result.albumId;
+      return { albumId: result.albumId, expected: photo.id, sealed: sealed.map(({ id }) => id) };
     }, albumPassword);
+    expect(fixture.sealed).toEqual([fixture.expected]);
+    const protectedId = fixture.albumId;
     const {
       libraries: [source],
     } = await listLibraries(page);
@@ -334,8 +365,9 @@ function testLockedClone(native: boolean): void {
         const refused = await api.protectedAlbums.unlock({ albumId, password: before });
         const accepted = await api.protectedAlbums.unlock({ albumId, password: after });
         const summary = await api.protectedAlbums.summary({ albumId });
+        const { photos } = await api.protectedAlbums.page({ albumId, limit: 10 });
         await api.protectedAlbums.relock({ albumId });
-        return { locked, refused, accepted, summary };
+        return { locked, refused, accepted, summary, sealed: photos.map(({ id }) => id) };
       },
       { albumId: protectedId, before: albumPassword, after: nextAlbumPassword },
     );
@@ -343,6 +375,7 @@ function testLockedClone(native: boolean): void {
     expect(authorization.refused.ok).toBe(false);
     expect(authorization.accepted.ok).toBe(true);
     expect(authorization.summary).toMatchObject({ name: 'Sealed fixture album', count: 1 });
+    expect(authorization.sealed).toEqual(fixture.sealed);
     const cloneProtectedRemote = await backUpProtected(page, join(launched.userData, 'mock-remote', clone.id, 'protected'));
     expect(cloneProtectedRemote.length).toBe(sourceProtectedRemote.length);
     expect(cloneProtectedRemote).not.toEqual(sourceProtectedRemote);
