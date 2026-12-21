@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { mkdir, realpath, rename, rm, statfs, writeFile } from 'node:fs/promises';
+import { mkdir, realpath, rename, rm, stat, statfs, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import type { SafeStorageLike } from '../crypto/keystore.js';
@@ -66,6 +66,23 @@ function isWithin(directory: string, root: string): boolean {
   return relative === '' || (!path.isAbsolute(relative) && relative.split(path.sep)[0] !== '..');
 }
 
+async function destinationIdentity(root: string): Promise<string> {
+  try {
+    if ((await realpath(root)) === root) {
+      const directory = await stat(root, { bigint: true });
+      if (directory.isDirectory()) return `${directory.dev}:${directory.ino}`;
+    }
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    if (code !== 'ENOENT' && code !== 'ENOTDIR') throw error;
+  }
+  throw new CloneTransferError('destination-changed');
+}
+
+async function assertDestinationIdentity(root: string, expected: string): Promise<void> {
+  if ((await destinationIdentity(root)) !== expected) throw new CloneTransferError('destination-changed');
+}
+
 export class CloneEngine {
   constructor(private readonly options: CloneEngineOptions) {}
 
@@ -107,10 +124,11 @@ export class CloneEngine {
     credentials: CloneCredentials = noCredentials,
   ): Promise<LibraryEntry> {
     const root = await realpath(requestedRoot);
+    const destination = await destinationIdentity(root);
     const { id, protectedBytes } = await this.authorizeTransfer(source, root, credentials, signal);
     await this.assertTransferCapacity(source, root, protectedBytes);
     signal?.throwIfAborted();
-    return this.begin(source, root, id, name, credentials, signal, progress);
+    return this.begin(source, root, destination, id, name, credentials, signal, progress);
   }
 
   private async authorizeTransfer(
@@ -142,6 +160,7 @@ export class CloneEngine {
   private async begin(
     source: CloneSource,
     root: string,
+    destination: string,
     sourceId: string,
     name: string,
     credentials: CloneCredentials,
@@ -160,7 +179,7 @@ export class CloneEngine {
       lockedCopy: source.lockPolicy !== undefined,
     };
     await this.options.journals.save(journal);
-    return this.copy(journal, source, credentials, signal, progress);
+    return this.copy(journal, source, destination, credentials, signal, progress);
   }
 
   async resume(
@@ -170,12 +189,15 @@ export class CloneEngine {
     progress?: CloneProgress,
     credentials: CloneCredentials = noCredentials,
   ): Promise<LibraryEntry> {
-    if ((await realpath(journal.root)) !== journal.root) throw new CloneTransferError('destination-changed');
+    const destination = await destinationIdentity(journal.root);
     const sourceId = await assertCloneSource(source, journal.root, true);
     this.assertSourceRegistered(sourceId, source.dataDir);
     if (sourceId !== journal.sourceId) throw new CloneTransferError('source-changed');
     const committed = await this.finishCommitted(journal);
     if (committed !== undefined) return committed;
+    // A disconnected volume can leave an empty directory at the same path.
+    // Its spelling never authorizes restarting a copy onto that directory.
+    if (!(await ownsClonePackage(journal))) throw new CloneTransferError('destination-changed');
     if (journal.protectedCopy === true || journal.lockedCopy === true || credentials.albums.length > 0 || source.lockPolicy !== undefined) {
       const { protectedBytes } = await this.authorizeTransfer(source, journal.root, credentials, signal);
       // Protected resumes require fresh authorizations and a fresh identity.
@@ -184,13 +206,13 @@ export class CloneEngine {
       await this.assertTransferCapacity(source, journal.root, protectedBytes);
       signal?.throwIfAborted();
       await this.options.journals.clear(journal.id);
-      return this.begin(source, journal.root, sourceId, journal.name, credentials, signal, progress);
+      return this.begin(source, journal.root, destination, sourceId, journal.name, credentials, signal, progress);
     }
     await protectedCloneBytes({ db: source.db, libraryId: sourceId, blobs: new ProtectedBlobStore(source.dataDir) }, [], signal);
-    if (journal.state === 'verified') return this.activate(journal, source, credentials, signal);
+    if (journal.state === 'verified') return this.activate(journal, source, destination, credentials, signal);
     await this.removeUncommittedPackage(journal);
     await this.assertTransferCapacity(source, journal.root);
-    return this.copy(journal, source, credentials, signal, progress);
+    return this.copy(journal, source, destination, credentials, signal, progress);
   }
 
   async discard(journal: CloneJournal): Promise<void> {
@@ -203,6 +225,7 @@ export class CloneEngine {
   private async copy(
     journal: CloneJournal,
     source: CloneSource,
+    destination: string,
     credentials: CloneCredentials,
     signal?: AbortSignal,
     progress?: CloneProgress,
@@ -210,6 +233,7 @@ export class CloneEngine {
     const directory = clonePackagePath(journal);
     try {
       signal?.throwIfAborted();
+      await assertDestinationIdentity(journal.root, destination);
       await mkdir(directory, { mode: 0o700 });
       const marker = path.join(directory, CLONE_PENDING_MARKER);
       await writeFile(marker, journal.id, { flag: 'wx', mode: 0o600 });
@@ -247,7 +271,7 @@ export class CloneEngine {
       const verified = { ...journal, state: 'verified' } as const;
       await this.options.journals.save(verified);
       this.options.checkpoint?.('verified');
-      return await this.activate(verified, source, credentials, signal);
+      return await this.activate(verified, source, destination, credentials, signal);
     } catch (error) {
       if (signal?.aborted === true && this.options.registry.get(journal.id) === undefined) await this.discard(journal);
       throw error;
@@ -257,6 +281,7 @@ export class CloneEngine {
   private async activate(
     journal: CloneJournal,
     source: CloneSource,
+    destination: string,
     credentials: CloneCredentials,
     signal?: AbortSignal,
   ): Promise<LibraryEntry> {
@@ -291,6 +316,7 @@ export class CloneEngine {
     await syncFileData(identity);
     await this.flushPackage(directory, 'library.db');
     this.options.checkpoint?.('published');
+    await assertDestinationIdentity(journal.root, destination);
     signal?.throwIfAborted();
     if (!source.db.open || hasAppLockDiskEvidence(source.dataDir) !== (source.lockPolicy !== undefined))
       throw new CloneTransferError('source-changed');

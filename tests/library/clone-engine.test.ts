@@ -162,7 +162,12 @@ test('a disconnected destination remains pending until the same package returns'
   assert.ok(journal);
   const detached = join(w.root, 'detached-volume');
   await rename(w.destinationParent, detached);
-  await assert.rejects(w.makeEngine().resume(journal, w.source), { code: 'ENOENT' });
+  const destinationChanged = (error: unknown) => error instanceof CloneTransferError && error.reason === 'destination-changed';
+  await assert.rejects(w.makeEngine().resume(journal, w.source), destinationChanged);
+  await mkdir(w.destinationParent);
+  await assert.rejects(w.makeEngine().resume(journal, w.source), destinationChanged);
+  assert.deepEqual(await readdir(w.destinationParent), []);
+  await rmdir(w.destinationParent);
   assert.deepEqual(w.registry.list(), [w.sourceEntry]);
   assert.deepEqual(await w.journals.load(journal.id), journal);
   await rename(detached, w.destinationParent);
