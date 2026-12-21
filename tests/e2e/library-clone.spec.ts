@@ -102,7 +102,7 @@ async function backUpProtected(page: Page, root: string): Promise<Buffer[]> {
 }
 
 async function unlockLibrary(page: Page, password: string): Promise<void> {
-  await page.getByLabel('App password').fill(password);
+  await page.getByLabel('App password', { exact: true }).fill(password);
   await page.getByRole('button', { name: 'Unlock', exact: true }).click();
   await expect(page.getByTestId('virtual-grid')).toBeVisible({ timeout: 45_000 });
 }
@@ -111,12 +111,15 @@ async function recoverLibrary(page: Page, recoveryPassword: string): Promise<voi
   // Three rejected passwords exercise the actual lockout and recovery view.
   const unlock = page.getByRole('button', { name: 'Unlock', exact: true });
   for (const remaining of [2, 1, 0]) {
-    await page.getByLabel('App password').fill('Deliberately incorrect fixture password');
+    await page.getByLabel('App password', { exact: true }).fill('Deliberately incorrect fixture password');
     await unlock.click();
     if (remaining > 0) {
-      await expect(page.getByTestId('app-lock-attempts-remaining')).toHaveText(`${remaining} remaining before recovery`, {
-        timeout: 30_000,
-      });
+      await expect(page.getByTestId('app-lock-attempts-remaining')).toHaveText(
+        `${remaining} ${remaining === 1 ? 'attempt' : 'attempts'} remaining before recovery`,
+        {
+          timeout: 30_000,
+        },
+      );
     }
   }
   await expect(page.getByRole('heading', { name: 'Recovery required' })).toBeVisible({ timeout: 30_000 });
@@ -126,6 +129,7 @@ async function recoverLibrary(page: Page, recoveryPassword: string): Promise<voi
   await page.getByLabel('New app password', { exact: true }).fill(newPassword);
   await page.getByLabel('Confirm new app password').fill(newPassword);
   await page.getByRole('button', { name: 'Establish new password' }).click();
+  await expect(page.getByRole('heading', { name: 'Library locked' })).toBeVisible({ timeout: 45_000 });
   await unlockLibrary(page, newPassword);
 }
 
@@ -390,13 +394,11 @@ function testLockedClone(native: boolean): void {
     expect(cloneProtectedRemote.length).toBe(sourceProtectedRemote.length);
     expect(cloneProtectedRemote).not.toEqual(sourceProtectedRemote);
     expect(await snapshotBackup(join(sourceRemote, 'protected'))).toEqual(sourceProtectedRemote);
-    if (native) {
-      await launched.close();
-      launched = await launchOverlook({ userData: launched.userData, env, readyTestId: 'lock-screen' });
-      page = launched.page;
-      await recoverLibrary(page, recoveryPassword);
-      await expect(page.getByTestId('virtual-grid').locator('.ovl-grid__cell')).toHaveCount(2);
-    }
+    await launched.close();
+    launched = await launchOverlook({ userData: launched.userData, env, readyTestId: 'lock-screen' });
+    page = launched.page;
+    await recoverLibrary(page, recoveryPassword);
+    await expect(page.getByTestId('virtual-grid').locator('.ovl-grid__cell')).toHaveCount(2);
     await chooseClone(page, source.name);
     await expect(page.getByText('Open and unlock the source library before cloning it.')).toBeVisible();
     await expectRendererReload(launched, () => page.getByRole('button', { name: 'Open source library' }).click(), {
