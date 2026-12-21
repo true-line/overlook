@@ -49,6 +49,7 @@ for (const mode of ['full', 'queue', 'manual']) {
               WORKFLOW_RUNTIME: 'success',
               COMPLETE: 'success',
               WINDOWS_TESTS: 'success',
+              MACOS_CLONE: 'success',
               E2E_GATE: 'success',
               DOCS_GOV: 'success',
               CODEQL: 'success',

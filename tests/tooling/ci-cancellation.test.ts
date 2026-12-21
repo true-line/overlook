@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
 
 const workflow = readFileSync('.github/workflows/ci.yml', 'utf8');
-const workers = ['ci', 'windows-tests', 'e2e', 'docs-gov', 'codeql'] as const;
+const workers = ['ci', 'windows-tests', 'macos-clone', 'e2e', 'docs-gov', 'codeql'] as const;
 
 function jobSource(name: string): string {
   const body = workflow.split(`\n  ${name}:\n`)[1];
@@ -42,7 +42,11 @@ test('worker predicates retain required work across intentionally skipped depend
       worker === 'docs-gov',
       `${worker}: reused preflight still publishes required docs child check`,
     );
-    assert.equal(runs(worker, false, true, false), worker !== 'windows-tests', `${worker}: post-merge fallback`);
+    assert.equal(
+      runs(worker, false, true, false),
+      worker !== 'windows-tests' && worker !== 'macos-clone',
+      `${worker}: post-merge fallback`,
+    );
     assert.equal(runs(worker, false, true, true), worker === 'codeql', `${worker}: validated merge still needs CodeQL`);
     assert.equal(runs(worker, false, false, false), false, `${worker}: no authorized work`);
     assert.equal(runs(worker, true, false, false, false, 'failure'), false, `${worker}: failed policy`);
@@ -93,6 +97,7 @@ const success = {
   MERGE_VALIDATED: 'false',
   COMPLETE: 'success',
   WINDOWS_TESTS: 'success',
+  MACOS_CLONE: 'success',
   DML_ARM64: 'success',
   DML_ARM64_ENABLED: 'true',
   WINDOWS_MAIN: 'success',
@@ -136,6 +141,9 @@ test('aggregate verdict fails closed for cancelled workflows and required jobs',
     );
   }
   for (const MODE of ['full', 'manual', 'queue']) {
+    for (const MACOS_CLONE of ['failure', 'cancelled', 'skipped', '']) {
+      assert.notEqual(verdict({ MODE, MACOS_CLONE }), 0, `${MODE}: macOS clone ${MACOS_CLONE}`);
+    }
     for (const DML_ARM64 of ['failure', 'cancelled', 'skipped', '']) {
       assert.notEqual(verdict({ MODE, DML_ARM64 }), 0, `${MODE}: DirectML ${DML_ARM64}`);
     }
