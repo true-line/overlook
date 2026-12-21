@@ -16,10 +16,7 @@ import { queryAll, queryGet, run } from '../../src/main/db/sql.js';
 const AT = '2026-07-01T00:00:00.000Z';
 const PREDICATE = { version: 1, groups: [] };
 
-test('opening a schema-57 library renames its collection tables in place', (t) => {
-  const dir = mkdtempSync(join(tmpdir(), 'overlook-collection-upgrade-'));
-  const path = join(dir, 'library.db');
-  const dbKey = randomBytes(32);
+function createSchema57Library(path: string, dbKey: Buffer): void {
   const old = new Database(path);
   try {
     old.pragma("cipher='sqlcipher'");
@@ -49,6 +46,13 @@ test('opening a schema-57 library renames its collection tables in place', (t) =
   } finally {
     old.close();
   }
+}
+
+test('opening a schema-57 library renames its collection tables in place', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'overlook-collection-upgrade-'));
+  const path = join(dir, 'library.db');
+  const dbKey = randomBytes(32);
+  createSchema57Library(path, dbKey);
   const db = openLibraryDatabase({ path, dbKey });
   t.after(() => {
     db.close();
