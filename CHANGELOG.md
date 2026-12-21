@@ -1,5 +1,12 @@
 # photos
 
+## 0.82.1
+
+### Patch Changes
+
+- 9f49ef9: Preserve disclosure classifications and collection/photo overrides through encrypted backup, restore, and cloud sync. Recover older backups conservatively when their source policy is unknown.
+- 24650e8: Database schema 58 names the collection tables `collections`, `collection_photos`, `collection_tags`, and `collection_tag_links`.
+
 ## 0.82.0
 
 ### Minor Changes
