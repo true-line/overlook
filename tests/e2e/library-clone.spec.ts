@@ -300,7 +300,7 @@ function testLockedClone(native: boolean): void {
     });
     let { page } = launched;
     if (native) expect(await launched.app.evaluate(({ safeStorage }) => safeStorage.isEncryptionAvailable())).toBe(true);
-    if (native && process.platform === 'win32') {
+    if (process.platform === 'win32') {
       // Browser automation does not reset Windows desktop idle time. The CI
       // runner can already be past the default five minutes when this test starts.
       const idleSeconds = await launched.app.evaluate(({ powerMonitor }) => powerMonitor.getSystemIdleTime());
