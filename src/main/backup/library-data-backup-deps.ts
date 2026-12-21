@@ -1,3 +1,4 @@
+import { disclosureBackupSnapshot } from '../disclosure/disclosure-backup.js';
 import type BetterSqlite3 from 'better-sqlite3-multiple-ciphers';
 
 import { activityBackupSnapshot } from '../activity/activity-publication.js';
@@ -20,6 +21,7 @@ export function libraryDataBackupDeps(
   repo: PhotosRepository,
 ): Pick<
   BackupEngineDeps,
+  | 'disclosureSnapshot'
   | 'activitySnapshot'
   | 'boardsSnapshot'
   | 'galleryPolicySnapshot'
@@ -30,6 +32,7 @@ export function libraryDataBackupDeps(
   | 'variantFamiliesSnapshot'
 > {
   return {
+    disclosureSnapshot: () => disclosureBackupSnapshot(db),
     activitySnapshot: () => activityBackupSnapshot(db),
     boardsSnapshot: () => boardsSnapshot(db),
     galleryPolicySnapshot: () => repo.galleryPolicy(),

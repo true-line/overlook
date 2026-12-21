@@ -33,7 +33,9 @@ import { albumTreeIssues } from '../../shared/library/album-tree.js';
 import { backupManifestKeyringEntryV15Schema, checkKeyringLinks, type BackupManifestKeyringEntryV15 } from './backup-manifest-keyring.js';
 import { scopedManifestSchema, type BackupManifestV17 } from './backup-manifest-scoped.js';
 
-export const BACKUP_MANIFEST_SCHEMA_VERSION = 16 as const;
+import { disclosureManifestSchema, type BackupManifestV18 } from './backup-manifest-disclosure.js';
+
+export const BACKUP_MANIFEST_SCHEMA_VERSION = 18 as const;
 
 import {
   backupManifestAlbumV2Schema,
@@ -632,7 +634,7 @@ export const backupManifestV15Schema = z
 export const backupManifestV16Schema = z
   .strictObject({
     ...backupManifestV15Schema.shape,
-    schema: z.literal(BACKUP_MANIFEST_SCHEMA_VERSION),
+    schema: z.literal(16),
     sidecars: z.array(backupManifestSidecarV16Schema).readonly(),
   })
   .superRefine((manifest, context) => {
@@ -692,7 +694,8 @@ export type RestorableBackupManifest =
   | BackupManifestV14
   | BackupManifestV15
   | BackupManifestV16
-  | BackupManifestV17;
+  | BackupManifestV17
+  | BackupManifestV18;
 
 export interface BackupManifestSnapshot {
   readonly databaseSchema: number;
@@ -826,7 +829,7 @@ export function buildBackupManifestV16(
 ): BackupManifestV16 {
   return backupManifestV16Schema.parse({
     ...input.snapshot,
-    schema: BACKUP_MANIFEST_SCHEMA_VERSION,
+    schema: 16,
     libraryId: input.libraryId,
     generatedAt: input.generatedAt,
     coverage: coverageTotals(input.snapshot.photos),
@@ -869,8 +872,9 @@ const RESTORABLE_SCHEMAS: ReadonlyMap<number, z.ZodType<RestorableBackupManifest
   [13, backupManifestV13Schema],
   [14, backupManifestV14Schema],
   [15, backupManifestV15Schema],
-  [BACKUP_MANIFEST_SCHEMA_VERSION, backupManifestV16Schema],
+  [16, backupManifestV16Schema],
   [17, scopedManifestSchema(backupManifestV16Schema)],
+  [BACKUP_MANIFEST_SCHEMA_VERSION, disclosureManifestSchema(backupManifestV16Schema)],
 ]);
 
 export function parseBackupManifest(input: unknown): ParsedBackupManifest {

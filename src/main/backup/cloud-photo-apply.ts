@@ -29,7 +29,7 @@ export function applyCloudPhotos(options: {
   if (queryGet<{ state: string }>(db, 'SELECT state FROM custody_authorities WHERE id = ?', options.authorityId)?.state !== 'bound')
     throw new Error('Cloud custody authority is not bound.');
   const scopedItems = new Set(
-    manifest.schema === 17 ? manifest.scopedMetadata.filter((entry) => entry.kind === 'item').map((entry) => entry.objectId) : [],
+    'scopedMetadata' in manifest ? manifest.scopedMetadata.filter((entry) => entry.kind === 'item').map((entry) => entry.objectId) : [],
   );
   const desired = manifest.photos.filter((photo) => options.changes.updated.has(photo.id));
   if (desired.length !== options.changes.updated.size) throw new Error('Cloud photo delta contains an unknown identity.');

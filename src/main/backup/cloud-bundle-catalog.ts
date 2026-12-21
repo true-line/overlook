@@ -12,7 +12,7 @@ import type { CloudValue } from '../../shared/backup/cloud-sync-merge.js';
 /** Earlier formats lack stable key identity; adopting them must not guess
  * numeric custody. Updating their writer produces the supported key registry. */
 export function cloudCompatibleManifest(manifest: RestorableBackupManifest): CloudBackupManifest {
-  if (manifest.schema === 16 || manifest.schema === 17) return manifest;
+  if (manifest.schema === 16 || manifest.schema === 17 || manifest.schema === 18) return manifest;
   if (manifest.schema !== 15)
     throw new ProviderError(
       'Update the app that created this backup before synchronizing it; its key identities are not recorded.',

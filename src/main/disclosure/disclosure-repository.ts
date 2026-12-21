@@ -12,6 +12,8 @@ import {
 } from '../../shared/disclosure/policy.js';
 import { queryAll, queryGet, runNamed } from '../db/sql.js';
 
+const revisions = new WeakMap<BetterSqlite3.Database, number>();
+
 interface PolicyRow {
   readonly version: number;
   readonly fields: string;
@@ -30,6 +32,14 @@ interface OverrideRow {
  * falls back to the §6 defaults instead of widening anything. */
 export class DisclosureRepository {
   constructor(private readonly db: BetterSqlite3.Database) {}
+
+  consentRevision(): number {
+    return revisions.get(this.db) ?? 0;
+  }
+
+  private changed(): void {
+    revisions.set(this.db, this.consentRevision() + 1);
+  }
 
   policy(): DisclosurePolicy {
     const row = queryGet<PolicyRow>(this.db, 'SELECT version, fields FROM disclosure_policy WHERE id = 1');
@@ -51,6 +61,7 @@ export class DisclosureRepository {
          ON CONFLICT (id) DO UPDATE SET version = excluded.version, fields = excluded.fields, updated_at = excluded.updated_at`,
       { version: parsed.version, fields: JSON.stringify(parsed.fields), updatedAt: now().toISOString() },
     );
+    this.changed();
     return parsed;
   }
 
@@ -101,6 +112,7 @@ export class DisclosureRepository {
            class = excluded.class, widened = excluded.widened, updated_at = excluded.updated_at`,
       { scope, scopeId, field, class: cls, widened: widened ? 1 : 0, updatedAt: now().toISOString() },
     );
+    this.changed();
   }
 
   clearOverride(scope: DisclosureOverrideScope, scopeId: string, field: DisclosureField): void {
@@ -109,6 +121,7 @@ export class DisclosureRepository {
       scopeId,
       field,
     });
+    this.changed();
   }
 
   /** The collections a photo belongs to — the middle of the §6 chain. */

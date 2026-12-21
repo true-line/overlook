@@ -1,3 +1,4 @@
+import { restoreDisclosureConfiguration } from '../disclosure/disclosure-backup.js';
 import { randomUUID } from 'node:crypto';
 import type BetterSqlite3 from 'better-sqlite3-multiple-ciphers';
 import { ActivityRepository } from '../activity/activity-repository.js';
@@ -349,4 +350,5 @@ export function applyCloudLibraryData(
   applyHistory(context);
   applyOtherData(context);
   applyProtected(context, options);
+  if ('disclosurePolicy' in options.manifest) restoreDisclosureConfiguration(options.db, options.manifest);
 }

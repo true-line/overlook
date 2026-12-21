@@ -103,6 +103,33 @@ function ordinaryPhotos(value: ObjectValue): CloudValue[] {
   return photos.filter((photo) => object(photo) && !ids.has(photo['id']));
 }
 const setFields = new Set(['userTags', 'importedKeywords', 'suppressedKeywords', 'tags', 'hiddenAlbumIds']);
+function disclosureConfiguration(value: ObjectValue): CloudValue | undefined {
+  const policy = value['disclosurePolicy'];
+  const overrides = value['disclosureOverrides'];
+  if (policy === undefined && overrides === undefined) return undefined;
+  if (policy === undefined || overrides === undefined) throw new Error('Incomplete cloud disclosure configuration.');
+  return { disclosurePolicy: policy, disclosureOverrides: overrides };
+}
+function retainDisclosureScopes(value: ObjectValue): ObjectValue {
+  const rows = value['disclosureOverrides'];
+  if (!Array.isArray(rows)) return value;
+  const ids = (field: string): string[] => {
+    const values = value[field];
+    return Array.isArray(values) ? values.filter(object).flatMap((row) => (typeof row['id'] === 'string' ? [row['id']] : [])) : [];
+  };
+  const photos = new Set([...ids('photos'), ...ids('protectedPhotos')]);
+  const collections = new Set(['albums', 'folders', 'smartAlbums', 'protectedAlbums'].flatMap(ids));
+  const scoped = value['scopedMetadata'];
+  if (Array.isArray(scoped))
+    for (const row of scoped.filter(object))
+      if (row['kind'] === 'space' && typeof row['objectId'] === 'string') collections.add(row['objectId']);
+  return {
+    ...value,
+    disclosureOverrides: rows.filter(
+      (row) => object(row) && typeof row['scopeId'] === 'string' && (row['scope'] === 'photo' ? photos : collections).has(row['scopeId']),
+    ),
+  };
+}
 const derivedRoot = new Set(['schema', 'databaseSchema', 'generatedAt', 'keyIds', 'totals', 'coverage']);
 
 /** Three-way values, not timestamps or receive-order priority. Identity-bearing
@@ -196,14 +223,36 @@ export function mergeCloudValues(
           ),
         ]);
       }
+      const hasDisclosure = path.length === 0 && [original, left, right].some((value) => disclosureConfiguration(value) !== undefined);
+      if (hasDisclosure) {
+        const b = disclosureConfiguration(original),
+          l = disclosureConfiguration(left),
+          r = disclosureConfiguration(right);
+        // Legacy absence carries no permission to replace known policy. Concurrent
+        // configurations require a complete choice, including widening flags.
+        const configuration =
+          l === undefined
+            ? r
+            : r === undefined
+              ? l
+              : equal(l, r) || equal(r, b)
+                ? l
+                : equal(l, b)
+                  ? r
+                  : conflict(['disclosureConfiguration'], 'identity', l, r);
+        if (!object(configuration)) throw new Error('Invalid merged disclosure configuration.');
+        entries.push(...Object.entries(configuration));
+      }
       for (const key of [...new Set([...Object.keys(original), ...Object.keys(left), ...Object.keys(right)])].sort()) {
+        if (hasDisclosure && ['disclosurePolicy', 'disclosureOverrides'].includes(key)) continue;
         if (hasProtected && ['protectedAlbums', 'protectedPhotos'].includes(key)) continue;
         if (hasScoped && ['photos', 'scopedMetadata'].includes(key)) continue;
         // These are recalculated by the manifest builder, never conflict choices.
         const value = path.length === 0 && derivedRoot.has(key) ? left[key] : merge(original[key], left[key], right[key], [...path, key]);
         if (value !== undefined) entries.push([key, value]);
       }
-      return Object.fromEntries(entries);
+      const result = Object.fromEntries(entries);
+      return hasDisclosure ? retainDisclosureScopes(result) : result;
     }
     if (Array.isArray(left) && Array.isArray(right) && (Array.isArray(before) || before === undefined)) {
       const original = Array.isArray(before) ? before : [];

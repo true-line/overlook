@@ -190,7 +190,7 @@ export async function prepareLegacyCloudCatalog(options: LegacyOptions, signal: 
     const resolver = discovery.resolveKey;
     const staged: Record<string, CloudObjectBinding> = {};
     const scopedOriginals = new Map(
-      manifest.schema === 17
+      'scopedMetadata' in manifest
         ? manifest.scopedMetadata.filter((entry) => entry.kind === 'item').map((entry) => [entry.objectId, entry])
         : [],
     );

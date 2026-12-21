@@ -35,7 +35,7 @@ export async function restoreBlobs(
   // Excluded records (ADR-0033 §4) have nothing to download; their rows
   // are placeholders the catalog restore writes on its own.
   const carried = blobPhotos(candidate.manifest.photos);
-  const scopedEntries = candidate.manifest.schema === 17 ? candidate.manifest.scopedMetadata : [];
+  const scopedEntries = 'scopedMetadata' in candidate.manifest ? candidate.manifest.scopedMetadata : [];
   const scoped = new Map(scopedEntries.filter((entry) => entry.kind === 'item').map((entry) => [entry.objectId, entry]));
   const scopedStore = new ScopedOriginalStore(paths.stagingDir);
   const manifestIds = new Set(carried.map((photo) => photo.id));

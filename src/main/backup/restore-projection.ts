@@ -1,3 +1,4 @@
+import { retainDisclosureOverrides } from '../../shared/disclosure/configuration.js';
 import type { RestoreMissingObject } from '../../shared/backup/restore-contract.js';
 import type { BackupManifestAlbumV2, RestorableBackupManifest } from './backup-manifest.js';
 import { coverageTotals } from './backup-manifest-coverage.js';
@@ -50,8 +51,8 @@ export function projectVerifiedManifest(
     const protectedPhotos = manifest.protectedPhotos.filter((photo) =>
       photo.objects.every((object) => object.status === 'offloaded' || !missingPaths.has(object.path)),
     );
-    if (manifest.schema === 17)
-      return {
+    if ('scopedMetadata' in manifest) {
+      const result = {
         ...manifest,
         ...ordinary,
         protectedPhotos,
@@ -60,6 +61,8 @@ export function projectVerifiedManifest(
         variantFamilies: manifest.variantFamilies.filter((family) => retainedPhotoIds.has(family.representativeId)),
         coverage: coverageTotals(ordinary.photos),
       };
+      return 'disclosurePolicy' in result ? { ...result, ...retainDisclosureOverrides(result, result) } : result;
+    }
     if (manifest.schema === 16)
       return {
         ...manifest,

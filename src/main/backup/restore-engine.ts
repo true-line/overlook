@@ -1,3 +1,5 @@
+import { restoredPhotoFacts } from './restore-photo-comparison.js';
+import { restoreDisclosureConfiguration } from '../disclosure/disclosure-backup.js';
 import { recordRestoredCloudBase } from './restore-cloud-base.js';
 import { keyResolverForId } from '../crypto/envelope-key-resolver.js';
 import * as custody from './restore-key-custody.js';
@@ -633,7 +635,7 @@ export class RestoreEngine {
     const thumbnails = this.deps.thumbnails(store);
     const skip = missingOriginalIds(missing);
     const scopedIds = new Set(
-      candidate.manifest.schema === 17
+      'scopedMetadata' in candidate.manifest
         ? candidate.manifest.scopedMetadata.filter((entry) => entry.kind === 'item').map((entry) => entry.objectId)
         : [],
     );
@@ -742,6 +744,7 @@ export class RestoreEngine {
       restoreEditRevisions(db, candidate.manifest);
       restoreProvenance(db, candidate.manifest);
       restoreVariantFamilies(db, candidate.manifest);
+      restoreDisclosureConfiguration(db, 'disclosurePolicy' in candidate.manifest ? candidate.manifest : {}, true);
       if (candidate.manifest.schema !== 2) new ProtectedRecoveryRepository(db).restore(candidate.manifest);
       if ('sidecars' in candidate.manifest) {
         const sidecarRepo = new SidecarRepository(db);
@@ -764,7 +767,7 @@ export class RestoreEngine {
       if (candidate.manifest.schema !== 2 && candidate.manifest.schema !== 3) {
         new ActivityRepository(db).restoreSnapshot(candidate.manifest.activity);
       }
-      const rebuilt = candidate.manifest.schema === 17 ? repo.scopedManifestSnapshot() : repo.manifestSnapshot();
+      const rebuilt = 'scopedMetadata' in candidate.manifest ? repo.scopedManifestSnapshot() : repo.manifestSnapshot();
       const expectedBoards = 'boards' in candidate.manifest ? candidate.manifest.boards : [];
       const expected = {
         keyIds: candidate.manifest.keyIds,
@@ -772,20 +775,20 @@ export class RestoreEngine {
         // `mediaInfo` is OPTIONAL in the manifest (absent = "not probed",
         // pre-#548 generations) and this consumer must normalize absence to
         // null: the rebuilt snapshot always carries the key.
-        photos: candidate.manifest.photos.map((photo) => ({ mediaInfo: null, ...photo })),
+        photos: candidate.manifest.photos.map((photo) => restoredPhotoFacts({ mediaInfo: null, ...photo })),
         albums: candidate.manifest.albums,
         boards: expectedBoards,
       };
       const actual = {
         keyIds: rebuilt.keyIds,
         totals: rebuilt.totals,
-        photos: rebuilt.photos,
+        photos: rebuilt.photos.map(restoredPhotoFacts),
         albums: rebuilt.albums,
         boards: boardsSnapshot(db),
       };
       if (!isDeepStrictEqual(actual, expected)) throw new RestoreError('corrupt', 'rebuilt catalog does not match the verified projection');
       const scopedIds = new Set(
-        candidate.manifest.schema === 17
+        'scopedMetadata' in candidate.manifest
           ? candidate.manifest.scopedMetadata.filter((entry) => entry.kind === 'item').map((entry) => entry.objectId)
           : [],
       );
@@ -797,7 +800,7 @@ export class RestoreEngine {
         blobPhotos(candidate.manifest.photos).filter((photo) => !scopedIds.has(photo.id)),
         skip,
       );
-      if (candidate.manifest.schema === 17)
+      if ('scopedMetadata' in candidate.manifest)
         await verifyRestoredScopedCustody(
           new ScopedOriginalStore(paths.stagingDir),
           discovery.resolveKey,

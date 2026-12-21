@@ -176,7 +176,7 @@ export function restoreManifest(
         },
       );
     }
-    if (manifest.schema === 17) {
+    if ('scopedMetadata' in manifest) {
       for (const entry of manifest.scopedMetadata) {
         run(
           db,
@@ -254,7 +254,7 @@ export function restoreManifest(
         excluded ? manifest.generatedAt : null,
       );
     }
-    if (manifest.schema === 17) {
+    if ('scopedMetadata' in manifest) {
       for (const entry of manifest.scopedMetadata) {
         if (entry.kind === 'item' && entry.spaceId !== null) {
           run(db, 'INSERT INTO scoped_item_spaces(photo_id, space_id) VALUES (?, ?)', entry.objectId, entry.spaceId);

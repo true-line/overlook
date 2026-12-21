@@ -1,3 +1,5 @@
+import { disclosureBackupSnapshot } from '../disclosure/disclosure-backup.js';
+import { retainDisclosureOverrides } from '../../shared/disclosure/configuration.js';
 import type BetterSqlite3 from 'better-sqlite3-multiple-ciphers';
 import { ScopedMetadataRepository } from '../db/scoped-metadata-repository.js';
 import { activityBackupSnapshot } from '../activity/activity-publication.js';
@@ -23,24 +25,22 @@ export function snapshotCloudCatalog(db: BetterSqlite3.Database, libraryId: stri
     const base = scoped.length === 0 ? repo.manifestSnapshot() : repo.scopedManifestSnapshot();
     const ids = new Set(base.photos.map((photo) => photo.id));
     const included = new Set(base.photos.filter((photo) => !('coverage' in photo)).map((photo) => photo.id));
+    const references = { ...base, ...albumTreeSnapshot(db), ...new ProtectedRecoveryRepository(db).snapshot(), scopedMetadata: scoped };
     return projectCloudCatalog({
+      ...retainDisclosureOverrides(disclosureBackupSnapshot(db), references),
       ...base,
-      schema: scoped.length === 0 ? 16 : 17,
-      ...(scoped.length === 0
-        ? {}
-        : {
-            scopedMetadata: scoped
-              .filter((entry) => entry.kind === 'space' || ids.has(entry.objectId))
-              .map((entry) => ({
-                kind: entry.kind,
-                objectId: entry.objectId,
-                keyId: entry.keyId,
-                blobRef: entry.blobRef,
-                spaceId: entry.spaceId,
-                sealedMetadata: entry.sealed.toString('base64'),
-                ciphertext: null,
-              })),
-          }),
+      schema: 18,
+      scopedMetadata: scoped
+        .filter((entry) => entry.kind === 'space' || ids.has(entry.objectId))
+        .map((entry) => ({
+          kind: entry.kind,
+          objectId: entry.objectId,
+          keyId: entry.keyId,
+          blobRef: entry.blobRef,
+          spaceId: entry.spaceId,
+          sealedMetadata: entry.sealed.toString('base64'),
+          ciphertext: null,
+        })),
       libraryId,
       generatedAt: new Date().toISOString(),
       coverage: coverageTotals(base.photos),
