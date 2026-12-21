@@ -358,7 +358,7 @@ test('shared companions survive root purge, export byte-exactly, and remain in b
   const shared = await w.latestManifest();
   assert.throws(
     () => parseBackupManifest({ ...shared, sidecars: shared.sidecars.map((entry) => ({ ...entry, ownerId: '../root' })) }),
-    /invalid schema-16/u,
+    /invalid schema-18/u,
   );
   assert.throws(
     () =>

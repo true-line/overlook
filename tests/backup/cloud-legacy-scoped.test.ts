@@ -1,3 +1,4 @@
+import { parseBackupManifest } from '../../src/main/backup/backup-manifest.js';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -36,7 +37,17 @@ for (const custody of ['available', 'removed', 'corrupt'] as const) {
       ...libraryDataBackupDeps(w.db, w.photos),
       manifestSnapshot: () => w.photos.manifestSnapshot(),
       libraryId: () => ID,
-      sealManifest: (json) => buffer(Readable.from([json]).pipe(createEncryptStream(w.keys.currentKey(), { photoId: 'manifest' }))),
+      // Simulate the actual historical writer, even though BackupEngine now emits 18.
+      sealManifest: (json) => {
+        const parsed = parseBackupManifest(JSON.parse(json) as unknown);
+        assert.ok(parsed.restorable && parsed.manifest.schema === 18);
+        const { disclosurePolicy: _policy, disclosureOverrides: _overrides, ...legacy } = parsed.manifest;
+        return buffer(
+          Readable.from([JSON.stringify({ ...legacy, schema: 17 })]).pipe(
+            createEncryptStream(w.keys.currentKey(), { photoId: 'manifest' }),
+          ),
+        );
+      },
       sealRecoveryBootstrap: createRecoveryBootstrapSealer(w.keys, () => ID),
       settings: () => ({ throttlePercent: null, wifiOnly: false, autoBackupOnImport: false }),
       network: () => 'wifi',
