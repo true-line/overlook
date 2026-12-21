@@ -103,9 +103,9 @@ test('item and space custody both gate the photo projection and backup eligibili
   metadata.put(space);
   metadata.assignSpace('photo', 'space');
   assert.throws(() => run(db, `UPDATE photos SET file_name = 'private.jpg' WHERE id = 'photo'`), /contains metadata/u);
-  run(db, `INSERT INTO albums(id, name, created_at, position) VALUES ('album', 'name', 'now', 1)`);
+  run(db, `INSERT INTO collections(id, name, created_at, position) VALUES ('album', 'name', 'now', 1)`);
   assert.throws(
-    () => run(db, `INSERT INTO album_photos(album_id, photo_id, position) VALUES ('album', 'photo', 1)`),
+    () => run(db, `INSERT INTO collection_photos(album_id, photo_id, position) VALUES ('album', 'photo', 1)`),
     /requires sealed associated metadata/u,
   );
   assert.equal(photos.get('photo')?.locked, true);

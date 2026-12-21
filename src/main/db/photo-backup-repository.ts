@@ -97,13 +97,13 @@ export function manifestSnapshot(
     const photoIds = new Set(photos.map((photo) => photo.id));
     const albumRows = queryAll<{ id: string; name: string; createdAt: string; position: number }>(
       db,
-      `SELECT id, name, created_at AS createdAt, position FROM albums WHERE kind = 'album' ORDER BY position, id`,
+      `SELECT id, name, created_at AS createdAt, position FROM collections WHERE kind = 'album' ORDER BY position, id`,
     );
     const members = queryAll<{ albumId: string; photoId: string }>(
       db,
       `SELECT ap.album_id AS albumId, ap.photo_id AS photoId
-         FROM album_photos ap
-         JOIN albums a ON a.id = ap.album_id
+         FROM collection_photos ap
+         JOIN collections a ON a.id = ap.album_id
          JOIN ordinary_visible_photos p ON p.id = ap.photo_id
          JOIN sync_ledger l ON l.photo_id = p.id
         WHERE ${recoverable}
@@ -143,7 +143,7 @@ export function restoreManifest(
   db.transaction(() => {
     const occupied = queryGet<{ count: number }>(
       db,
-      `SELECT (SELECT count(*) FROM photos) + (SELECT count(*) FROM albums) + (SELECT count(*) FROM keys) + (SELECT count(*) FROM boards) AS count`,
+      `SELECT (SELECT count(*) FROM photos) + (SELECT count(*) FROM collections) + (SELECT count(*) FROM keys) + (SELECT count(*) FROM boards) AS count`,
     );
     if ((occupied?.count ?? 0) !== 0) throw new Error('restore requires an empty staged catalog');
     // Keyring rows (#517): registry facts from the manifest, presence from
@@ -262,9 +262,9 @@ export function restoreManifest(
       }
     }
     for (const album of manifest.albums) {
-      runNamed(db, `INSERT INTO albums (id, name, created_at, position) VALUES (@id, @name, @createdAt, @position)`, album);
+      runNamed(db, `INSERT INTO collections (id, name, created_at, position) VALUES (@id, @name, @createdAt, @position)`, album);
       for (const [position, photoId] of album.photoIds.entries()) {
-        run(db, `INSERT INTO album_photos (album_id, photo_id, position) VALUES (?, ?, ?)`, album.id, photoId, position);
+        run(db, `INSERT INTO collection_photos (album_id, photo_id, position) VALUES (?, ?, ?)`, album.id, photoId, position);
       }
     }
   })();

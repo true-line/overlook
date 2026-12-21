@@ -10,7 +10,7 @@ export interface AlbumOrderResult {
 }
 
 export function readAlbumOrder(db: BetterSqlite3.Database): string[] {
-  return queryAll<{ id: string }>(db, 'SELECT id FROM albums ORDER BY position, id').map(({ id }) => id);
+  return queryAll<{ id: string }>(db, 'SELECT id FROM collections ORDER BY position, id').map(({ id }) => id);
 }
 
 export function replaceAlbumOrder(db: BetterSqlite3.Database, order: readonly string[]): AlbumOrderResult {
@@ -25,7 +25,7 @@ export function replaceAlbumOrder(db: BetterSqlite3.Database, order: readonly st
     const changed = before.some((id, index) => id !== after[index]);
     if (changed) {
       for (const [position, id] of after.entries()) {
-        runNamed(db, 'UPDATE albums SET position = @position WHERE id = @id', { id, position });
+        runNamed(db, 'UPDATE collections SET position = @position WHERE id = @id', { id, position });
       }
     }
     return { changed, before, after };

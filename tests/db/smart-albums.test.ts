@@ -201,10 +201,13 @@ function assertAgrees(world: World, doc: SmartPredicate, label: string): string[
 describe('smart albums (#514)', () => {
   test('migration 030 adds a JSON-checked predicate column', () => {
     const { db } = world();
-    const columns = queryAll<{ name: string }>(db, 'PRAGMA table_info(albums)').map((row) => row.name);
+    const columns = queryAll<{ name: string }>(db, 'PRAGMA table_info(collections)').map((row) => row.name);
     assert.ok(columns.includes('predicate'));
     assert.throws(() =>
-      run(db, `INSERT INTO albums (id, name, created_at, position, kind, predicate) VALUES ('x', 'x', 'now', 0, 'smart', '{not json')`),
+      run(
+        db,
+        `INSERT INTO collections (id, name, created_at, position, kind, predicate) VALUES ('x', 'x', 'now', 0, 'smart', '{not json')`,
+      ),
     );
   });
 
@@ -303,8 +306,8 @@ describe('smart albums (#514)', () => {
     assert.equal(copy?.count, 6);
     assert.deepEqual(readAlbumTags(w.db).get('fuji-copy'), ['gear']);
     assert.equal(
-      queryAll<{ p: string }>(w.db, `SELECT predicate AS p FROM albums WHERE id = 'fuji'`)[0]?.p,
-      queryAll<{ p: string }>(w.db, `SELECT predicate AS p FROM albums WHERE id = 'fuji-copy'`)[0]?.p,
+      queryAll<{ p: string }>(w.db, `SELECT predicate AS p FROM collections WHERE id = 'fuji'`)[0]?.p,
+      queryAll<{ p: string }>(w.db, `SELECT predicate AS p FROM collections WHERE id = 'fuji-copy'`)[0]?.p,
       'the copy carries the document byte for byte',
     );
     w.repo.renameAlbum('fuji-copy', 'Renamed');
@@ -312,7 +315,7 @@ describe('smart albums (#514)', () => {
     assert.deepEqual(w.repo.deleteAlbum('fuji-copy'), [], 'no members to re-manifest');
     // A Smart Album never takes members.
     assert.throws(() => w.repo.addToAlbum('fuji', ['01J8SMART000']));
-    assert.equal(queryAll<{ n: number }>(w.db, 'SELECT count(*) AS n FROM album_photos')[0]?.n, 0);
+    assert.equal(queryAll<{ n: number }>(w.db, 'SELECT count(*) AS n FROM collection_photos')[0]?.n, 0);
     assert.equal(queryAll<{ n: number }>(w.db, 'SELECT count(*) AS n FROM photos')[0]?.n, before);
     // Deleting the folder recursively counts the Smart Album apart from albums.
     const removed = deleteFolder(w.db, 'trips', { mode: 'recursive' });
@@ -325,7 +328,7 @@ describe('smart albums (#514)', () => {
     const w = world();
     createCollection(w.db, { id: 'future', name: 'Future', kind: 'smart', parentId: null });
     const raw = '{"version":99,"composition":"and","groups":[{"facet":"hologram","values":["x"]}]}';
-    run(w.db, 'UPDATE albums SET predicate = ? WHERE id = ?', raw, 'future');
+    run(w.db, 'UPDATE collections SET predicate = ? WHERE id = ?', raw, 'future');
     const stored = readSmartAlbums(w.db).get('future');
     assert.equal(stored?.predicate, null);
     assert.match(stored?.unsupported ?? '', /newer than this app/u);
@@ -333,7 +336,7 @@ describe('smart albums (#514)', () => {
     assert.equal(listing?.count, 0);
     assert.equal(listing?.predicate, null);
     assert.equal(listing?.unsupported, stored?.unsupported);
-    assert.equal(queryAll<{ p: string }>(w.db, `SELECT predicate AS p FROM albums WHERE id = 'future'`)[0]?.p, raw);
+    assert.equal(queryAll<{ p: string }>(w.db, `SELECT predicate AS p FROM collections WHERE id = 'future'`)[0]?.p, raw);
     // An unknown facet at the current version fails closed too.
     assert.match(
       parseSmartPredicate({ version: 1, composition: 'and', groups: [{ facet: 'hologram', values: ['x'] }] }).ok ? '' : 'closed',

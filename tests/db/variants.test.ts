@@ -184,7 +184,7 @@ describe('VariantRepository (#496)', () => {
     assert.equal(variant.deletedAt, null);
     assert.equal(variant.syncState, 'local');
     assert.deepEqual(
-      queryAll<{ album_id: string; position: number }>(db, `SELECT album_id, position FROM album_photos WHERE photo_id = 'P2'`),
+      queryAll<{ album_id: string; position: number }>(db, `SELECT album_id, position FROM collection_photos WHERE photo_id = 'P2'`),
       [{ album_id: 'A1', position: 1 }],
     );
     assert.equal(queryGet<{ dirty: number }>(db, `SELECT dirty FROM sync_ledger WHERE photo_id = 'P2'`)?.dirty, 1);

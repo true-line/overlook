@@ -98,8 +98,8 @@ describe('dev seed', () => {
     // Albums exist with deterministic membership.
     const albums = queryAll<{ name: string; members: number }>(
       first.db,
-      `SELECT a.name, count(ap.photo_id) AS members FROM albums a
-       LEFT JOIN album_photos ap ON ap.album_id = a.id GROUP BY a.id ORDER BY a.position`,
+      `SELECT a.name, count(ap.photo_id) AS members FROM collections a
+       LEFT JOIN collection_photos ap ON ap.album_id = a.id GROUP BY a.id ORDER BY a.position`,
     );
     assert.deepEqual(
       albums.map((album) => album.name),

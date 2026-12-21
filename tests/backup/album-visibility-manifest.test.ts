@@ -70,7 +70,7 @@ describe('album visibility in backup manifests (#494)', () => {
     for (const id of ['hikes', 'family']) {
       run(
         db,
-        `INSERT INTO albums (id, name, created_at, position) VALUES (?, ?, '2026-07-01T00:00:00.000Z', ?)`,
+        `INSERT INTO collections (id, name, created_at, position) VALUES (?, ?, '2026-07-01T00:00:00.000Z', ?)`,
         id,
         id,
         id === 'hikes' ? 0 : 1,
@@ -82,11 +82,11 @@ describe('album visibility in backup manifests (#494)', () => {
        VALUES ('P1', 'a.jpg', 'jpeg', 10, 10, 1, 'h1', '2026-06-01T00:00:00.000Z', 'test', 1, 1)`,
     );
     run(db, `INSERT INTO sync_ledger (photo_id, status, dirty) VALUES ('P1', 'local', 1)`);
-    run(db, `INSERT INTO album_photos (album_id, photo_id, position) VALUES ('hikes', 'P1', 0)`);
+    run(db, `INSERT INTO collection_photos (album_id, photo_id, position) VALUES ('hikes', 'P1', 0)`);
     const manifest = buildBackupManifestV8({ libraryId: '01JZZZZZZZZZZZZZZZZZZZZZZZ', generatedAt: '2026-09-01T00:00:00.000Z', snapshot });
     restoreAlbumVisibility(db, manifest);
     assert.deepEqual(
-      queryAll<{ id: string; show: number }>(db, 'SELECT id, show_in_all_photos AS show FROM albums ORDER BY position').map((r) => [
+      queryAll<{ id: string; show: number }>(db, 'SELECT id, show_in_all_photos AS show FROM collections ORDER BY position').map((r) => [
         r.id,
         r.show,
       ]),
@@ -97,7 +97,7 @@ describe('album visibility in backup manifests (#494)', () => {
     );
     assert.deepEqual(queryAll<{ flag: number }>(db, `SELECT in_all_photos AS flag FROM photos WHERE id = 'P1'`), [{ flag: 0 }]);
     assert.equal(albumVisibilityMatches(db, manifest), true);
-    run(db, `UPDATE albums SET show_in_all_photos = 1 WHERE id = 'hikes'`);
+    run(db, `UPDATE collections SET show_in_all_photos = 1 WHERE id = 'hikes'`);
     assert.equal(albumVisibilityMatches(db, manifest), false, 'a restored policy that drifted fails the verification');
     db.close();
   });

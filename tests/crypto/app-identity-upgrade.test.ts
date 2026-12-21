@@ -123,7 +123,7 @@ describe('macOS app-identity upgrade custody (#374)', () => {
     const upgradedDb = openLibraryDatabase({ path: join(dataDir, 'library.db'), dbKey: upgradedDbKey });
     const upgradedRepo = new PhotosRepository(upgradedDb);
     assert.equal(upgradedRepo.stats().photos, 8);
-    assert.equal(queryAll<{ count: number }>(upgradedDb, 'SELECT count(*) AS count FROM albums')[0]?.count, 4);
+    assert.equal(queryAll<{ count: number }>(upgradedDb, 'SELECT count(*) AS count FROM collections')[0]?.count, 4);
     assert.deepEqual(
       new ScopedSettingsStore({ profileFilePath: settingsPath, libraryFilePath: () => join(dataDir, 'settings.json') }).get(),
       expectedSettings,

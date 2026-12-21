@@ -72,15 +72,15 @@ function world() {
 }
 
 describe('album folders (#505)', () => {
-  test('migration 029 adds the tree columns and the separate tag vocabulary', () => {
+  test('collection tables retain the tree columns and the separate tag vocabulary', () => {
     const { db } = world();
-    const columns = queryAll<{ name: string }>(db, 'PRAGMA table_info(albums)').map((row) => row.name);
+    const columns = queryAll<{ name: string }>(db, 'PRAGMA table_info(collections)').map((row) => row.name);
     for (const column of ['kind', 'parent_id', 'inherits_visibility']) assert.ok(columns.includes(column), column);
     const tables = queryAll<{ name: string }>(db, `SELECT name FROM sqlite_master WHERE type = 'table'`).map((row) => row.name);
-    assert.ok(tables.includes('album_tags') && tables.includes('album_tag_links'));
+    assert.ok(tables.includes('collection_tags') && tables.includes('collection_tag_links'));
     // ADR-0030 §1: no shared identifier with photo keywords — the tag tables
-    // reference albums only.
-    const links = queryAll<{ name: string }>(db, 'PRAGMA table_info(album_tag_links)').map((row) => row.name);
+    // reference collections only.
+    const links = queryAll<{ name: string }>(db, 'PRAGMA table_info(collection_tag_links)').map((row) => row.name);
     assert.deepEqual(links, ['album_id', 'tag_id']);
     db.close();
   });
@@ -284,7 +284,7 @@ describe('album folders (#505)', () => {
     assert.deepEqual(order(), []);
     assert.equal(repo.get(p.id)?.id, p.id, 'photos survive');
     assert.equal(inAllPhotos(p.id), 1);
-    assert.equal(queryAll(db, 'SELECT 1 FROM album_photos').length, 0);
+    assert.equal(queryAll(db, 'SELECT 1 FROM collection_photos').length, 0);
     assert.equal(
       queryAll<{ dirty: number }>(db, `SELECT dirty FROM sync_ledger WHERE photo_id = '${p.id}'`)[0]?.dirty,
       1,
@@ -303,10 +303,10 @@ describe('album folders (#505)', () => {
     assert.deepEqual(setAlbumTags(db, 'iceland', ['TRAVEL'], newId), ['TRAVEL']);
     assert.deepEqual(readAlbumTags(db).get('iceland'), ['Travel'], 'the first spelling is the vocabulary entry');
     assert.deepEqual(listing('trips').tags, ['Family', 'Travel']);
-    assert.equal(queryAll(db, 'SELECT id FROM album_tags').length, 2);
+    assert.equal(queryAll(db, 'SELECT id FROM collection_tags').length, 2);
     setAlbumTags(db, 'trips', [], newId);
     assert.deepEqual(readAlbumTags(db).get('trips'), undefined);
-    assert.equal(queryAll(db, 'SELECT id FROM album_tags').length, 1, 'Family is pruned, Travel is still linked');
+    assert.equal(queryAll(db, 'SELECT id FROM collection_tags').length, 1, 'Family is pruned, Travel is still linked');
     assert.throws(() => setAlbumTags(db, 'ghost', ['x'], newId), /does not exist/u);
     const p = photo();
     repo.insert(p);

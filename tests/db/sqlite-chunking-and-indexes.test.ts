@@ -71,7 +71,7 @@ function createWorld() {
   };
 }
 
-describe('SQLite chunking, album_photos index, smart-album batch counts, and stats dedup (#1439)', () => {
+describe('SQLite chunking, collection_photos index, smart-album batch counts, and stats dedup (#1439)', () => {
   test('PhotoMetadataRepository.rows and DisclosureRepository.overridesFor chunk >35,000 IDs safely', () => {
     const w = createWorld();
     w.insert('P-FIRST');
@@ -106,18 +106,21 @@ describe('SQLite chunking, album_photos index, smart-album batch counts, and sta
     dbClose(w.db);
   });
 
-  test('migration 49 creates idx_album_photos_photo and serves WHERE photo_id = ? via index', () => {
+  test('the collection schema keeps idx_collection_photos_photo and serves WHERE photo_id = ? via index', () => {
     const w = createWorld();
     assert.equal(MIGRATIONS.find((migration) => migration.version === 49)?.name, 'album-photos-photo-index');
-    const indexes = queryAll<{ name: string }>(w.db, `SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'album_photos'`);
-    assert.ok(indexes.some((row) => row.name === 'idx_album_photos_photo'));
+    const indexes = queryAll<{ name: string }>(
+      w.db,
+      `SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'collection_photos'`,
+    );
+    assert.ok(indexes.some((row) => row.name === 'idx_collection_photos_photo'));
 
-    const plan = queryAll<{ detail: string }>(w.db, `EXPLAIN QUERY PLAN SELECT album_id FROM album_photos WHERE photo_id = @photoId`, {
+    const plan = queryAll<{ detail: string }>(w.db, `EXPLAIN QUERY PLAN SELECT album_id FROM collection_photos WHERE photo_id = @photoId`, {
       photoId: 'P-ANY',
     });
     assert.ok(
-      plan.some((row) => row.detail.includes('idx_album_photos_photo')),
-      `expected idx_album_photos_photo in query plan, got: ${JSON.stringify(plan)}`,
+      plan.some((row) => row.detail.includes('idx_collection_photos_photo')),
+      `expected idx_collection_photos_photo in query plan, got: ${JSON.stringify(plan)}`,
     );
     dbClose(w.db);
   });
@@ -209,7 +212,7 @@ describe('SQLite chunking, album_photos index, smart-album batch counts, and sta
       parentId: null,
       predicate: { version: 1, composition: 'and', groups: [] },
     });
-    run(w.db, `UPDATE albums SET predicate = ? WHERE id = 'SA-UNSUPPORTED'`, JSON.stringify({ version: 99, groups: [] }));
+    run(w.db, `UPDATE collections SET predicate = ? WHERE id = 'SA-UNSUPPORTED'`, JSON.stringify({ version: 99, groups: [] }));
 
     const stored = readSmartAlbums(w.db);
     const batched = smartAlbumCounts(w.db, stored);

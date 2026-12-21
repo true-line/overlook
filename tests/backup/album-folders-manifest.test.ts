@@ -15,7 +15,9 @@ import {
 import { albumVisibilityMatches, restoreAlbumVisibility } from '../../src/main/backup/restore-album-visibility.js';
 import { albumTreeSnapshot } from '../../src/main/db/album-tree-repository.js';
 import { openLibraryDatabase } from '../../src/main/db/database.js';
+import { PhotosRepository } from '../../src/main/db/photos-repository.js';
 import { queryAll, run } from '../../src/main/db/sql.js';
+import { manifest as catalogFixture } from './cloud-catalog-fixture.js';
 
 // #505 / ADR-0030 §5 + §7: folders, placements, folder policies, and tags are
 // library data in the manifest (schema 9). Restore validates the tree before
@@ -117,30 +119,28 @@ describe('album folders in backup manifests (#505)', () => {
   test('restore writes the tree, settles inherited policy from the rows, and verifies it', () => {
     const open = () =>
       openLibraryDatabase({ path: join(mkdtempSync(join(tmpdir(), 'overlook-folders-restore-')), 'library.db'), dbKey: randomBytes(32) });
-    const seed = (db: ReturnType<typeof open>): void => {
-      run(db, `INSERT INTO keys (id, wrapped_key, created_at) VALUES (1, 'test', '2026-01-01T00:00:00.000Z')`);
-      for (const row of snapshot.albums) {
-        run(db, `INSERT INTO albums (id, name, created_at, position) VALUES (?, ?, ?, ?)`, row.id, row.name, row.createdAt, row.position);
-      }
-      run(
-        db,
-        `INSERT INTO photos (id, file_name, file_kind, width, height, bytes, content_hash, imported_at, import_source, key_id, in_all_photos)
-         VALUES ('P1', 'a.jpg', 'jpeg', 10, 10, 1, 'h1', '2026-06-01T00:00:00.000Z', 'test', 1, 1)`,
-      );
-      run(db, `INSERT INTO sync_ledger (photo_id, status, dirty) VALUES ('P1', 'local', 1)`);
-      run(db, `INSERT INTO album_photos (album_id, photo_id, position) VALUES ('hikes', 'P1', 0)`);
+    const fixture = catalogFixture();
+    const withMembership = {
+      ...snapshot,
+      photos: fixture.photos,
+      keyIds: fixture.keyIds,
+      totals: { ...fixture.totals, albums: snapshot.albums.length },
+      albums: [{ ...album('hikes', 1), photoIds: ['p'] }, album('family', 2)],
     };
+    const keys = [{ id: 1, wrappedKey: 'test', createdAt: AT, status: 'active' as const }];
     const db = open();
-    seed(db);
-    const manifest = build({});
+    const repo = new PhotosRepository(db);
+    const manifest = build(withMembership);
+    repo.restoreManifest(manifest, keys);
     restoreAlbumVisibility(db, manifest);
+    assert.deepEqual(repo.manifestSnapshot().albums, manifest.albums);
     const tree = albumTreeSnapshot(db);
     assert.deepEqual(tree.folders, snapshot.folders);
     assert.deepEqual(tree.albumTree, snapshot.albumTree);
     assert.deepEqual(
       queryAll<{ id: string; show: number; inherits: number }>(
         db,
-        'SELECT id, show_in_all_photos AS show, inherits_visibility AS inherits FROM albums ORDER BY position',
+        'SELECT id, show_in_all_photos AS show, inherits_visibility AS inherits FROM collections ORDER BY position',
       ).map((row) => [row.id, row.show, row.inherits]),
       [
         ['trips', 0, 0],
@@ -148,17 +148,17 @@ describe('album folders in backup manifests (#505)', () => {
         ['family', 1, 0],
       ],
     );
-    assert.deepEqual(queryAll<{ flag: number }>(db, `SELECT in_all_photos AS flag FROM photos WHERE id = 'P1'`), [{ flag: 0 }]);
+    assert.deepEqual(queryAll<{ flag: number }>(db, `SELECT in_all_photos AS flag FROM photos WHERE id = 'p'`), [{ flag: 0 }]);
     assert.equal(albumVisibilityMatches(db, manifest), true);
-    run(db, `UPDATE albums SET parent_id = NULL WHERE id = 'hikes'`);
+    run(db, `UPDATE collections SET parent_id = NULL WHERE id = 'hikes'`);
     assert.equal(albumVisibilityMatches(db, manifest), false, 'a restored tree that drifted fails the verification');
     db.close();
 
     // A schema-8 manifest restores every album at the top level and matches that expectation.
     const legacy = open();
-    seed(legacy);
-    const { folders: _folders, albumTree: _albumTree, ...v8Snapshot } = snapshot;
+    const { folders: _folders, albumTree: _albumTree, ...v8Snapshot } = withMembership;
     const v8 = buildBackupManifestV8({ libraryId: LIBRARY, generatedAt: AT, snapshot: v8Snapshot });
+    new PhotosRepository(legacy).restoreManifest(v8, keys);
     restoreAlbumVisibility(legacy, v8);
     assert.deepEqual(albumTreeSnapshot(legacy).folders, []);
     assert.equal(albumVisibilityMatches(legacy, v8), true);

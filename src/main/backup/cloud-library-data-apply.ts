@@ -13,7 +13,8 @@ import { hashEditRevision } from '../db/edit-revision-repository.js';
 import { cloudCatalogSchema, projectCloudCatalog, type CloudCatalog } from './cloud-catalog.js';
 import type { CloudBackupManifest } from './cloud-manifest.js';
 
-type Table = 'albums' | 'boards' | 'edit_revisions' | 'protected_album_records' | 'protected_photo_records' | 'protected_remote_objects';
+type Table =
+  'collections' | 'boards' | 'edit_revisions' | 'protected_album_records' | 'protected_photo_records' | 'protected_remote_objects';
 interface Context {
   readonly db: BetterSqlite3.Database;
   readonly manifest: CloudBackupManifest;
@@ -57,7 +58,7 @@ function applyCollections({ db, manifest, previous, target }: Context): void {
     const placement = placements.get(album.id);
     upsert(
       db,
-      'albums',
+      'collections',
       {
         id: album.id,
         name: album.name,
@@ -72,15 +73,15 @@ function applyCollections({ db, manifest, previous, target }: Context): void {
       ['id'],
     );
     for (const id of [...(priorAlbums.get(album.id)?.photoIds ?? []), ...album.photoIds]) members.add(id);
-    run(db, 'DELETE FROM album_photos WHERE album_id = ?', album.id);
+    run(db, 'DELETE FROM collection_photos WHERE album_id = ?', album.id);
     for (const [position, id] of album.photoIds.entries())
-      run(db, 'INSERT INTO album_photos (album_id, photo_id, position) VALUES (?, ?, ?)', album.id, id, position);
+      run(db, 'INSERT INTO collection_photos (album_id, photo_id, position) VALUES (?, ?, ?)', album.id, id, position);
     setAlbumTags(db, album.id, placement?.tags ?? [], randomUUID);
   }
   for (const folder of manifest.folders.filter((row) => changed.has(row.id))) {
     upsert(
       db,
-      'albums',
+      'collections',
       {
         id: folder.id,
         name: folder.name,
@@ -99,7 +100,7 @@ function applyCollections({ db, manifest, previous, target }: Context): void {
   for (const album of manifest.smartAlbums.filter((row) => changed.has(row.id))) {
     upsert(
       db,
-      'albums',
+      'collections',
       {
         id: album.id,
         name: album.name,
@@ -119,7 +120,7 @@ function applyCollections({ db, manifest, previous, target }: Context): void {
   for (const row of [...previous.albums, ...previous.folders, ...previous.smartAlbums])
     if (!ids.has(row.id)) {
       for (const id of priorAlbums.get(row.id)?.photoIds ?? []) members.add(id);
-      run(db, 'DELETE FROM albums WHERE id = ?', row.id);
+      run(db, 'DELETE FROM collections WHERE id = ?', row.id);
     }
   const visibilityChanged =
     canonicalJson([...priorHidden].sort()) !== canonicalJson([...hidden].sort()) ||

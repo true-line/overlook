@@ -161,7 +161,7 @@ export function buildQueryPlan(
   if (request.chips?.raw === true) filters.push(RAW_WHERE);
   if (request.chips?.offloaded === true) filters.push(`p.id IN (SELECT photo_id FROM sync_ledger WHERE status = 'offloaded')`);
   if (request.chips?.localOnly === true) filters.push(`p.id IN (SELECT photo_id FROM sync_ledger WHERE status = 'local')`);
-  if (request.albumId !== undefined) filters.push('p.id IN (SELECT photo_id FROM album_photos WHERE album_id = @albumId)');
+  if (request.albumId !== undefined) filters.push('p.id IN (SELECT photo_id FROM collection_photos WHERE album_id = @albumId)');
   // Facet filters and Smart Albums share one compiler (ADR-0030 §3).
   const predicate = request.predicate === undefined ? null : compilePredicate(request.predicate);
   if (predicate !== null && request.predicate?.groups.length !== 0) filters.push(predicate.where);

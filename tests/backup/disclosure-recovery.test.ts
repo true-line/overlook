@@ -47,8 +47,8 @@ test('bootstrap recovery and subsequent two-device sync retain policy, overrides
   assert.ok(photo);
   const stored = await a.blobs.putOriginal(Readable.from([sampleJpeg(1)]), a.keys.currentKey(), photo.id);
   a.repo.insert({ ...photo, ...stored, keyId: a.keys.currentKey().id });
-  run(a.db, 'INSERT INTO albums (id, name, created_at, position) VALUES (?, ?, ?, ?)', 'c', 'Test', photo.importedAt, 0);
-  run(a.db, 'INSERT INTO album_photos (album_id, photo_id, position) VALUES (?, ?, ?)', 'c', photo.id, 0);
+  run(a.db, 'INSERT INTO collections (id, name, created_at, position) VALUES (?, ?, ?, ?)', 'c', 'Test', photo.importedAt, 0);
+  run(a.db, 'INSERT INTO collection_photos (album_id, photo_id, position) VALUES (?, ?, ?)', 'c', photo.id, 0);
   const source = new DisclosureRepository(a.db);
   source.writePolicy({
     ...DEFAULT_DISCLOSURE_POLICY,

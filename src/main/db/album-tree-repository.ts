@@ -34,7 +34,7 @@ export function readAlbumTree(db: BetterSqlite3.Database): AlbumTreeRow[] {
   }>(
     db,
     `SELECT id, name, kind, parent_id AS parentId, position, show_in_all_photos AS show, inherits_visibility AS inherits
-       FROM albums ORDER BY position, id`,
+       FROM collections ORDER BY position, id`,
   ).map((row) => ({
     id: row.id,
     name: row.name,
@@ -117,7 +117,7 @@ export function depthFirstOrder(rows: readonly AlbumTreeRow[], override?: { pare
 
 function writePositions(db: BetterSqlite3.Database, order: readonly string[]): void {
   for (const [position, id] of order.entries()) {
-    runNamed(db, 'UPDATE albums SET position = @position WHERE id = @id AND position != @position', { id, position });
+    runNamed(db, 'UPDATE collections SET position = @position WHERE id = @id AND position != @position', { id, position });
   }
 }
 
@@ -148,7 +148,7 @@ function memberFlags(db: BetterSqlite3.Database, albumIds: Iterable<string>): Ma
   for (const albumId of albumIds) {
     for (const row of queryAll<{ id: string; flag: number }>(
       db,
-      'SELECT p.id, p.in_all_photos AS flag FROM photos p WHERE p.id IN (SELECT photo_id FROM album_photos WHERE album_id = @albumId)',
+      'SELECT p.id, p.in_all_photos AS flag FROM photos p WHERE p.id IN (SELECT photo_id FROM collection_photos WHERE album_id = @albumId)',
       { albumId },
     )) {
       flags.set(row.id, row.flag);
@@ -169,7 +169,7 @@ export function refreshInheritedVisibility(db: BetterSqlite3.Database): string[]
       for (const child of children.get(parentId) ?? []) {
         const effective = child.inheritsVisibility && parentShow !== null ? parentShow : child.showInAllPhotos;
         if (effective !== child.showInAllPhotos) {
-          runNamed(db, 'UPDATE albums SET show_in_all_photos = @show WHERE id = @id', { id: child.id, show: effective ? 1 : 0 });
+          runNamed(db, 'UPDATE collections SET show_in_all_photos = @show WHERE id = @id', { id: child.id, show: effective ? 1 : 0 });
           changedAlbums.push(child.id);
         }
         visit(child.id, effective);
@@ -201,8 +201,8 @@ export function createCollection(db: BetterSqlite3.Database, input: CreateCollec
     const parent = input.parentId === null ? undefined : rows.get(input.parentId);
     runNamed(
       db,
-      `INSERT INTO albums (id, name, created_at, position, kind, parent_id, show_in_all_photos, inherits_visibility)
-       VALUES (@id, @name, @createdAt, (SELECT COALESCE(max(position) + 1, 0) FROM albums), @kind, @parentId, @show, @inherits)`,
+      `INSERT INTO collections (id, name, created_at, position, kind, parent_id, show_in_all_photos, inherits_visibility)
+       VALUES (@id, @name, @createdAt, (SELECT COALESCE(max(position) + 1, 0) FROM collections), @kind, @parentId, @show, @inherits)`,
       {
         id: input.id,
         name: input.name,
@@ -238,8 +238,8 @@ export function moveCollection(db: BetterSqlite3.Database, albumId: string, pare
     if (parentChanged)
       runNamed(
         db,
-        `UPDATE albums SET parent_id = @parentId, inherits_visibility = @inherits,
-              position = (SELECT max(position) + 1 FROM albums)
+        `UPDATE collections SET parent_id = @parentId, inherits_visibility = @inherits,
+              position = (SELECT max(position) + 1 FROM collections)
         WHERE id = @albumId`,
         { albumId, parentId, inherits: parentId !== null && node.showInAllPhotos ? 1 : 0 },
       );
@@ -258,10 +258,10 @@ export function setCollectionVisibility(db: BetterSqlite3.Database, albumId: str
     if (node === undefined) throw new Error(`album ${albumId} does not exist`);
     if (mode === 'inherit') {
       if (node.parentId === null) throw new Error(`album ${albumId} has no folder to inherit from`);
-      run(db, 'UPDATE albums SET inherits_visibility = 1 WHERE id = ?', albumId);
+      run(db, 'UPDATE collections SET inherits_visibility = 1 WHERE id = ?', albumId);
       return refreshInheritedVisibility(db);
     }
-    run(db, 'UPDATE albums SET inherits_visibility = 0 WHERE id = ?', albumId);
+    run(db, 'UPDATE collections SET inherits_visibility = 0 WHERE id = ?', albumId);
     const own = writeAlbumVisibility(db, albumId, mode);
     return [...new Set([...own, ...refreshInheritedVisibility(db)])];
   })();
@@ -306,7 +306,7 @@ export function deleteFolder(db: BetterSqlite3.Database, folderId: string, delet
       }
       runNamed(
         db,
-        `UPDATE albums SET parent_id = @destinationId,
+        `UPDATE collections SET parent_id = @destinationId,
                 inherits_visibility = CASE WHEN @destinationId IS NULL THEN 0 ELSE inherits_visibility END
           WHERE parent_id = @folderId`,
         { destinationId, folderId },
@@ -323,18 +323,18 @@ export function deleteFolder(db: BetterSqlite3.Database, folderId: string, delet
           albums += 1;
           for (const { photoId } of queryAll<{ photoId: string }>(
             db,
-            `SELECT ap.photo_id AS photoId FROM album_photos ap
+            `SELECT ap.photo_id AS photoId FROM collection_photos ap
                JOIN ordinary_visible_photos p ON p.id = ap.photo_id WHERE ap.album_id = @albumId`,
             { albumId: id },
           )) {
             members.add(photoId);
           }
         }
-        run(db, 'DELETE FROM albums WHERE id = ?', id);
+        run(db, 'DELETE FROM collections WHERE id = ?', id);
         removedIds.push(id);
       }
     }
-    run(db, 'DELETE FROM albums WHERE id = ?', folderId);
+    run(db, 'DELETE FROM collections WHERE id = ?', folderId);
     removedIds.push(folderId);
     for (const photoId of members) markDirty(db, photoId);
     refreshInAllPhotos(db, members);
@@ -363,7 +363,7 @@ export function readAlbumTags(db: BetterSqlite3.Database): Map<string, string[]>
   const tags = new Map<string, string[]>();
   for (const row of queryAll<{ albumId: string; name: string }>(
     db,
-    `SELECT l.album_id AS albumId, t.name FROM album_tag_links l JOIN album_tags t ON t.id = l.tag_id ORDER BY t.name COLLATE NOCASE`,
+    `SELECT l.album_id AS albumId, t.name FROM collection_tag_links l JOIN collection_tags t ON t.id = l.tag_id ORDER BY t.name COLLATE NOCASE`,
   )) {
     const list = tags.get(row.albumId) ?? [];
     list.push(row.name);
@@ -376,24 +376,24 @@ export function readAlbumTags(db: BetterSqlite3.Database): Map<string, string[]>
  * any more are dropped so the tag list only ever offers live tags. */
 export function setAlbumTags(db: BetterSqlite3.Database, albumId: string, tags: readonly string[], newId: () => string): string[] {
   return db.transaction(() => {
-    if (queryGet<{ one: number }>(db, 'SELECT 1 AS one FROM albums WHERE id = ?', albumId) === undefined) {
+    if (queryGet<{ one: number }>(db, 'SELECT 1 AS one FROM collections WHERE id = ?', albumId) === undefined) {
       throw new Error(`album ${albumId} does not exist`);
     }
     const names = normalizeTagNames(tags);
-    run(db, 'DELETE FROM album_tag_links WHERE album_id = ?', albumId);
+    run(db, 'DELETE FROM collection_tag_links WHERE album_id = ?', albumId);
     for (const name of names) {
-      const existing = queryGet<{ id: string }>(db, 'SELECT id FROM album_tags WHERE name = ?', name);
+      const existing = queryGet<{ id: string }>(db, 'SELECT id FROM collection_tags WHERE name = ?', name);
       const tagId = existing?.id ?? newId();
       if (existing === undefined) {
-        runNamed(db, 'INSERT INTO album_tags (id, name, created_at) VALUES (@id, @name, @createdAt)', {
+        runNamed(db, 'INSERT INTO collection_tags (id, name, created_at) VALUES (@id, @name, @createdAt)', {
           id: tagId,
           name,
           createdAt: new Date().toISOString(),
         });
       }
-      run(db, 'INSERT INTO album_tag_links (album_id, tag_id) VALUES (?, ?)', albumId, tagId);
+      run(db, 'INSERT INTO collection_tag_links (album_id, tag_id) VALUES (?, ?)', albumId, tagId);
     }
-    run(db, 'DELETE FROM album_tags WHERE id NOT IN (SELECT tag_id FROM album_tag_links)');
+    run(db, 'DELETE FROM collection_tags WHERE id NOT IN (SELECT tag_id FROM collection_tag_links)');
     return names;
   })();
 }
@@ -439,11 +439,11 @@ export interface AlbumTreeSnapshot {
 export function albumTreeSnapshot(db: BetterSqlite3.Database): AlbumTreeSnapshot {
   const tags = readAlbumTags(db);
   const createdAt = new Map(
-    queryAll<{ id: string; createdAt: string }>(db, 'SELECT id, created_at AS createdAt FROM albums').map((r) => [r.id, r.createdAt]),
+    queryAll<{ id: string; createdAt: string }>(db, 'SELECT id, created_at AS createdAt FROM collections').map((r) => [r.id, r.createdAt]),
   );
   const tree = readAlbumTree(db);
   const predicates = new Map(
-    queryAll<{ id: string; predicate: string | null }>(db, `SELECT id, predicate FROM albums WHERE kind = 'smart'`).map((row) => {
+    queryAll<{ id: string; predicate: string | null }>(db, `SELECT id, predicate FROM collections WHERE kind = 'smart'`).map((row) => {
       let value: Readonly<Record<string, unknown>> = {};
       try {
         const parsed: unknown = row.predicate === null ? null : JSON.parse(row.predicate);

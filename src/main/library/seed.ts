@@ -123,7 +123,7 @@ export async function seedLibrary(
 
   SEED_ALBUMS.forEach((name, albumIndex) => {
     const albumId = `01J8SEEDALBUM${String(albumIndex).padStart(3, '0')}`;
-    runNamed(db, 'INSERT INTO albums (id, name, created_at, position) VALUES (@id, @name, @createdAt, @position)', {
+    runNamed(db, 'INSERT INTO collections (id, name, created_at, position) VALUES (@id, @name, @createdAt, @position)', {
       id: albumId,
       name,
       createdAt: '2026-07-01T00:00:00.000Z',
@@ -131,7 +131,7 @@ export async function seedLibrary(
     });
     // Every 4th photo joins one album, rotating — deterministic membership.
     for (let index = albumIndex; index < count; index += 4) {
-      runNamed(db, 'INSERT INTO album_photos (album_id, photo_id, position) VALUES (@albumId, @photoId, @position)', {
+      runNamed(db, 'INSERT INTO collection_photos (album_id, photo_id, position) VALUES (@albumId, @photoId, @position)', {
         albumId,
         photoId: `01J8SEEDPHOTO${String(index).padStart(4, '0')}`,
         position: index,

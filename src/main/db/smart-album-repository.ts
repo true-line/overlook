@@ -18,7 +18,7 @@ export interface CreateSmartAlbumInput {
 export function createSmartAlbum(db: BetterSqlite3.Database, input: CreateSmartAlbumInput): void {
   db.transaction(() => {
     createCollection(db, { id: input.id, name: input.name, kind: 'smart', parentId: input.parentId });
-    run(db, 'UPDATE albums SET predicate = ? WHERE id = ?', JSON.stringify(input.predicate), input.id);
+    run(db, 'UPDATE collections SET predicate = ? WHERE id = ?', JSON.stringify(input.predicate), input.id);
   })();
 }
 
@@ -28,7 +28,7 @@ function requireSmart(
 ): { readonly parentId: string | null; readonly name: string; readonly predicate: string } {
   const row = queryGet<{ parentId: string | null; name: string; predicate: string | null }>(
     db,
-    `SELECT parent_id AS parentId, name, predicate FROM albums WHERE id = ? AND kind = 'smart'`,
+    `SELECT parent_id AS parentId, name, predicate FROM collections WHERE id = ? AND kind = 'smart'`,
     albumId,
   );
   if (row === undefined) throw new Error(`smart album ${albumId} does not exist`);
@@ -40,7 +40,7 @@ function requireSmart(
  * or replaced by one this app fully understands. */
 export function setSmartAlbumPredicate(db: BetterSqlite3.Database, albumId: string, predicate: SmartPredicate): void {
   requireSmart(db, albumId);
-  run(db, 'UPDATE albums SET predicate = ? WHERE id = ?', JSON.stringify(predicate), albumId);
+  run(db, 'UPDATE collections SET predicate = ? WHERE id = ?', JSON.stringify(predicate), albumId);
 }
 
 /** A copy beside the original: same folder, same query (byte for byte, so
@@ -49,7 +49,7 @@ export function duplicateSmartAlbum(db: BetterSqlite3.Database, albumId: string,
   db.transaction(() => {
     const original = requireSmart(db, albumId);
     createCollection(db, { id: newId, name, kind: 'smart', parentId: original.parentId });
-    run(db, 'UPDATE albums SET predicate = ? WHERE id = ?', original.predicate, newId);
+    run(db, 'UPDATE collections SET predicate = ? WHERE id = ?', original.predicate, newId);
     const tags = readAlbumTags(db).get(albumId) ?? [];
     if (tags.length > 0) setAlbumTags(db, newId, tags, tagId);
   })();

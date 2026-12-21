@@ -801,7 +801,7 @@ describe('albums (#117)', () => {
       'album gone',
     );
     assert.equal(repo.page({ source: 'all', limit: 10 }).photos.length, 1, 'photo untouched');
-    assert.equal(queryGet<{ n: number }>(db, 'SELECT count(*) AS n FROM album_photos')?.n, 0, 'membership cascaded');
+    assert.equal(queryGet<{ n: number }>(db, 'SELECT count(*) AS n FROM collection_photos')?.n, 0, 'membership cascaded');
     assert.deepEqual(dirtyIds(db), [id], 'former member re-manifests');
     db.close();
   });

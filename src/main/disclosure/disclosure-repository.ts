@@ -138,7 +138,7 @@ export class DisclosureRepository {
   collectionsOf(photoId: string): readonly string[] {
     return queryAll<{ albumId: string }>(
       this.db,
-      'SELECT album_id AS albumId FROM album_photos WHERE photo_id = @photoId ORDER BY album_id',
+      'SELECT album_id AS albumId FROM collection_photos WHERE photo_id = @photoId ORDER BY album_id',
       {
         photoId,
       },

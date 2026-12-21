@@ -23,7 +23,7 @@ test('album order is atomic, complete, and contiguous (#225)', () => {
     position: 0,
     total: 3,
   });
-  assert.deepEqual(queryAll(db, 'SELECT id, position FROM albums ORDER BY position'), [
+  assert.deepEqual(queryAll(db, 'SELECT id, position FROM collections ORDER BY position'), [
     { id: 'ALB3', position: 0 },
     { id: 'ALB1', position: 1 },
     { id: 'ALB2', position: 2 },
