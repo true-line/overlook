@@ -521,3 +521,38 @@ acceptance requirement from #1028 applies to original and Baked drops.
 
 Follow [ADR-0037](./ADR-0037-Explicit-Held-Key-Custody-Migration.md) for held-key
 migration ceremonies, shared-envelope transitions and registry-version handling.
+
+## Amendment — recoverable disclosure configuration (#1138)
+
+The library disclosure policy and collection/photo overrides are library data.
+Backup remains outside the disclosure boundary: carrying these classifications
+in the owner's encrypted manifest grants no recipient authority and includes
+neither field values nor operation consent capabilities.
+
+Schema 18 carries required `disclosurePolicy` and `disclosureOverrides` sections
+alongside the schema-17 scoped custody inventory (empty for ordinary libraries).
+The policy includes its format version and every supported field class. Each
+override includes scope, stable scope ID, field, class, and the persistent
+explicit-widening flag. Main validates supported versions/classes, unique
+scope/ID/field identities, and links to carried photos or collections. Invalid,
+missing, or dangling schema-18 configuration rejects the manifest rather than
+falling back to defaults. Snapshot and restore preserve the complete configuration;
+verified-only recovery drops overrides only for records actually omitted.
+
+Restore installs the verified configuration before activating the library and
+checks the rebuilt state against it. Older manifests contain no disclosure
+policy evidence. Fresh recovery from those versions starts with every supported
+field Private and no overrides; it does not infer that historical defaults were
+the source's policy. This fallback does not change defaults for a newly created
+library. Settings can explicitly reclassify a recovered library afterward.
+
+Cloud catalogs carry the same configuration. Concurrent changes to the policy
+or any override require one complete local/cloud configuration choice, never a
+field-by-field splice or timestamp winner. An older catalog without these
+sections cannot erase an existing configuration; migration publishes the known
+local configuration. Any received change invalidates operation consent already
+issued in that process and refreshes disclosure projections. No consent token,
+authorization epoch, private field value, or device-local key removal decision
+is restored as authorization. Scoped/protected custody and backup exclusion
+continue to follow their existing contracts.
+
