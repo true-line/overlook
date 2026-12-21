@@ -300,11 +300,11 @@ function testLockedClone(native: boolean): void {
     });
     let { page } = launched;
     if (native) expect(await launched.app.evaluate(({ safeStorage }) => safeStorage.isEncryptionAvailable())).toBe(true);
-    if (process.platform === 'win32') {
-      // Browser automation does not reset Windows desktop idle time. The CI
-      // runner can already be past the default five minutes when this test starts.
+    if (process.platform === 'win32' || process.platform === 'darwin') {
+      // Browser automation does not reset desktop idle time on native runners.
+      // The desktop can be past the default limit before the fixture even starts.
       const idleSeconds = await launched.app.evaluate(({ powerMonitor }) => powerMonitor.getSystemIdleTime());
-      console.log(`Windows fixture desktop had been idle for ${idleSeconds} seconds before enrollment`);
+      console.log(`${process.platform} fixture desktop had been idle for ${idleSeconds} seconds before enrollment`);
       const settings = await page.evaluate(async () => {
         const api = (globalThis as unknown as { overlook: OverlookApi }).overlook;
         return (await api.settings.set({ patch: { appLockIdle: '30' } })).settings;
