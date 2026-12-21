@@ -69,6 +69,11 @@ creating an independent library from a verified snapshot.
   resuming. Reconcile an interrupted registry commit against the journal and
   registry before exposing the clone.
 
+The current OS credential anchor store uses a path-based account. The clone
+requires the ULID-keyed account specified in ADR-0017. Exercise the existing
+library migration and normal recovery behavior before enabling the clone
+flow. An identity or authority mismatch must stay on the normal recovery path.
+
 ## Consequences
 
 The source and clone can be edited and backed up independently. Cloning requires
