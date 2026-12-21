@@ -59,10 +59,12 @@ creating an independent library from a verified snapshot.
 - Keep staging on the destination volume and use a main-owned journal with the
   source snapshot, destination identity, paths, and operation state. Exclude
   staging and incomplete final directories from normal open and registration.
-- Use the native destination picker, preflight capacity, and reject path
-  collisions. Verify the destination catalog, content, and custody before
-  activation. Activate by renaming the staged directory and then atomically
-  registering the new library. Offer to open it through the usual switch flow.
+- Use the native destination picker, preflight capacity, and exclusively reserve
+  a package with a name derived from the clone identity. Keep its catalog under
+  a staging name and the package marked pending. Verify the staged catalog,
+  content, and custody before atomically renaming the catalog to `library.db`.
+  The new registry entry is the commit point. Clear the pending marker after
+  that commit and offer to open the clone through the usual switch flow.
 - Before registration, cancellation and failure leave the source usable and
   allow the user to resume or discard staging. After a crash, require any
   needed authorization again and verify the journal and staged data before
@@ -71,10 +73,14 @@ creating an independent library from a verified snapshot.
 
 ### Implementation prerequisites
 
-The ordinary staging path verifies local and bound remote originals, local
-companions, and the encrypted catalog with fixture custody. It leaves the
-staged catalog outside the normal Add Existing and open flows. Registration
-and resume require separate implementation and validation.
+The ordinary fixture path verifies local and bound remote originals, local
+companions, and the encrypted catalog. It offers native directory selection,
+capacity review, cancellation, restart recovery, registration, and optional
+open in a disposable test profile. Add Existing and document open refuse a
+pending package. Resuming an interrupted copy restarts the copy from an
+authorized snapshot. Resuming a verified package rechecks the staged catalog
+and content before registering it. A registered package with a surviving
+journal finishes its pending-marker cleanup on restart.
 
 The current OS credential anchor store uses a path-based account. Locked
 cloning requires the ULID-keyed account and migration specified in ADR-0017,

@@ -33,6 +33,27 @@ export interface MockProviderOptions {
 
 const DEFAULT_TOTAL = 10 * 1024 * 1024 * 1024;
 
+/** The clone fixture uses a separate mock remote home for each library. */
+export function createFixtureMockProvider(
+  root: string,
+  libraryId: string,
+  fault: string | undefined,
+  scopeByLibrary: boolean,
+): StorageProvider {
+  const rootDir = scopeByLibrary ? join(root, libraryId) : root;
+  const provider = new FaultInjectingProvider(new MockProvider({ rootDir, libraryId }));
+  if (
+    fault === 'put' ||
+    fault === 'verify-mismatch' ||
+    fault === 'auth-expired' ||
+    fault === 'identity-unavailable' ||
+    fault === 'transient-get'
+  ) {
+    provider.arm(fault);
+  }
+  return provider;
+}
+
 export class MockProvider implements StorageProvider {
   readonly id = 'mock';
   readonly label = 'Local mock';

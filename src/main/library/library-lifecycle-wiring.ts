@@ -16,6 +16,11 @@ import type { LibraryRegistryRuntime } from './library-registry-runtime.js';
 import type { SafeStorageLike } from '../crypto/keystore.js';
 import { createEmitter } from '../../shared/ipc/registry.js';
 import { events } from '../../shared/ipc/channels.js';
+import type { ProviderRuntime } from '../backup/provider-runtime.js';
+import type { LibraryParts } from './library-parts.js';
+import { cloneFixtureEnabled, createFixtureCloneApplication } from './clone-application.js';
+import { registerCloneIpc } from './clone-ipc.js';
+import { pickLibraryDirectory } from './library-picker.js';
 
 // Switch + relocation wiring (#385/#483), extracted from the composition root
 // (index.ts sits at the 800-line budget). Both runtimes share the same
@@ -28,14 +33,14 @@ export interface LibraryLifecycleDeps {
   readonly instanceId: string;
   readonly safeStorage: () => SafeStorageLike;
   readonly activeId: () => string;
-  readonly openLibraryId: () => string | null;
+  readonly openLibraryParts: () => LibraryParts | undefined;
   readonly lockState: () => string | undefined;
   readonly providerBusy: () => boolean;
   /** Switch-mode ADR-0017 §4 teardown. */
   readonly closeLibrary: () => Promise<void>;
   /** Rebind settings to wherever the registry points. */
   readonly activateSettings: () => void;
-  readonly resetProviderBinding: () => void;
+  readonly providerRuntime: () => Pick<ProviderRuntime, 'provider' | 'resetLibraryBinding'>;
   /** The live host (undefined before the controller exists) + a fresh
    * dataDir-bound controller for the swap after a re-point. */
   readonly appLockHost: () => AppLockHost | undefined;
@@ -46,11 +51,13 @@ export interface LibraryLifecycleDeps {
    * OVERLOOK_RELOCATION_FORCE_COPY (exercise the copy path on one volume —
    * E2E cannot mount a second filesystem in CI). */
   readonly harnessEnv: (name: string) => string | undefined;
+  readonly cloneBusy: (busy: boolean) => void;
 }
 
 export interface LibraryLifecycle {
   readonly switchLibrary: ReturnType<typeof createSwitchLibrary>;
   readonly getRelocationRuntime: () => RelocationRuntime;
+  readonly getCloneRuntime: () => ReturnType<typeof createFixtureCloneApplication>;
   /** Settles relocation journals (ADR-0022 §2) — must run before anything
    * resolves or opens a library, because recovery may re-point the registry.
    * A corrupt registry is swallowed here: resolveFailure() reports it loud
@@ -66,9 +73,10 @@ export interface LibraryLifecycle {
 }
 
 export function createLibraryLifecycle(deps: LibraryLifecycleDeps): LibraryLifecycle {
+  const openLibraryId = (): string | null => (deps.openLibraryParts() === undefined ? null : deps.activeId());
   const activateLibrary = (): void => {
     deps.activateSettings();
-    deps.resetProviderBinding();
+    deps.providerRuntime().resetLibraryBinding();
   };
   const swapAppLock = async (): Promise<void> => {
     const host = deps.appLockHost();
@@ -77,7 +85,7 @@ export function createLibraryLifecycle(deps: LibraryLifecycleDeps): LibraryLifec
   const switchLibrary = createSwitchLibrary({
     registry: deps.registryRuntime,
     activeId: deps.activeId,
-    openLibraryId: deps.openLibraryId,
+    openLibraryId,
     lockState: deps.lockState,
     providerBusy: deps.providerBusy,
     probeTarget: (id) => deps.registryRuntime.probeSwitchTarget(id),
@@ -119,11 +127,33 @@ export function createLibraryLifecycle(deps: LibraryLifecycleDeps): LibraryLifec
   });
 
   let runtime: RelocationRuntime | undefined;
+  let clone: ReturnType<typeof createFixtureCloneApplication> | undefined;
+  const getCloneRuntime = () => {
+    clone ??= createFixtureCloneApplication({
+      fixture: cloneFixtureEnabled(deps.harnessEnv),
+      fixtureAnchorPath: path.join(app.getPath('userData'), 'app-lock-test-anchor.json'),
+      registryRuntime: deps.registryRuntime,
+      safeStorage: deps.safeStorage(),
+      current: () => ({ id: deps.activeId(), parts: deps.openLibraryParts(), ordinary: deps.lockState() === 'unconfigured-unlocked' }),
+      authorize: () => {
+        const host = deps.appLockHost();
+        if (host === undefined) throw new Error('Library authorization is not initialized.');
+        host.requireContentAccess();
+      },
+      provider: (id) => deps.providerRuntime().provider(id),
+      setBusy: deps.cloneBusy,
+      checkpoint: (phase) => {
+        if (deps.harnessEnv('OVERLOOK_E2E_CLONE_FAULT') === phase) process.kill(process.pid, 'SIGKILL');
+      },
+    });
+    return clone;
+  };
+
   const getRelocationRuntime = (): RelocationRuntime => {
     runtime ??= new RelocationRuntime({
       engineDeps: engineDeps(),
       active: {
-        openLibraryId: deps.openLibraryId,
+        openLibraryId,
         lockState: deps.lockState,
         providerBusy: deps.providerBusy,
         closeLibrary: deps.closeLibrary,
@@ -157,6 +187,9 @@ export function createLibraryLifecycle(deps: LibraryLifecycleDeps): LibraryLifec
     } catch (error) {
       if (!(error instanceof LibraryRegistryError)) throw error;
     }
+    const cloneRuntime = getCloneRuntime();
+    await cloneRuntime.recoverCommitted();
+    registerCloneIpc(cloneRuntime, () => pickLibraryDirectory(deps.harnessEnv('OVERLOOK_PICK_LIBRARY_CLONE_DIR')));
   };
 
   const reportStartupFailures = async (showError: (title: string, message: string) => void): Promise<boolean> => {
@@ -178,5 +211,5 @@ export function createLibraryLifecycle(deps: LibraryLifecycleDeps): LibraryLifec
     return true;
   };
 
-  return { switchLibrary, getRelocationRuntime, settleRelocationJournals, reportStartupFailures };
+  return { switchLibrary, getRelocationRuntime, getCloneRuntime, settleRelocationJournals, reportStartupFailures };
 }

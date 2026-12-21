@@ -7,6 +7,7 @@ import { OsCredentialAnchorStore } from '../crypto/credential-anchor.js';
 import { KeyStore, probeMasterUnwrap, type SafeStorageLike } from '../crypto/keystore.js';
 import { verifyLibraryDatabaseReadOnly } from '../db/database.js';
 import { acquireLibraryLock } from './library-lock.js';
+import { isClonePending } from './clone-journal.js';
 
 /** No selection is persisted until existing custody opens the catalog, or the
  * normal app-lock/key-custody boundary can present its legitimate recovery UI. */
@@ -15,6 +16,7 @@ export function verifyStartupLibrary(
   safeStorage: SafeStorageLike,
   options: { anchorStore?: CredentialAnchorStore } = {},
 ): void {
+  if (isClonePending(directory)) throw new Error('This clone has not finished registration.');
   const release = acquireLibraryLock(directory, `startup-probe:${randomUUID()}`);
   let keyStore: KeyStore | undefined;
   try {

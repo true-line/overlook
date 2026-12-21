@@ -77,7 +77,7 @@ interface ClonePhotoRow {
   readonly bytes: number;
 }
 
-function cloneOriginals(source: Database.Database): readonly CloneOriginal[] {
+export function cloneOriginals(source: Database.Database): readonly CloneOriginal[] {
   const ledger = new SyncLedger(source);
   const authorities = new CustodyAuthorityRepository(source);
   return queryAll<ClonePhotoRow>(

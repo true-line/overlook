@@ -2372,6 +2372,90 @@
   "libswitch.actions.duplicate": {
     "defaultMessage": "Actions for {name} ({hint})"
   },
+  "libswitch.clone.busy": {
+    "defaultMessage": "A clone operation is already running."
+  },
+  "libswitch.clone.cancel": {
+    "defaultMessage": "Cancel clone"
+  },
+  "libswitch.clone.cancelled": {
+    "defaultMessage": "Cloning was cancelled."
+  },
+  "libswitch.clone.choose": {
+    "defaultMessage": "Choose destination…"
+  },
+  "libswitch.clone.close": {
+    "defaultMessage": "Close"
+  },
+  "libswitch.clone.completed": {
+    "defaultMessage": "Created {name}."
+  },
+  "libswitch.clone.conflict": {
+    "defaultMessage": "Resolve the existing clone operation before trying again."
+  },
+  "libswitch.clone.copiedOriginals": {
+    "defaultMessage": "{copied} of {total} originals verified"
+  },
+  "libswitch.clone.copying": {
+    "defaultMessage": "Copying library…"
+  },
+  "libswitch.clone.custody": {
+    "defaultMessage": "This library’s content or custody cannot be transferred safely."
+  },
+  "libswitch.clone.defaultName": {
+    "defaultMessage": "Copy of {name}"
+  },
+  "libswitch.clone.destinationChanged": {
+    "defaultMessage": "Reconnect or choose the destination again."
+  },
+  "libswitch.clone.disabled": {
+    "defaultMessage": "Library cloning is unavailable."
+  },
+  "libswitch.clone.discard": {
+    "defaultMessage": "Discard staging"
+  },
+  "libswitch.clone.failed": {
+    "defaultMessage": "Cloning could not finish. Check the destination, then resume or discard any remaining staging."
+  },
+  "libswitch.clone.interrupted": {
+    "defaultMessage": "Interrupted clone of {name}"
+  },
+  "libswitch.clone.name": {
+    "defaultMessage": "Display name"
+  },
+  "libswitch.clone.noSpace": {
+    "defaultMessage": "The destination needs more free space."
+  },
+  "libswitch.clone.open": {
+    "defaultMessage": "Open clone"
+  },
+  "libswitch.clone.openFailed": {
+    "defaultMessage": "The clone was created. It could not be opened now."
+  },
+  "libswitch.clone.pending": {
+    "defaultMessage": "Interrupted clone: {name}"
+  },
+  "libswitch.clone.resume": {
+    "defaultMessage": "Resume clone"
+  },
+  "libswitch.clone.sourceChanged": {
+    "defaultMessage": "The original library is missing or has changed."
+  },
+  "libswitch.clone.space": {
+    "defaultMessage": "{required} required · {available} available"
+  },
+  "libswitch.clone.start": {
+    "defaultMessage": "Clone"
+  },
+  "libswitch.clone.title": {
+    "defaultMessage": "Clone library"
+  },
+  "libswitch.clone.unreadable": {
+    "defaultMessage": "Some clone operations could not be read."
+  },
+  "libswitch.clone.verifying": {
+    "defaultMessage": "Verifying and registering the clone…"
+  },
   "libswitch.cloud.activating": {
     "defaultMessage": "Preparing local library…"
   },
@@ -2497,6 +2581,9 @@
   },
   "libswitch.displayName.title": {
     "defaultMessage": "Edit display name"
+  },
+  "libswitch.menu.clone": {
+    "defaultMessage": "Clone library…"
   },
   "libswitch.menu.displayName": {
     "defaultMessage": "Edit display name…"

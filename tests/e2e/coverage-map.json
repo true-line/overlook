@@ -2590,6 +2590,19 @@
       ]
     },
     {
+      "id": "library-clone-687",
+      "wiki": "Library-Management",
+      "coverage": [
+        { "type": "playwright-e2e", "path": "tests/e2e/library-clone.spec.ts" },
+        { "type": "unit-dom", "paths": ["tests/library/clone-engine.test.ts", "tests/library/clone-staging.test.ts"] },
+        {
+          "type": "manual",
+          "path": "docs/acceptance/Acceptance-Test-Library-Cloning.md",
+          "reason": "Fixture validation and remaining release requirements are documented separately."
+        }
+      ]
+    },
+    {
       "id": "m22-library-relocation",
       "wiki": "Library-Management",
       "coverage": [

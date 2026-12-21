@@ -14,6 +14,7 @@ const messages = defineMessages({
   displayName: { id: 'libswitch.menu.displayName', defaultMessage: 'Edit display name…' },
   rename: { id: 'libswitch.menu.rename', defaultMessage: 'Rename folder…' },
   move: { id: 'libswitch.menu.move', defaultMessage: 'Move…' },
+  clone: { id: 'libswitch.menu.clone', defaultMessage: 'Clone library…' },
   open: { id: 'libswitch.reason.open', defaultMessage: 'This library is open. Switch to another library first.' },
   missing: { id: 'libswitch.reason.missing', defaultMessage: 'Reconnect the volume first.' },
   elsewhere: { id: 'libswitch.reason.elsewhere', defaultMessage: 'Close it on {host} first.' },
@@ -30,6 +31,7 @@ export interface LibraryRowMenuProps {
   readonly onEditDisplayName: () => void;
   readonly onRename: () => void;
   readonly onMove: () => void;
+  readonly onClone?: (() => void) | undefined;
   readonly onRemove: () => void;
 }
 
@@ -43,6 +45,7 @@ export function LibraryRowMenu({
   onEditDisplayName,
   onRename,
   onMove,
+  onClone,
   onRemove,
 }: LibraryRowMenuProps): ReactElement {
   const intl = useIntl();
@@ -74,6 +77,17 @@ export function LibraryRowMenu({
       action: onMove,
       disabledReason: reason(actions.move),
     },
+    ...(onClone === undefined
+      ? []
+      : [
+          {
+            id: 'library.clone',
+            label: intl.formatMessage(messages.clone),
+            icon: 'folder' as const,
+            action: onClone,
+            disabledReason: reason(actions.move),
+          },
+        ]),
     {
       id: 'library.remove',
       label: `${destructiveActions.removeLibraryFromList.label}…`,

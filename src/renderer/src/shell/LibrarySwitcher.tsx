@@ -19,13 +19,15 @@ import { LibraryRow } from './LibraryRow';
 import { LibraryRowMenu } from './LibraryRowMenu';
 import { libraryRowActions } from './library-row-actions';
 import { CloudLibraryDialog, CloudLibraryListError, CloudLibraryRow } from './CloudLibraryDialog';
+import { CloneLibraryDialog } from './CloneLibraryDialog';
+import type { CloneStatus } from '../../../shared/library/clone.js';
 
 // Library Switcher (#386, ADR-0017): view, switch, create, and manage the
 // registered libraries. Switching hands off to the main process (#385) which
 // tears down, repoints, and reloads this window — the "switching" phase here
 // is honest about that: it survives only until the reload wipes the renderer.
 
-type Phase = 'list' | 'switching' | 'create' | 'confirm-remove' | 'display-name' | 'move' | 'rename';
+type Phase = 'list' | 'switching' | 'create' | 'confirm-remove' | 'display-name' | 'move' | 'rename' | 'clone';
 
 // Where focus lands when the list comes back (#1299): a row's ⋯ after one of
 // its dialogs, or the footer control that started the flow. Never the panel.
@@ -113,6 +115,8 @@ const moveMessages = defineMessages({
   folder: { id: 'libswitch.displayName.folder', defaultMessage: 'Library folder' },
   changed: { id: 'libswitch.displayName.changed', defaultMessage: 'Display name changed to {name}' },
   checkingCloud: { id: 'libswitch.cloud.checking', defaultMessage: 'Checking connected cloud account…' },
+  interruptedClone: { id: 'libswitch.clone.pending', defaultMessage: 'Interrupted clone: {name}' },
+  unreadableClone: { id: 'libswitch.clone.unreadable', defaultMessage: 'Some clone operations could not be read.' },
 });
 
 function privacySafeLocationHint(libraryPath: string): string | null {
@@ -176,8 +180,11 @@ export function LibrarySwitcher({
   const [creating, setCreating] = useState(false);
   const [moveTargets, setMoveTargets] = useState<readonly LibraryDescriptor[] | null>(null);
   const [renameTarget, setRenameTarget] = useState<LibraryDescriptor | null>(null);
+  const [cloneTarget, setCloneTarget] = useState<LibraryDescriptor | null>(null);
+  const [pendingClone, setPendingClone] = useState<CloneStatus['pending'][number] | null>(null);
+  const [cloneStatus, setCloneStatus] = useState<CloneStatus | null>(null);
   const [displayNameTarget, setDisplayNameTarget] = useState<LibraryDescriptor | null>(null);
-  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
+  const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set());
   const [selecting, setSelecting] = useState(false);
   const [menu, setMenu] = useState<RowMenu | null>(null);
   const listRef = useRef<HTMLUListElement>(null);
@@ -209,7 +216,12 @@ export function LibrarySwitcher({
       })
       .catch(() => setRefusal({ kind: 'error' }));
     refreshCloud();
-  }, [refreshCloud]);
+    if (!switchOnly)
+      void window.overlook.libraryClone
+        ?.status()
+        .then(setCloneStatus)
+        .catch(() => undefined);
+  }, [refreshCloud, switchOnly]);
   useEffect(refresh, [refresh]);
 
   const current = libs?.find((lib) => lib.open) ?? libs?.find((lib) => lib.id === currentId) ?? null;
@@ -513,6 +525,22 @@ export function LibrarySwitcher({
     );
   }
 
+  const cloneDialogTarget = pendingClone !== null ? { pending: pendingClone } : cloneTarget !== null ? { source: cloneTarget } : null;
+  if (phase === 'clone' && cloneDialogTarget !== null) {
+    return (
+      <CloneLibraryDialog
+        target={cloneDialogTarget}
+        onClose={() => {
+          setPhase('list');
+          setCloneTarget(null);
+          setPendingClone(null);
+          refresh();
+        }}
+        onOpened={onClose}
+      />
+    );
+  }
+
   if (phase === 'switching') {
     return (
       <Dialog open title="Switching libraries" icon="refresh-cw" width={420}>
@@ -735,12 +763,41 @@ export function LibrarySwitcher({
               setMoveTargets([menu.library]);
               beginRowAction(menu.library, 'move');
             }}
+            onClone={
+              cloneStatus?.enabled === true
+                ? () => {
+                    const pending = cloneStatus.pending.find((item) => item.sourceId === menu.library.id && !item.running);
+                    setCloneTarget(menu.library);
+                    setPendingClone(pending ?? null);
+                    beginRowAction(menu.library, 'clone');
+                  }
+                : undefined
+            }
             onRemove={() => {
               setRemoveTarget(menu.library);
               beginRowAction(menu.library, 'confirm-remove');
             }}
           />
         )}
+        {!switchOnly && !selecting && cloneStatus?.enabled === true ? (
+          <>
+            {cloneStatus.pending
+              .filter((item) => !item.running)
+              .map((item) => (
+                <Button
+                  key={item.id}
+                  variant="ghost"
+                  onClick={() => {
+                    setPendingClone(item);
+                    setPhase('clone');
+                  }}
+                >
+                  {intl.formatMessage(moveMessages.interruptedClone, { name: item.name })}
+                </Button>
+              ))}
+            {cloneStatus.unreadable > 0 ? <p role="status">{intl.formatMessage(moveMessages.unreadableClone)}</p> : null}
+          </>
+        ) : null}
         <div className="ovl-libswitch__footer">
           {switchOnly ? null : selecting ? (
             <>

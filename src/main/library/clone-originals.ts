@@ -45,6 +45,7 @@ export async function stageCloneOriginals(
   source: CloneOriginalSource,
   clone: CloneOriginalStage,
   signal?: AbortSignal,
+  progress?: (copied: number, total: number) => void,
 ): Promise<void> {
   const assets = new Map<string, CloneOriginal>();
   const authorities = new Map<string, CustodyAuthority>();
@@ -69,6 +70,8 @@ export async function stageCloneOriginals(
       return signal === undefined ? timeout : AbortSignal.any([signal, timeout]);
     },
   });
+  let copied = 0;
+  progress?.(copied, assets.size);
   for (const original of assets.values()) {
     signal?.throwIfAborted();
 
@@ -97,5 +100,7 @@ export async function stageCloneOriginals(
       signal?.throwIfAborted();
       throw new CloneOriginalError('An original could not be verified in the clone.');
     }
+    copied += 1;
+    progress?.(copied, assets.size);
   }
 }

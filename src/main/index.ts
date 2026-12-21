@@ -636,6 +636,7 @@ const egressRuntime = new EgressRuntime({
 });
 
 async function closeLibraryResources(mode: 'restore' | 'lock' | 'switch'): Promise<void> {
+  await getCloneRuntime().cancelAndDrain();
   cancelCloudLibrarySync?.();
   registryRuntime.closeDocumentSummary();
   [autoBackupTrigger, manifestSyncTrigger] = [undefined, undefined];
@@ -697,12 +698,12 @@ async function closeLibrary(mode: 'restore' | 'lock' | 'switch'): Promise<void> 
 
 configureReleaseImportSmoke(getImportService, requireParts, () => libraryService && closeLibrary('lock'));
 
-const { switchLibrary, getRelocationRuntime, settleRelocationJournals, reportStartupFailures } = createLibraryLifecycle({
+const { switchLibrary, getRelocationRuntime, getCloneRuntime, settleRelocationJournals, reportStartupFailures } = createLibraryLifecycle({
   registryRuntime,
   instanceId,
   safeStorage: pickSafeStorage,
   activeId: () => registryRuntime.resolveActive().id,
-  openLibraryId: () => (libraryService === undefined ? null : registryRuntime.resolveActive().id),
+  openLibraryParts: () => (libraryService === undefined ? undefined : libraryParts),
   lockState: () => appLockHost?.snapshot().state,
   providerBusy: custodyWorkActive,
   closeLibrary: () => closeLibrary('switch'),
@@ -710,11 +711,12 @@ const { switchLibrary, getRelocationRuntime, settleRelocationJournals, reportSta
     lockInteropRuntime();
     activateSettingsLibrary();
   },
-  resetProviderBinding: () => getProviderRuntime().resetLibraryBinding(),
+  providerRuntime: getProviderRuntime,
   appLockHost: () => appLockHost,
   buildAppLockController,
   reloadWindows: reloadContentWindowsForLock,
   harnessEnv,
+  cloneBusy: (busy) => changeProviderWork(busy ? 1 : -1),
 });
 let appLockHost: AppLockHost | undefined, restoreRuntime: RestoreRuntime | undefined;
 let cancelCloudLibrarySync: (() => void) | undefined;

@@ -12,7 +12,7 @@ import { createGoogleDriveConnect } from './google-drive/connect.js';
 import { GoogleDriveProvider } from './google-drive/google-drive-provider.js';
 import { GoogleDrivePathStore } from './google-drive/path-store.js';
 import { GoogleDriveTokenStore } from './google-drive/token-store.js';
-import { FaultInjectingProvider, MockProvider, ProviderRegistry } from './mock-provider.js';
+import { createFixtureMockProvider, FaultInjectingProvider, ProviderRegistry } from './mock-provider.js';
 import { createPCloudConnect, type PCloudConnectResult } from './pcloud/connect.js';
 import { PCloudProvider } from './pcloud/pcloud-provider.js';
 import { PCloudTokenStore } from './pcloud/token-store.js';
@@ -785,18 +785,7 @@ export class ProviderRuntime {
     this.iCloudDriveProviderInstance = iCloudProvider;
     register(iCloudProvider);
     if (this.mockEnabled()) {
-      const faulty = new FaultInjectingProvider(new MockProvider({ rootDir: build.mockRootDir, libraryId }));
-      const fault = build.fault;
-      if (
-        fault === 'put' ||
-        fault === 'verify-mismatch' ||
-        fault === 'auth-expired' ||
-        fault === 'identity-unavailable' ||
-        fault === 'transient-get'
-      ) {
-        faulty.arm(fault);
-      }
-      register(faulty);
+      register(createFixtureMockProvider(build.mockRootDir, libraryId, build.fault, this.options.harnessEnv('OVERLOOK_E2E_CLONE') === '1'));
     }
     this.registryInstance = registry;
     migrateCloudSourceSelection(this.options, this.cloudSourceWritable, this.persistedAccountIdentity('pcloud') !== null);
