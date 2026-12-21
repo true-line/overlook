@@ -104,7 +104,11 @@ describe('governed CI lifecycle (ENG-0004)', () => {
     assert.match(ci, /name: Configure LF checkout\s+run: git config --global core\.autocrlf false/u);
     assert.match(ci, /executable: cmd\.exe/u);
     assert.match(ci, /run: npm run test:inner/u);
-    assert.match(ci, /run: npm run test:e2e:windows-import:inner/u);
+    assert.match(ci, /npm run test:e2e:windows-import:inner/u);
+    assert.match(
+      ci,
+      /name: Real copy-import and independent clone E2E\s+timeout-minutes: 15\s+run: \|[\s\S]*?npm run test:e2e:inner -- tests\/e2e\/library-clone\.spec\.ts/u,
+    );
     assert.match(ci, /^ {2}windows-main-smoke:\n {4}name: Windows \$\{\{ matrix\.arch \}\} source import$/mu);
     assert.match(ci, /arch: arm64\s+runner: windows-11-arm/u);
     assert.match(ci, /node scripts\/assert-platform\.mjs win32 \$\{\{ matrix\.arch \}\}/u);
