@@ -19,6 +19,17 @@ const KEY_BYTES = 32;
 const NONCE_BYTES = 12;
 const TAG_BYTES = 16;
 
+/** Read-only disk evidence. A pending transition or previous configuration
+ * must go through the normal app-lock status and recovery path. */
+export function hasAppLockDiskEvidence(dataDir: string): boolean {
+  const masterPath = join(dataDir, MASTER_FILE);
+  return (
+    existsSync(join(dataDir, CONFIGURED_MARKER_FILE)) ||
+    existsSync(`${masterPath}.pending`) ||
+    (existsSync(masterPath) && readFileSync(masterPath).subarray(0, MAGIC.length).equals(MAGIC))
+  );
+}
+
 export interface CredentialAnchor {
   readonly libraryId: string;
   readonly generation: number;

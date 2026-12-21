@@ -322,14 +322,27 @@ export class BlobStore {
   /** Streams plaintext into an encrypted, content-addressed original.
    * Recovery supplies the recorded hash: verify the same bytes we encrypted
    * before publishing, without a second file read or a plaintext buffer. */
-  async putOriginal(plaintext: Readable, key: EnvelopeKey, photoId: string, expectedContentHash?: string): Promise<BlobRef> {
+  async putOriginal(
+    plaintext: Readable,
+    key: EnvelopeKey,
+    photoId: string,
+    expectedContentHash?: string,
+    signal?: AbortSignal,
+  ): Promise<BlobRef> {
     if (expectedContentHash !== undefined) assertHash(expectedContentHash);
-    return this.put(plaintext, key, photoId, (hash) => {
-      if (expectedContentHash !== undefined && hash !== expectedContentHash) {
-        throw new BlobStoreError('recovery bytes do not match the recorded original');
-      }
-      return this.originalPath(hash);
-    });
+    return this.put(
+      plaintext,
+      key,
+      photoId,
+      (hash) => {
+        if (expectedContentHash !== undefined && hash !== expectedContentHash) {
+          throw new BlobStoreError('recovery bytes do not match the recorded original');
+        }
+        return this.originalPath(hash);
+      },
+      false,
+      signal,
+    );
   }
 
   /** Item-owned originals use opaque addresses even when plaintext matches another domain. */

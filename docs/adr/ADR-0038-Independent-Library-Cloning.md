@@ -48,11 +48,11 @@ creating an independent library from a verified snapshot.
   committed destination can read every required original under its own custody.
   Reset backup bookkeeping so the clone's first backup writes into its own
   namespace. Preserve the user's explicit backup coverage settings.
-- **Open choice for remote-only originals.** Either recover every required
-  original directly into clone-owned staging through the source's existing
-  authorized recovery path, or require verified local originals before
-  cloning. In either case the clone uses only its own local custody at
-  registration and a missing original prevents registration.
+- Recover remote-only originals directly into clone-owned staging when the
+  source's existing custody record authorizes the provider, account, and remote
+  home. Read and authenticate the source object, then seal and verify it under
+  the clone's fresh key. Leave source custody records and remote objects intact.
+  A missing original, unbound custody, or unavailable account aborts staging.
 
 ### Staging and registration
 
@@ -69,10 +69,21 @@ creating an independent library from a verified snapshot.
   resuming. Reconcile an interrupted registry commit against the journal and
   registry before exposing the clone.
 
-The current OS credential anchor store uses a path-based account. The clone
-requires the ULID-keyed account specified in ADR-0017. Exercise the existing
-library migration and normal recovery behavior before enabling the clone
-flow. An identity or authority mismatch must stay on the normal recovery path.
+### Implementation prerequisites
+
+The ordinary staging path verifies local and bound remote originals, local
+companions, and the encrypted catalog with fixture custody. It leaves the
+staged catalog outside the normal Add Existing and open flows. Registration
+and resume require separate implementation and validation.
+
+The current OS credential anchor store uses a path-based account. Locked
+cloning requires the ULID-keyed account and migration specified in ADR-0017,
+plus destination credential provisioning and normal recovery verification for
+the new identity. An identity or authority mismatch stays on the normal
+recovery path. Protected albums and scoped or native interop objects require a
+supported cross-library custody transfer that preserves their authorization and
+policy. The ordinary staging path refuses those sources and app-lock evidence
+before any remote reads or destination staging.
 
 ## Consequences
 
