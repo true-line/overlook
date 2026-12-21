@@ -10,7 +10,7 @@ import {
   type DisclosureOverrideScope,
   type DisclosurePolicy,
 } from '../../shared/disclosure/policy.js';
-import { queryAll, queryGet, runNamed } from '../db/sql.js';
+import { queryAll, queryGet, runNamedChanges } from '../db/sql.js';
 
 const revisions = new WeakMap<BetterSqlite3.Database, number>();
 
@@ -54,14 +54,15 @@ export class DisclosureRepository {
 
   writePolicy(policy: DisclosurePolicy, now: () => Date = () => new Date()): DisclosurePolicy {
     const parsed = disclosurePolicySchema.parse(policy);
-    runNamed(
+    const changes = runNamedChanges(
       this.db,
       `INSERT INTO disclosure_policy (id, version, fields, updated_at)
          VALUES (1, @version, @fields, @updatedAt)
-         ON CONFLICT (id) DO UPDATE SET version = excluded.version, fields = excluded.fields, updated_at = excluded.updated_at`,
+         ON CONFLICT (id) DO UPDATE SET version = excluded.version, fields = excluded.fields, updated_at = excluded.updated_at
+         WHERE disclosure_policy.version != excluded.version OR disclosure_policy.fields != excluded.fields`,
       { version: parsed.version, fields: JSON.stringify(parsed.fields), updatedAt: now().toISOString() },
     );
-    this.changed();
+    if (changes > 0) this.changed();
     return parsed;
   }
 
@@ -104,24 +105,33 @@ export class DisclosureRepository {
     widened: boolean,
     now: () => Date = () => new Date(),
   ): void {
-    runNamed(
+    const changes = runNamedChanges(
       this.db,
       `INSERT INTO disclosure_overrides (scope, scope_id, field, class, widened, updated_at)
          VALUES (@scope, @scopeId, @field, @class, @widened, @updatedAt)
          ON CONFLICT (scope, scope_id, field) DO UPDATE SET
-           class = excluded.class, widened = excluded.widened, updated_at = excluded.updated_at`,
+           class = excluded.class, widened = excluded.widened, updated_at = excluded.updated_at
+           WHERE disclosure_overrides.class != excluded.class OR disclosure_overrides.widened != excluded.widened`,
       { scope, scopeId, field, class: cls, widened: widened ? 1 : 0, updatedAt: now().toISOString() },
     );
-    this.changed();
+    if (changes > 0) this.changed();
   }
 
   clearOverride(scope: DisclosureOverrideScope, scopeId: string, field: DisclosureField): void {
-    runNamed(this.db, 'DELETE FROM disclosure_overrides WHERE scope = @scope AND scope_id = @scopeId AND field = @field', {
-      scope,
-      scopeId,
-      field,
-    });
-    this.changed();
+    const changes = runNamedChanges(
+      this.db,
+      'DELETE FROM disclosure_overrides WHERE scope = @scope AND scope_id = @scopeId AND field = @field',
+      {
+        scope,
+        scopeId,
+        field,
+      },
+    );
+    if (changes > 0) this.changed();
+  }
+
+  clearAllOverrides(): void {
+    if (runNamedChanges(this.db, 'DELETE FROM disclosure_overrides', {}) > 0) this.changed();
   }
 
   /** The collections a photo belongs to — the middle of the §6 chain. */

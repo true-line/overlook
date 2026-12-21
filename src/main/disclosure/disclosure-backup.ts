@@ -6,7 +6,7 @@ import {
   orderedDisclosureConfiguration,
   type DisclosureConfiguration,
 } from '../../shared/disclosure/configuration.js';
-import { queryAll, queryGet, run } from '../db/sql.js';
+import { queryAll, queryGet } from '../db/sql.js';
 import { DisclosureRepository } from './disclosure-repository.js';
 
 /** Capture both tables in one synchronous snapshot. Invalid stored policy must
@@ -47,7 +47,7 @@ export function restoreDisclosureConfiguration(
     if (isDeepStrictEqual(disclosureBackupSnapshot(db), configuration)) return;
     const repo = new DisclosureRepository(db);
     repo.writePolicy(configuration.disclosurePolicy);
-    run(db, 'DELETE FROM disclosure_overrides');
+    repo.clearAllOverrides();
     for (const row of configuration.disclosureOverrides) repo.setOverride(row.scope, row.scopeId, row.field, row.class, row.widened);
     if (!isDeepStrictEqual(disclosureBackupSnapshot(db), configuration))
       throw new Error('Rebuilt disclosure policy does not match the manifest.');

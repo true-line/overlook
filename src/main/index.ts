@@ -442,11 +442,7 @@ function getBackupEngine(): BackupEngine {
       },
       progress: (done, total) => emitProgress({ done, total, photoId: null }),
       changed: (ids, hashes, disclosurePolicyChanged) => {
-        applicationEvents.libraryChanged({
-          photoIds: [...ids],
-          membership: 'library',
-          ...(disclosurePolicyChanged === true ? { disclosurePolicyChanged: true } : {}),
-        });
+        applicationEvents.libraryChanged({ photoIds: [...ids], membership: 'library', disclosurePolicyChanged });
         ensureMaintenanceServices().rawRepair.schedule(hashes);
       },
     });
