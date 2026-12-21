@@ -1,14 +1,34 @@
+import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { readFile, readdir, realpath } from 'node:fs/promises';
+import { chmod, mkdir, readFile, readdir, realpath, stat } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import { promisify } from 'node:util';
 import type { Page } from '@playwright/test';
 
+import { OsCredentialAnchorStore } from '../../src/main/crypto/credential-anchor.js';
 import type { OverlookApi } from '../../src/shared/ipc/api.js';
 import { appExited, expect, expectRendererReload, test } from './support/app.js';
 import { mkE2eTmpDir } from './support/tmp-dir.js';
 
 const fixtureEnvironment = { OVERLOOK_E2E_CLONE: '1', OVERLOOK_APP_LOCK_TEST_ANCHOR: '1' };
+const useNativeStores = process.env['OVERLOOK_CLONE_HOSTED_NATIVE'] === '1';
+const diskImage = process.env['OVERLOOK_CLONE_DISK_IMAGE'];
+const diskMount = process.env['OVERLOOK_CLONE_DISK_MOUNT'];
+const run = promisify(execFile);
+
+if (
+  (useNativeStores || diskImage !== undefined || diskMount !== undefined) &&
+  (process.env['GITHUB_ACTIONS'] !== 'true' || process.env['RUNNER_ENVIRONMENT'] !== 'github-hosted')
+) {
+  throw new Error('Native clone acceptance requires a disposable GitHub-hosted runner');
+}
+if (useNativeStores && process.platform !== 'darwin' && process.platform !== 'win32') {
+  throw new Error('Native clone acceptance requires macOS or Windows');
+}
+if ((diskImage === undefined) !== (diskMount === undefined) || (diskImage !== undefined && process.platform !== 'darwin')) {
+  throw new Error('The mounted image fixture requires both macOS paths');
+}
 
 async function chooseClone(page: Page, source: string): Promise<void> {
   await page.getByTestId('library-trigger').click();
@@ -54,6 +74,34 @@ async function backUpProtected(page: Page, root: string): Promise<Buffer[]> {
     )
     .toEqual({ failed: 0, skipped: null, exists: true });
   return snapshotBackup(root);
+}
+
+async function unlockLibrary(page: Page, password: string): Promise<void> {
+  await page.getByLabel('App password').fill(password);
+  await page.getByRole('button', { name: 'Unlock', exact: true }).click();
+  await expect(page.getByTestId('virtual-grid')).toBeVisible({ timeout: 45_000 });
+}
+
+async function recoverLibrary(page: Page, recoveryPassword: string): Promise<void> {
+  // Three rejected passwords exercise the actual lockout and recovery view.
+  const unlock = page.getByRole('button', { name: 'Unlock', exact: true });
+  for (const remaining of [2, 1, 0]) {
+    await page.getByLabel('App password').fill('Deliberately incorrect fixture password');
+    await unlock.click();
+    if (remaining > 0) {
+      await expect(page.getByTestId('app-lock-attempts-remaining')).toHaveText(`${remaining} remaining before recovery`, {
+        timeout: 30_000,
+      });
+    }
+  }
+  await expect(page.getByRole('heading', { name: 'Recovery required' })).toBeVisible({ timeout: 30_000 });
+  const newPassword = 'Fixture after recovery 98!';
+  await page.getByRole('button', { name: 'Choose recovery key…' }).click();
+  await page.getByLabel('Recovery-key password').fill(recoveryPassword);
+  await page.getByLabel('New app password', { exact: true }).fill(newPassword);
+  await page.getByLabel('Confirm new app password').fill(newPassword);
+  await page.getByRole('button', { name: 'Establish new password' }).click();
+  await unlockLibrary(page, newPassword);
 }
 
 test('ACCEPTANCE: the library switcher clones an active library and opens the independent package (#687)', async ({ launchOverlook }) => {
@@ -109,153 +157,221 @@ test('ACCEPTANCE: the library switcher clones an active library and opens the in
   expect(originalAlbums.albums.map(({ name }) => name)).not.toContain('Only in the clone');
 });
 
-test('ACCEPTANCE: after a crash an inactive clone is hidden until explicitly resumed (#687)', async ({ launchOverlook }) => {
-  test.setTimeout(120_000);
-  const destination = mkE2eTmpDir('overlook-e2e-clone-interrupted-');
-  const launched = await launchOverlook({
-    prefix: 'overlook-e2e-clone-inactive-',
-    env: { ...fixtureEnvironment, OVERLOOK_SEED: '1', OVERLOOK_PICK_LIBRARY_CLONE_DIR: destination, OVERLOOK_E2E_CLONE_FAULT: 'published' },
+function testCrashRecovery(mounted: boolean): void {
+  const medium = mounted ? 'on a mounted disk image' : 'on the local volume';
+  test(`ACCEPTANCE: after a crash an inactive clone ${medium} is hidden until explicitly resumed (#687)`, async ({ launchOverlook }) => {
+    test.setTimeout(120_000);
+    const destination =
+      mounted && diskMount !== undefined ? join(diskMount, 'interrupted-clone') : mkE2eTmpDir('overlook-e2e-clone-interrupted-');
+    if (mounted) await mkdir(destination);
+    const launched = await launchOverlook({
+      prefix: 'overlook-e2e-clone-inactive-',
+      env: {
+        ...fixtureEnvironment,
+        OVERLOOK_SEED: '1',
+        OVERLOOK_PICK_LIBRARY_CLONE_DIR: destination,
+        OVERLOOK_E2E_CLONE_FAULT: 'published',
+      },
+    });
+    const { page } = launched;
+    await page.evaluate(() =>
+      (globalThis as unknown as { overlook: OverlookApi }).overlook.libraries.create({ name: 'Inactive source', path: null }),
+    );
+    const source = (await listLibraries(page)).libraries.find(({ name }) => name === 'Inactive source');
+    if (source === undefined) throw new Error('Cannot locate the inactive fixture source');
+    if (mounted) expect((await stat(destination)).dev).not.toBe((await stat(source.path)).dev);
+    const before = await snapshotPackage(source.path);
+    await chooseClone(page, 'Inactive source');
+    await page.getByRole('button', { name: 'Choose destination…' }).click();
+    await page.getByRole('button', { name: 'Clone', exact: true }).click();
+    await appExited(launched);
+
+    const [folder] = await readdir(destination);
+    expect(folder).toBeDefined();
+    if (mounted && diskMount !== undefined) {
+      await run('/usr/bin/hdiutil', ['detach', diskMount]);
+      expect(existsSync(destination)).toBe(false);
+    }
+    const restarted = await launchOverlook({ userData: launched.userData, env: fixtureEnvironment });
+    expect((await listLibraries(restarted.page)).libraries).toHaveLength(2);
+    await restarted.page.getByTestId('library-trigger').click();
+    await restarted.page.getByRole('button', { name: 'Interrupted clone: Copy of Inactive source' }).click();
+    const resume = restarted.page.getByRole('button', { name: 'Resume clone' });
+    if (mounted && diskImage !== undefined && diskMount !== undefined) {
+      await resume.click();
+      await expect(restarted.page.getByText('Reconnect or choose the destination again.')).toBeVisible();
+      expect((await listLibraries(restarted.page)).libraries).toHaveLength(2);
+      await run('/usr/bin/hdiutil', ['attach', diskImage, '-mountpoint', diskMount, '-nobrowse']);
+      expect(existsSync(join(destination, folder ?? ''))).toBe(true);
+    }
+    const directAdd = await restarted.page.evaluate(
+      (path) => (globalThis as unknown as { overlook: OverlookApi }).overlook.libraries.add({ path }),
+      join(destination, folder ?? ''),
+    );
+    expect(directAdd).toEqual({ ok: false, reason: 'not-a-library' });
+    await resume.click();
+    await expect(restarted.page.getByText('Created Copy of Inactive source.')).toBeVisible();
+    expect((await listLibraries(restarted.page)).libraries).toHaveLength(3);
+    expect(await snapshotPackage(source.path)).toEqual(before);
   });
-  const { page } = launched;
-  await page.evaluate(() =>
-    (globalThis as unknown as { overlook: OverlookApi }).overlook.libraries.create({ name: 'Inactive source', path: null }),
-  );
-  const source = (await listLibraries(page)).libraries.find(({ name }) => name === 'Inactive source');
-  if (source === undefined) throw new Error('Cannot locate the inactive fixture source');
-  const before = await snapshotPackage(source.path);
-  await chooseClone(page, 'Inactive source');
-  await page.getByRole('button', { name: 'Choose destination…' }).click();
-  await page.getByRole('button', { name: 'Clone', exact: true }).click();
-  await appExited(launched);
+}
+testCrashRecovery(false);
+if (diskImage !== undefined) testCrashRecovery(true);
 
-  const [folder] = await readdir(destination);
-  expect(folder).toBeDefined();
-  const restarted = await launchOverlook({ userData: launched.userData, env: fixtureEnvironment });
-  expect((await listLibraries(restarted.page)).libraries).toHaveLength(2);
-  const directAdd = await restarted.page.evaluate(
-    (path) => (globalThis as unknown as { overlook: OverlookApi }).overlook.libraries.add({ path }),
-    join(destination, folder ?? ''),
-  );
-  expect(directAdd).toEqual({ ok: false, reason: 'not-a-library' });
-  await restarted.page.getByTestId('library-trigger').click();
-  await restarted.page.getByRole('button', { name: 'Interrupted clone: Copy of Inactive source' }).click();
-  await restarted.page.getByRole('button', { name: 'Resume clone' }).click();
-  await expect(restarted.page.getByText('Created Copy of Inactive source.')).toBeVisible();
-  expect((await listLibraries(restarted.page)).libraries).toHaveLength(3);
-  expect(await snapshotPackage(source.path)).toEqual(before);
-});
+if (diskImage !== undefined) {
+  test('ACCEPTANCE: a read-only destination directory cannot register a clone (#687)', async ({ launchOverlook }) => {
+    const destination = mkE2eTmpDir('overlook-e2e-clone-readonly-');
+    const { page } = await launchOverlook({
+      prefix: 'overlook-e2e-clone-permission-',
+      env: { ...fixtureEnvironment, OVERLOOK_SEED: '1', OVERLOOK_PICK_LIBRARY_CLONE_DIR: destination },
+    });
+    const before = await listLibraries(page);
+    await chmod(destination, 0o500);
+    try {
+      await chooseClone(page, 'My Library');
+      await page.getByRole('button', { name: 'Choose destination…' }).click();
+      await page.getByRole('button', { name: 'Clone', exact: true }).click();
+      await expect(page.getByRole('alert')).toContainText('Cloning could not finish');
+      expect(await readdir(destination)).toEqual([]);
+      expect(await listLibraries(page)).toEqual(before);
+      await expect(page.getByTestId('virtual-grid').locator('.ovl-grid__cell')).toHaveCount(1);
+    } finally {
+      await chmod(destination, 0o700);
+    }
+  });
+}
 
-test('ACCEPTANCE: a locked source and its protected album get independent destination custody (#687)', async ({ launchOverlook }) => {
-  test.setTimeout(120_000);
-  const destination = mkE2eTmpDir('overlook-e2e-clone-locked-dest-');
-  const recoveryFile = join(mkE2eTmpDir('overlook-e2e-clone-recovery-'), 'destination.key');
-  const launched = await launchOverlook({
-    prefix: 'overlook-e2e-clone-locked-',
-    env: {
+function testLockedClone(native: boolean): void {
+  const storage = native ? 'native credential storage' : 'fixture credential storage';
+  test(`ACCEPTANCE: a locked source and its protected album get independent destination custody with ${storage} (#687)`, async ({
+    launchOverlook,
+  }) => {
+    test.setTimeout(native ? 240_000 : 120_000);
+    const destination = mkE2eTmpDir('overlook-e2e-clone-locked-dest-');
+    const recoveryFile = join(mkE2eTmpDir('overlook-e2e-clone-recovery-'), 'destination.key');
+    const recoveryPassword = 'Fixture independent recovery key 93!';
+    const env = {
       ...fixtureEnvironment,
-      OVERLOOK_SEED: '3',
+      ...(native ? { OVERLOOK_APP_LOCK_TEST_ANCHOR: '0', OVERLOOK_INSECURE_KEYSTORE: '0' } : {}),
       OVERLOOK_PICK_LIBRARY_CLONE_DIR: destination,
       OVERLOOK_PICK_CLONE_RECOVERY_KEY: recoveryFile,
-    },
-  });
-  const { page } = launched;
-  const sourcePassword = 'Fixture original app password 53!';
-  const destinationPassword = 'Fixture destination app password 92!';
-  const albumPassword = 'Fixture original album password 41!';
-  const nextAlbumPassword = 'Fixture destination album password 76!';
-  const protectedId = await page.evaluate(async (password) => {
-    const api = (globalThis as unknown as { overlook: OverlookApi }).overlook;
-    const { album } = await api.albums.create({ name: 'Sealed fixture album' });
-    const { photos } = await api.library.page({ source: 'all', limit: 10 });
-    await api.albums.addPhotos({ albumId: album.id, photoIds: [photos[0]?.id ?? 'missing'] });
-    const result = await api.protectedAlbums.protect({ albumId: album.id, password });
-    if (!result.ok || result.albumId === null) throw new Error('Cannot provision the fixture album');
-    await api.protectedAlbums.relock({ albumId: result.albumId });
-    return result.albumId;
-  }, albumPassword);
-  const {
-    libraries: [source],
-  } = await listLibraries(page);
-  if (source === undefined) throw new Error('Cannot resolve the fixture source');
-  const sourceRemote = join(launched.userData, 'mock-remote', source.id);
-  const sourceProtectedRemote = await backUpProtected(page, join(sourceRemote, 'protected'));
-  expect(sourceProtectedRemote.length).toBeGreaterThan(0);
-  await expectRendererReload(
-    launched,
-    () =>
-      page
-        .evaluate(
-          (password) => (globalThis as unknown as { overlook: OverlookApi }).overlook.appLock.configure({ password }),
-          sourcePassword,
-        )
-        .catch(() => undefined),
-    { readyTestId: 'lock-screen' },
-  );
-  await page.getByLabel('App password').fill(sourcePassword);
-  await page.getByRole('button', { name: 'Unlock', exact: true }).click();
-  await expect(page.getByTestId('virtual-grid')).toBeVisible();
-  const originalLock = await readFile(join(source.path, 'master.key'));
-
-  await chooseClone(page, 'My Library');
-  await expect(page.getByText('Sealed fixture album', { exact: true })).toHaveCount(0);
-  await page.getByRole('button', { name: 'Choose destination…' }).click();
-  const lock = page.getByRole('group', { name: 'Library lock' });
-  await lock.getByLabel('Source password').fill(sourcePassword);
-  await lock.getByLabel('New clone password').fill(destinationPassword);
-  await lock.getByLabel('Confirm new password').fill(destinationPassword);
-  await lock.getByLabel('Recovery key password', { exact: true }).fill('Fixture independent recovery key 93!');
-  await lock.getByLabel('Confirm recovery key password').fill('Fixture independent recovery key 93!');
-  await lock.getByRole('button', { name: 'Choose where to save the recovery key…' }).click();
-  const album = page.getByRole('group', { name: 'Protected album 1' });
-  await album.getByLabel('Source password').fill(albumPassword);
-  await album.getByLabel('New clone password').fill(nextAlbumPassword);
-  await album.getByLabel('Confirm new password').fill(nextAlbumPassword);
-  await page.getByRole('button', { name: 'Clone', exact: true }).click();
-  await expect(page.getByText('Created Copy of My Library.')).toBeVisible({ timeout: 30_000 });
-  const clone = (await listLibraries(page)).libraries.find(({ name }) => name === 'Copy of My Library');
-  if (clone === undefined) throw new Error('Cannot resolve the fixture clone');
-  expect(existsSync(recoveryFile)).toBe(true);
-  expect(await readFile(join(source.path, 'master.key'))).toEqual(originalLock);
-  await expectRendererReload(launched, () => page.getByRole('button', { name: 'Open clone' }).click(), { readyTestId: 'lock-screen' });
-  await page.getByLabel('App password').fill(destinationPassword);
-  await page.getByRole('button', { name: 'Unlock', exact: true }).click();
-  await expect(page.getByTestId('virtual-grid').locator('.ovl-grid__cell')).toHaveCount(2);
-  const authorization = await page.evaluate(
-    async ({ albumId, before, after }) => {
+      OVERLOOK_KEY_IMPORT_SOURCE: recoveryFile,
+    };
+    let launched = await launchOverlook({
+      prefix: 'overlook-e2e-clone-locked-',
+      env: { ...env, OVERLOOK_SEED: '3' },
+    });
+    let { page } = launched;
+    if (native) expect(await launched.app.evaluate(({ safeStorage }) => safeStorage.isEncryptionAvailable())).toBe(true);
+    const sourcePassword = 'Fixture original app password 53!';
+    const destinationPassword = 'Fixture destination app password 92!';
+    const albumPassword = 'Fixture original album password 41!';
+    const nextAlbumPassword = 'Fixture destination album password 76!';
+    const protectedId = await page.evaluate(async (password) => {
       const api = (globalThis as unknown as { overlook: OverlookApi }).overlook;
-      const locked = await api.protectedAlbums.list();
-      const refused = await api.protectedAlbums.unlock({ albumId, password: before });
-      const accepted = await api.protectedAlbums.unlock({ albumId, password: after });
-      const summary = await api.protectedAlbums.summary({ albumId });
-      await api.protectedAlbums.relock({ albumId });
-      return { locked, refused, accepted, summary };
-    },
-    { albumId: protectedId, before: albumPassword, after: nextAlbumPassword },
-  );
-  expect(authorization.locked.albums).toEqual([{ id: protectedId, label: 'Protected album', locked: true }]);
-  expect(authorization.refused.ok).toBe(false);
-  expect(authorization.accepted.ok).toBe(true);
-  expect(authorization.summary).toMatchObject({ name: 'Sealed fixture album', count: 1 });
-  const cloneProtectedRemote = await backUpProtected(page, join(launched.userData, 'mock-remote', clone.id, 'protected'));
-  expect(cloneProtectedRemote.length).toBe(sourceProtectedRemote.length);
-  expect(cloneProtectedRemote).not.toEqual(sourceProtectedRemote);
-  expect(await snapshotBackup(join(sourceRemote, 'protected'))).toEqual(sourceProtectedRemote);
-  await chooseClone(page, source.name);
-  await expect(page.getByText('Open and unlock the source library before cloning it.')).toBeVisible();
-  await expectRendererReload(launched, () => page.getByRole('button', { name: 'Open source library' }).click(), {
-    readyTestId: 'lock-screen',
+      const { album } = await api.albums.create({ name: 'Sealed fixture album' });
+      const { photos } = await api.library.page({ source: 'all', limit: 10 });
+      await api.albums.addPhotos({ albumId: album.id, photoIds: [photos[0]?.id ?? 'missing'] });
+      const result = await api.protectedAlbums.protect({ albumId: album.id, password });
+      if (!result.ok || result.albumId === null) throw new Error('Cannot provision the fixture album');
+      await api.protectedAlbums.relock({ albumId: result.albumId });
+      return result.albumId;
+    }, albumPassword);
+    const {
+      libraries: [source],
+    } = await listLibraries(page);
+    if (source === undefined) throw new Error('Cannot resolve the fixture source');
+    const sourceRemote = join(launched.userData, 'mock-remote', source.id);
+    const sourceProtectedRemote = await backUpProtected(page, join(sourceRemote, 'protected'));
+    expect(sourceProtectedRemote.length).toBeGreaterThan(0);
+    await expectRendererReload(
+      launched,
+      () =>
+        page
+          .evaluate(
+            (password) => (globalThis as unknown as { overlook: OverlookApi }).overlook.appLock.configure({ password }),
+            sourcePassword,
+          )
+          .catch(() => undefined),
+      { readyTestId: 'lock-screen' },
+    );
+    await unlockLibrary(page, sourcePassword);
+    const originalLock = await readFile(join(source.path, 'master.key'));
+
+    await chooseClone(page, 'My Library');
+    await expect(page.getByText('Sealed fixture album', { exact: true })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Choose destination…' }).click();
+    const lock = page.getByRole('group', { name: 'Library lock' });
+    await lock.getByLabel('Source password').fill(sourcePassword);
+    await lock.getByLabel('New clone password').fill(destinationPassword);
+    await lock.getByLabel('Confirm new password').fill(destinationPassword);
+    await lock.getByLabel('Recovery key password', { exact: true }).fill(recoveryPassword);
+    await lock.getByLabel('Confirm recovery key password').fill(recoveryPassword);
+    await lock.getByRole('button', { name: 'Choose where to save the recovery key…' }).click();
+    const album = page.getByRole('group', { name: 'Protected album 1' });
+    await album.getByLabel('Source password').fill(albumPassword);
+    await album.getByLabel('New clone password').fill(nextAlbumPassword);
+    await album.getByLabel('Confirm new password').fill(nextAlbumPassword);
+    await page.getByRole('button', { name: 'Clone', exact: true }).click();
+    await expect(page.getByText('Created Copy of My Library.')).toBeVisible({ timeout: native ? 90_000 : 30_000 });
+    const clone = (await listLibraries(page)).libraries.find(({ name }) => name === 'Copy of My Library');
+    if (clone === undefined) throw new Error('Cannot resolve the fixture clone');
+    expect(existsSync(recoveryFile)).toBe(true);
+    expect(await readFile(join(source.path, 'master.key'))).toEqual(originalLock);
+    if (native) {
+      const sourceAnchor = new OsCredentialAnchorStore({ account: source.id, dataDir: source.path });
+      const cloneAnchor = new OsCredentialAnchorStore({ account: clone.id, dataDir: clone.path });
+      expect(sourceAnchor.read()?.libraryId).toBe(source.id);
+      expect(cloneAnchor.read()?.libraryId).toBe(clone.id);
+    }
+    await expectRendererReload(launched, () => page.getByRole('button', { name: 'Open clone' }).click(), { readyTestId: 'lock-screen' });
+    await unlockLibrary(page, destinationPassword);
+    await expect(page.getByTestId('virtual-grid').locator('.ovl-grid__cell')).toHaveCount(2);
+    const authorization = await page.evaluate(
+      async ({ albumId, before, after }) => {
+        const api = (globalThis as unknown as { overlook: OverlookApi }).overlook;
+        const locked = await api.protectedAlbums.list();
+        const refused = await api.protectedAlbums.unlock({ albumId, password: before });
+        const accepted = await api.protectedAlbums.unlock({ albumId, password: after });
+        const summary = await api.protectedAlbums.summary({ albumId });
+        await api.protectedAlbums.relock({ albumId });
+        return { locked, refused, accepted, summary };
+      },
+      { albumId: protectedId, before: albumPassword, after: nextAlbumPassword },
+    );
+    expect(authorization.locked.albums).toEqual([{ id: protectedId, label: 'Protected album', locked: true }]);
+    expect(authorization.refused.ok).toBe(false);
+    expect(authorization.accepted.ok).toBe(true);
+    expect(authorization.summary).toMatchObject({ name: 'Sealed fixture album', count: 1 });
+    const cloneProtectedRemote = await backUpProtected(page, join(launched.userData, 'mock-remote', clone.id, 'protected'));
+    expect(cloneProtectedRemote.length).toBe(sourceProtectedRemote.length);
+    expect(cloneProtectedRemote).not.toEqual(sourceProtectedRemote);
+    expect(await snapshotBackup(join(sourceRemote, 'protected'))).toEqual(sourceProtectedRemote);
+    if (native) {
+      await launched.close();
+      launched = await launchOverlook({ userData: launched.userData, env, readyTestId: 'lock-screen' });
+      page = launched.page;
+      await recoverLibrary(page, recoveryPassword);
+      await expect(page.getByTestId('virtual-grid').locator('.ovl-grid__cell')).toHaveCount(2);
+    }
+    await chooseClone(page, source.name);
+    await expect(page.getByText('Open and unlock the source library before cloning it.')).toBeVisible();
+    await expectRendererReload(launched, () => page.getByRole('button', { name: 'Open source library' }).click(), {
+      readyTestId: 'lock-screen',
+    });
+    await unlockLibrary(page, sourcePassword);
+    await expect(page.getByTestId('virtual-grid').locator('.ovl-grid__cell')).toHaveCount(2);
+    expect(
+      await page.evaluate(
+        ({ albumId, password }) =>
+          (globalThis as unknown as { overlook: OverlookApi }).overlook.protectedAlbums.unlock({ albumId, password }),
+        { albumId: protectedId, password: albumPassword },
+      ),
+    ).toMatchObject({ ok: true });
   });
-  await page.getByLabel('App password').fill(sourcePassword);
-  await page.getByRole('button', { name: 'Unlock', exact: true }).click();
-  await expect(page.getByTestId('virtual-grid').locator('.ovl-grid__cell')).toHaveCount(2);
-  expect(
-    await page.evaluate(
-      ({ albumId, password }) =>
-        (globalThis as unknown as { overlook: OverlookApi }).overlook.protectedAlbums.unlock({ albumId, password }),
-      { albumId: protectedId, password: albumPassword },
-    ),
-  ).toMatchObject({ ok: true });
-});
+}
+testLockedClone(false);
+if (useNativeStores) testLockedClone(true);
 
 test('records foreground response latency separately from total synthetic copy time (#687)', async ({ launchOverlook }, info) => {
   test.setTimeout(90_000);

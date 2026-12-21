@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync, writeFileSync } from 'node:fs';
 import { mkdir, readFile, readdir, rename, rmdir, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { buffer } from 'node:stream/consumers';
@@ -192,6 +192,31 @@ test('registration failure leaves the verified package hidden until registry wri
   await rmdir(tempPath);
   const clone = await w.makeEngine({ registry: restarted }).resume(journal, w.source);
   assert.deepEqual(restarted.list(), [w.sourceEntry, clone]);
+});
+
+test('a conflicting identity before publication never registers or rewrites the source', async (t) => {
+  const w = await setup(t);
+  await w.photo('local', 'source original');
+  const sourceIdentity = await readFile(join(w.dataDir, 'library-id'));
+  const engine = w.makeEngine({
+    checkpoint: (phase) => {
+      if (phase !== 'verified') return;
+      const [folder] = readdirSync(w.destinationParent);
+      assert.ok(folder);
+      writeFileSync(join(w.destinationParent, folder, 'library-id'), sourceIdentity, { flag: 'wx' });
+    },
+  });
+  await assert.rejects(
+    engine.start(w.source, w.destinationParent, 'Conflicting identity'),
+    (error: unknown) => error instanceof CloneTransferError && error.reason === 'conflict',
+  );
+  const {
+    entries: [reserved],
+  } = await w.journals.list();
+  assert.ok(reserved);
+  assert.equal(readLibraryDocumentIdentity(clonePackagePath(reserved)), null);
+  assert.deepEqual(await readFile(join(w.dataDir, 'library-id')), sourceIdentity);
+  assert.deepEqual(w.registry.list(), [w.sourceEntry]);
 });
 
 test('hardened enrollment precedes staging and a sensitive resume uses a fresh identity', async (t) => {

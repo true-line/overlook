@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ "${GITHUB_ACTIONS:-}" != true || "${RUNNER_ENVIRONMENT:-}" != github-hosted || "$(uname -s)" != Darwin ]]; then
+  echo 'The clone acceptance Keychain and disk image require a disposable GitHub-hosted macOS runner.' >&2
+  exit 1
+fi
+
+fixture_root=$(mktemp -d "$RUNNER_TEMP/overlook-clone.XXXXXXXX")
+keychain="$fixture_root/overlook-fixture.keychain-db"
+image="$fixture_root/overlook-fixture.dmg"
+mount="$fixture_root/mount"
+
+cleanup() {
+  if /sbin/mount | grep -Fq " on $mount ("; then
+    /usr/bin/hdiutil detach "$mount" || return
+  fi
+  /usr/bin/security delete-keychain "$keychain" 2>/dev/null || true
+  rm -rf "$fixture_root"
+}
+trap cleanup EXIT
+
+keychain_password=$(node -e 'process.stdout.write(require("node:crypto").randomBytes(24).toString("hex"))')
+/usr/bin/security create-keychain -p "$keychain_password" "$keychain"
+/usr/bin/security set-keychain-settings -lut 3600 "$keychain"
+/usr/bin/security unlock-keychain -p "$keychain_password" "$keychain"
+/usr/bin/security list-keychains -d user -s "$keychain"
+/usr/bin/security default-keychain -d user -s "$keychain"
+unset keychain_password
+
+mkdir "$mount"
+/usr/bin/hdiutil create -size 256m -fs APFS -format UDRW -volname OverlookCloneFixture "$image"
+/usr/bin/hdiutil attach "$image" -mountpoint "$mount" -nobrowse
+export OVERLOOK_CLONE_DISK_IMAGE="$image" OVERLOOK_CLONE_DISK_MOUNT="$mount"
+npm run test:e2e:inner -- tests/e2e/library-clone.spec.ts

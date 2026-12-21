@@ -1,7 +1,8 @@
 # Library cloning acceptance
 
-Use the unpackaged Electron fixture tests in `tests/e2e/library-clone.spec.ts`.
-They use a disposable profile, a separate destination, and test app-lock storage.
+Use the unpackaged Electron fixtures in `tests/e2e/library-clone.spec.ts`.
+They use a disposable profile, a separate destination, and synthetic media
+and backup data.
 
 1. Open the library switcher and select **Clone library…** from the source row.
    Confirm the default display name, change it, and choose the destination.
@@ -39,6 +40,14 @@ the package, reopen through the switcher, and verify the destination password
 and recovery key through the ordinary app-lock recovery view. For source
 custody that cannot be proved, verify cloning fails before registration.
 
-The hosted Linux and Windows x64 Electron fixtures record total clone time and
-sampled IPC round-trip latency while a synthetic copy runs. The timing artifact
-is informational.
+Hosted macOS and Windows x64 also run the locked clone against the OS credential
+store, restart it, and recover it through the lock screen. macOS checks copy and
+resume across a mounted APFS disk image, including detaching it after a crash,
+refusing registration while it is absent, and resuming after remount. This
+exercises a separate filesystem and a real OS unmount. Physical drives, USB
+disconnects, and device-specific biometric enrollment need a separate check on
+authorized disposable hardware. The unit fixture simulates a missing or replaced
+destination by moving its directory.
+
+The hosted Electron fixtures record total clone time and sampled IPC round-trip
+latency while a synthetic copy runs. The timing artifact is informational.
