@@ -39,7 +39,7 @@ export interface CloudApplyOptions {
   readonly store: ReturnType<typeof createCloudSyncStateStore>;
   readonly authorityId: number;
   readonly admit: () => void;
-  readonly changed: (ids: readonly string[], hashes: readonly string[]) => void;
+  readonly changed: (ids: readonly string[], hashes: readonly string[], disclosurePolicyChanged?: boolean) => void;
 }
 
 /** Downloads only new/reacquired custody; existing local or offloaded originals
@@ -248,7 +248,13 @@ export async function prepareCloudApply(
       if (signal.aborted) return;
       options.admit();
       options.objects.replace(selected);
-      if (canonicalJson(previous) !== canonicalJson(target)) options.changed(ids, [...restoredHashes]);
+      if (canonicalJson(previous) !== canonicalJson(target))
+        options.changed(
+          ids,
+          [...restoredHashes],
+          canonicalJson(previous.disclosurePolicy ?? null) !== canonicalJson(target.disclosurePolicy ?? null) ||
+            canonicalJson(previous.disclosureOverrides ?? null) !== canonicalJson(target.disclosureOverrides ?? null),
+        );
     },
   };
 }

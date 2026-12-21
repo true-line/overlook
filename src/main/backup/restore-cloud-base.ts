@@ -11,7 +11,7 @@ export async function recordRestoredCloudBase(
   candidate: RestoreCandidate,
   discovery: RestoreDiscovery,
 ): Promise<void> {
-  if (candidate.manifest.schema !== 15 && candidate.manifest.schema !== 16) return;
+  if (!('keyring' in candidate.manifest)) return;
   const cloud = candidate.context?.cloud;
   const identity = await discovery.provider.accountIdentity();
   const store = createCloudSyncStateStore(db, candidate.manifest.libraryId, identity.accountId);

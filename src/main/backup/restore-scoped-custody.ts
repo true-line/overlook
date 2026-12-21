@@ -14,7 +14,7 @@ import { RestoreError } from './restore-types.js';
 export async function verifyRestoredScopedCustody(
   store: ScopedOriginalStore,
   resolve: KeyResolver,
-  manifest: BackupManifestV17,
+  manifest: Pick<BackupManifestV17, 'photos' | 'scopedMetadata' | 'libraryId'>,
   skip: ReadonlySet<string>,
   signal?: AbortSignal,
 ): Promise<void> {

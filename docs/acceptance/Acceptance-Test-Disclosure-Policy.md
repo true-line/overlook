@@ -34,6 +34,12 @@ Backup is not a disclosure boundary.
 Policy changes and per-operation widening reach Activity by field name and
 class only — never a value.
 
+Automated recovery coverage: `tests/backup/disclosure-manifest.test.ts`,
+`tests/backup/disclosure-recovery.test.ts` and `tests/disclosure/consent.test.ts`
+(strict schema, round trips, partial recovery, legacy fallback, cloud choices,
+received-policy consent invalidation, delete-review policy retention, complete
+native difference pages and already-open Settings refresh).
+
 Automated coverage: `tests/e2e/disclosure.spec.ts`,
 `tests/e2e/import-flow.spec.ts`, `tests/e2e/photokit.spec.ts` (native affirmative
 consent simulated in main),
@@ -133,9 +139,30 @@ capture time`, `DisclosureSettings.stories.tsx › Defaults / Preview`.
 10. Ask the assistant (Settings ▸ AI) about a photo. **Expected:** the
     request carries the image and the question only — no title, location,
     camera or capture time in the request body, regardless of class.
-11. Open a library created before this release. **Expected:** migration 37
-    adds the policy at the §6 defaults; nothing that was shared before is
-    widened, and location that was already never exported stays private.
+11. Change a library field (for example title) to Private and set both a
+    collection and a photo override, including an explicit widening. Back up,
+    then recover into a fresh profile using only the recovery bootstrap and
+    manifest. **Expected:** Settings ▸ Privacy ▸ Disclosure shows the saved
+    library classification; the collection/photo editors and export preview
+    resolve exactly the saved overrides, including their explicit-widening flags.
+    Repeat with a scoped item and a verified-only recovery: unavailable rows
+    lose only their own overrides; retained rows keep theirs. Sync a second
+    device, change disclosure settings concurrently, and choose local/cloud:
+    the complete chosen configuration survives the next sync and fresh restore.
+    Schema-18 manifests with missing/invalid policy or dangling/duplicate
+    overrides are refused before activation. Older manifests have no policy
+    evidence: fresh recovery starts with every field Private and no overrides,
+    which Settings can explicitly change. An older cloud writer cannot erase
+    known policy. Ordinary new libraries retain the §6 defaults. Consent tokens
+    issued before a received policy/override change become invalid; no operation
+    capability is backed up or restored. Keep Privacy Settings open during a
+    received policy change: the displayed class must refresh, and older reads or
+    save replies must not overwrite it. In delete review, keeping a collection
+    must retain its Private overrides; deleting it removes only its own overrides.
+    For a long configuration conflict, the native prompt must show the actual
+    differences, including a late override beyond 1,500 characters. Large sets of
+    differences require reviewing every bounded page before choosing a complete
+    version; Cancel or lock applies no decision.
 
 ## Capability regression checks (#1141)
 

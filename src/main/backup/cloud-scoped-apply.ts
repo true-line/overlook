@@ -85,7 +85,7 @@ export async function prepareScopedCloudApply(
   signal: AbortSignal,
 ) {
   const { manifest, scoped, blobs, keys, db } = options;
-  const entries = manifest.schema === 17 ? manifest.scopedMetadata : [];
+  const entries = 'scopedMetadata' in manifest ? manifest.scopedMetadata : [];
   const prior = new Map(
     (options.previous.scopedMetadata ?? []).map((entry) => [JSON.stringify([entry.kind, entry.objectId]), canonicalJson(entry)]),
   );

@@ -1,3 +1,5 @@
+import { disclosureConfigurationSchema, checkDisclosureLinks } from '../../shared/disclosure/configuration.js';
+import { disclosureManifestSchema } from './backup-manifest-disclosure.js';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { backupManifestV16Schema, protectedBackupObjectV3Schema, protectedBackupPhotoV3Schema } from './backup-manifest.js';
@@ -38,6 +40,8 @@ export const cloudCatalogSchema = z
     editRevisions: true,
   })
   .extend({
+    disclosurePolicy: disclosureConfigurationSchema.shape.disclosurePolicy.optional(),
+    disclosureOverrides: disclosureConfigurationSchema.shape.disclosureOverrides.optional(),
     scopedMetadata: z.array(scopedMetadataSchema).optional(),
     photos: z.array(photoSchema),
     sidecars: z.array(sidecarSchema),
@@ -52,6 +56,16 @@ export const cloudCatalogSchema = z
     folders: z.array(backupManifestV16Schema.shape.folders.unwrap().element.omit({ position: true })),
     smartAlbums: z.array(backupManifestV16Schema.shape.smartAlbums.unwrap().element.omit({ position: true })),
     collectionOrder: z.array(z.string().min(1)),
+  })
+  .superRefine((catalog, ctx) => {
+    if (catalog.disclosurePolicy === undefined && catalog.disclosureOverrides === undefined) return;
+    const parsed = disclosureConfigurationSchema.safeParse({
+      disclosurePolicy: catalog.disclosurePolicy,
+      disclosureOverrides: catalog.disclosureOverrides,
+    });
+    if (!parsed.success)
+      for (const issue of parsed.error.issues) ctx.addIssue({ code: 'custom', path: issue.path, message: issue.message });
+    else checkDisclosureLinks(parsed.data, catalog, ctx);
   });
 export type CloudCatalog = z.output<typeof cloudCatalogSchema>;
 
@@ -60,6 +74,8 @@ export type CloudCatalog = z.output<typeof cloudCatalogSchema>;
 export function projectCloudCatalog(
   manifest: Omit<CloudBackupManifest, 'sidecars'> & {
     readonly scopedMetadata?: readonly BackupScopedMetadata[];
+    readonly disclosurePolicy?: CloudCatalog['disclosurePolicy'];
+    readonly disclosureOverrides?: CloudCatalog['disclosureOverrides'];
     readonly sidecars: readonly Omit<BackupManifestV16['sidecars'][number], 'blobPath' | 'ciphertext'>[];
   },
 ): CloudValue {
@@ -68,6 +84,13 @@ export function projectCloudCatalog(
   return cloudValueSchema.parse(
     cloudCatalogSchema.strip().parse({
       ...manifest,
+      ...(manifest.disclosureOverrides === undefined
+        ? {}
+        : {
+            disclosureOverrides: [...manifest.disclosureOverrides].sort(
+              (a, b) => a.scope.localeCompare(b.scope) || a.scopeId.localeCompare(b.scopeId) || a.field.localeCompare(b.field),
+            ),
+          }),
       ...(manifest.scopedMetadata === undefined
         ? {}
         : {
@@ -208,7 +231,7 @@ export function materializeCloudCatalog(
       throw new Error('Cloud companion ciphertext identity changed.');
     return { ...metadata, keyId: key.keyId, blobPath, ciphertext: { sha256: binding.sha256, bytes: binding.bytes } };
   });
-  const { editHeads, collectionOrder, scopedMetadata: scopedDocuments, ...fields } = catalog;
+  const { editHeads, collectionOrder, scopedMetadata: scopedDocuments, disclosurePolicy, disclosureOverrides, ...fields } = catalog;
   const collectionIds = new Set([...catalog.albums, ...catalog.folders, ...catalog.smartAlbums].map((row) => row.id));
   const ordered = [...new Set(collectionOrder)].filter((id) => collectionIds.has(id));
   const seen = new Set(ordered);
@@ -250,9 +273,9 @@ export function materializeCloudCatalog(
     coverage: coverageTotals(photos),
     editRevisions: catalog.editRevisions.map((revision) => ({ ...revision, current: editHeads[revision.photoId] === revision.id })),
   };
-  if (scopedDocuments === undefined) return backupManifestV16Schema.parse(manifest);
+  if (scopedDocuments === undefined && disclosurePolicy === undefined) return backupManifestV16Schema.parse(manifest);
   const byPhoto = new Map(photos.map((photo) => [photo.id, photo]));
-  const scopedMetadata = scopedDocuments.map((entry) => {
+  const scopedMetadata = (scopedDocuments ?? []).map((entry) => {
     const { keyRef, version, ...document } = entry;
     const key = keys.get(`${keyRef}:${String(version)}`);
     if (key === undefined || key.kind !== entry.kind) throw new Error('Cloud scoped metadata key was not reconciled.');
@@ -271,5 +294,13 @@ export function materializeCloudCatalog(
           : null,
     };
   });
+  if (disclosurePolicy !== undefined)
+    return disclosureManifestSchema(backupManifestV16Schema).parse({
+      ...manifest,
+      schema: 18,
+      scopedMetadata,
+      disclosurePolicy,
+      disclosureOverrides,
+    });
   return scopedManifestSchema(backupManifestV16Schema).parse({ ...manifest, schema: 17, scopedMetadata });
 }

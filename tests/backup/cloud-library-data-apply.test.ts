@@ -1,3 +1,4 @@
+import { disclosureBackupSnapshot } from '../../src/main/disclosure/disclosure-backup.js';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -36,7 +37,7 @@ function setup(t: TestContext) {
         protectedObjectLocal: () => true,
       }),
     )();
-  return { db, source, apply, revocations: () => revocations };
+  return { db, source, apply, disclosure: disclosureBackupSnapshot(db), revocations: () => revocations };
 }
 test('cloud collections apply membership, folder visibility and boards without changing local custody', (t) => {
   const w = setup(t);
@@ -62,11 +63,11 @@ test('cloud collections apply membership, folder visibility and boards without c
   });
   const before = queryGet<{ status: string; dirty: number }>(w.db, 'SELECT status,dirty FROM sync_ledger WHERE photo_id = ?', 'p');
   w.apply(next);
-  assert.deepEqual(snapshotCloudCatalog(w.db, ID), projectCloudCatalog(next));
+  assert.deepEqual(snapshotCloudCatalog(w.db, ID), projectCloudCatalog({ ...next, schema: 18, scopedMetadata: [], ...w.disclosure }));
   assert.deepEqual(queryGet(w.db, 'SELECT status,dirty FROM sync_ledger WHERE photo_id = ?', 'p'), before);
   assert.equal(w.revocations(), 0);
   w.apply(next);
-  assert.deepEqual(snapshotCloudCatalog(w.db, ID), projectCloudCatalog(next));
+  assert.deepEqual(snapshotCloudCatalog(w.db, ID), projectCloudCatalog({ ...next, schema: 18, scopedMetadata: [], ...w.disclosure }));
 });
 test('cloud revisions preserve immutable documents, advance heads and roll back invalid histories', (t) => {
   const w = setup(t);
@@ -78,7 +79,7 @@ test('cloud revisions preserve immutable documents, advance heads and roll back 
     () => w.apply({ ...next, editRevisions: [{ ...revision, document: { version: 1, operations: ['changed'] } }] }),
     /immutable/u,
   );
-  assert.deepEqual(snapshotCloudCatalog(w.db, ID), projectCloudCatalog(next));
+  assert.deepEqual(snapshotCloudCatalog(w.db, ID), projectCloudCatalog({ ...next, schema: 18, scopedMetadata: [], ...w.disclosure }));
   const cycle = {
     ...next,
     editRevisions: [
@@ -87,5 +88,5 @@ test('cloud revisions preserve immutable documents, advance heads and roll back 
     ],
   };
   assert.throws(() => w.apply(cycle), /cycle/u);
-  assert.deepEqual(snapshotCloudCatalog(w.db, ID), projectCloudCatalog(next));
+  assert.deepEqual(snapshotCloudCatalog(w.db, ID), projectCloudCatalog({ ...next, schema: 18, scopedMetadata: [], ...w.disclosure }));
 });

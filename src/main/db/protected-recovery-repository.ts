@@ -1,3 +1,4 @@
+import type { BackupManifestV18 } from '../backup/backup-manifest-disclosure.js';
 import type BetterSqlite3 from 'better-sqlite3-multiple-ciphers';
 
 import type { ProtectedBlobKind } from '../blobs/protected-blob-store.js';
@@ -255,7 +256,8 @@ export class ProtectedRecoveryRepository {
       | BackupManifestV14
       | BackupManifestV15
       | BackupManifestV16
-      | BackupManifestV17,
+      | BackupManifestV17
+      | BackupManifestV18,
   ): void {
     this.db.transaction(() => {
       for (const album of manifest.protectedAlbums) {

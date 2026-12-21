@@ -90,7 +90,6 @@ export function embeddedFieldsOf(photo: PhotoRecord): readonly DisclosureField[]
  * name and class only. */
 export class DisclosureService implements DisclosurePlanner {
   private readonly repo: DisclosureRepository;
-  private revision = 0;
 
   constructor(private readonly deps: DisclosureServiceDeps) {
     this.repo = new DisclosureRepository(deps.db);
@@ -102,7 +101,7 @@ export class DisclosureService implements DisclosurePlanner {
 
   /** Monotonic consent revision, separate from the policy format version. */
   consentRevision(): number {
-    return this.revision;
+    return this.repo.consentRevision();
   }
 
   pinned(): readonly string[] {
@@ -114,7 +113,6 @@ export class DisclosureService implements DisclosurePlanner {
     const from = current.fields[field];
     if (from === cls) return current;
     const stored = this.repo.writePolicy({ ...current, fields: { ...current.fields, [field]: cls } }, this.deps.now);
-    this.revision += 1;
     this.deps.audit(`DISCLOSURE-POLICY scope=library field=${field} from=${from} to=${cls} version=${String(stored.version)}`);
     this.deps.activity?.()?.record({
       eventType: 'disclosure.policy-changed',
@@ -159,7 +157,6 @@ export class DisclosureService implements DisclosurePlanner {
     if (cls === null) this.repo.clearOverride(scope, id, field);
     else this.repo.setOverride(scope, id, field, cls, isWider(cls, inherited), this.deps.now);
     if ((before?.class ?? null) !== cls || (cls !== null && before?.widened !== widened)) {
-      this.revision += 1;
       this.deps.audit(`DISCLOSURE-POLICY scope=${scope} field=${field} from=${before?.class ?? 'inherit'} to=${cls ?? 'inherit'}`);
       this.deps.activity?.()?.record({
         eventType: 'disclosure.policy-changed',

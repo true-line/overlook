@@ -1,3 +1,7 @@
+import { buildDisclosureBackupManifest } from './backup-manifest-disclosure.js';
+import type { DisclosureConfiguration } from '../../shared/disclosure/configuration.js';
+import { DEFAULT_DISCLOSURE_POLICY } from '../../shared/disclosure/policy.js';
+import { backupManifestV16Schema } from './backup-manifest.js';
 import { ensureCurrentSidecar } from './current-sidecar-custody.js';
 import { collectCloudBackup, isCloudBackupConflict, type CloudBackupHooks } from './cloud-backup-hooks.js';
 import { publishLegacyManifest } from './legacy-manifest-publication.js';
@@ -130,6 +134,7 @@ export interface BackupEngineDeps {
   /** One consistent DB snapshot: photos, metadata, albums, membership and
    * the keyring registry (#517). */
   readonly manifestSnapshot: () => BackupManifestSnapshot & Pick<BackupManifestSnapshotV15, 'keyring'>;
+  readonly disclosureSnapshot?: (() => DisclosureConfiguration) | undefined;
   readonly activitySnapshot?: (() => readonly ActivityEvent[]) | undefined;
   readonly boardsSnapshot?: (() => readonly BackupManifestBoardV5[]) | undefined;
   /** All Photos inclusion rules (#512) — library data carried by the manifest. */
@@ -902,6 +907,7 @@ export class BackupEngine {
     const protectedSnapshot = this.deps.protectedBackup?.snapshot();
     const scopedSnapshot = this.deps.scopedOriginals?.snapshot?.();
     const snapshot = scopedSnapshot?.base ?? this.deps.manifestSnapshot();
+    const disclosure = this.deps.disclosureSnapshot?.() ?? { disclosurePolicy: DEFAULT_DISCLOSURE_POLICY, disclosureOverrides: [] };
     const carriedPhotoIds = new Set(snapshot.photos.map((photo) => photo.id));
     // ADR-0033 §4: an excluded record is carried for its metadata only —
     // its companions leave the provider with the original once this
@@ -930,8 +936,11 @@ export class BackupEngine {
         variantFamilies: this.deps.variantFamiliesSnapshot?.() ?? [],
       } satisfies BackupManifestSnapshotV15,
     });
-    const manifest =
-      scopedSnapshot === undefined ? ordinaryManifest : buildScopedBackupManifest(ordinaryManifest, scopedSnapshot.scopedRows);
+    const manifest = buildDisclosureBackupManifest(
+      backupManifestV16Schema,
+      buildScopedBackupManifest(ordinaryManifest, scopedSnapshot?.scopedRows ?? []),
+      disclosure,
+    );
     // Preflight before ANY remote write of this publication — a blocked
     // generation must not upload, prune, or even refresh the bootstrap.
     // Ledger-'error' rows are blocked by status, not just path presence

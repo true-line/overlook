@@ -688,7 +688,7 @@
         },
         {
           "type": "unit-dom",
-          "path": "tests/dom/disclosure-overrides.test.tsx"
+          "paths": ["tests/dom/disclosure-overrides.test.tsx", "tests/dom/disclosure-settings.test.tsx"]
         },
         {
           "type": "playwright-e2e",

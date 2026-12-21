@@ -35,7 +35,7 @@ export interface CloudContextOptions {
   readonly receivedSource?: boolean;
   readonly epoch: () => number;
   readonly admit: () => void;
-  readonly changed: (ids: readonly string[], hashes: readonly string[]) => void;
+  readonly changed: (ids: readonly string[], hashes: readonly string[], disclosurePolicyChanged?: boolean) => void;
   readonly review: (review: CloudReview, signal: AbortSignal) => Promise<Readonly<Record<string, CloudChoice>> | null>;
   readonly progress: (done: number, total: number) => void;
 }
@@ -158,6 +158,7 @@ export async function createCloudSyncContext(
         {
           ...catalog,
           ...(catalog.scopedMetadata === undefined ? {} : { scopedMetadata: [] }),
+          ...(catalog.disclosurePolicy === undefined ? {} : { disclosureOverrides: [] }),
           photos: [],
           albums: [],
           folders: [],

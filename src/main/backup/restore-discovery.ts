@@ -102,7 +102,7 @@ function validateManifest(manifest: RestorableBackupManifest, bootstrap: Recover
     );
   }
   for (const keyId of manifest.keyIds) {
-    const scoped = manifest.schema === 17 && manifest.keyring.some((entry) => entry.keyId === keyId && entry.kind === 'item');
+    const scoped = 'scopedMetadata' in manifest && manifest.keyring.some((entry) => entry.keyId === keyId && entry.kind === 'item');
     if (!scoped && resolveKey(keyId) === undefined) throw new RestoreError('wrong-key', `manifest key ${String(keyId)} is unavailable`);
   }
   const blobRefs = new Set<string>();

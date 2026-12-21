@@ -38,8 +38,8 @@ test('scoped cloud comparison and compilation retain opaque documents and indepe
   };
   const template = w.photos.scopedManifestSnapshot();
   const compiled = materializeCloudCatalog(value, { template, objects, generatedAt: now });
-  assert.equal(compiled.schema, 17);
-  assert.ok(compiled.schema === 17);
+  assert.equal(compiled.schema, 18);
+  assert.ok('scopedMetadata' in compiled);
   assert.equal(compiled.photos[0]?.assetOwnerId, undefined);
   assert.equal(compiled.photos[0]?.contentHash, item.blobRef);
   assert.equal(compiled.photos[0]?.keyId, original.keyId);
@@ -54,7 +54,8 @@ test('scoped cloud comparison and compilation retain opaque documents and indepe
     photos: template.photos.map((photo) => ({ ...photo, keyId: photo.keyId + 100 })),
   };
   const received = materializeCloudCatalog(value, { template: mapped, objects, generatedAt: now });
-  assert.ok(received.schema === 17);
+  assert.equal(received.schema, 18);
+  assert.ok('scopedMetadata' in received);
   assert.equal(received.photos[0]?.keyId, original.keyId + 100);
   assert.equal(received.scopedMetadata.find((entry) => entry.kind === 'item')?.keyId, w.metadataKey + 100);
   assert.deepEqual(projectCloudCatalog(received), value);

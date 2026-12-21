@@ -441,8 +441,8 @@ function getBackupEngine(): BackupEngine {
         if (libraryParts !== parts) throw new Error('Library changed during cloud sync.');
       },
       progress: (done, total) => emitProgress({ done, total, photoId: null }),
-      changed: (ids, hashes) => {
-        applicationEvents.libraryChanged({ photoIds: [...ids], membership: 'library' });
+      changed: (ids, hashes, disclosurePolicyChanged) => {
+        applicationEvents.libraryChanged({ photoIds: [...ids], membership: 'library', disclosurePolicyChanged });
         ensureMaintenanceServices().rawRepair.schedule(hashes);
       },
     });

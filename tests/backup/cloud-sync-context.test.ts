@@ -229,7 +229,7 @@ test('a catalog edit during publication keeps debt and coalesces an automatic fo
   assert.equal(engine.hasManifestDebt(), false);
   const master = a.keys.masterKeyBytes();
   try {
-    assert.equal((await discoverRestore(provider, master)).candidates[0]?.manifest.schema, 16);
+    assert.equal((await discoverRestore(provider, master)).candidates[0]?.manifest.schema, 18);
   } finally {
     master.fill(0);
   }
