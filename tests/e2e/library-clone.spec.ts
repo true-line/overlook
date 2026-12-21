@@ -37,7 +37,7 @@ async function snapshotPackage(root: string): Promise<Record<string, string>> {
       files.map(async (entry) => {
         const path = join(entry.parentPath, entry.name);
         const bytes = await readFile(path);
-        return [path, createHash('sha256').update(bytes).digest('hex')];
+        return [path, createHash('sha256').update(bytes).digest('hex')] as const;
       }),
     ),
   );
