@@ -82,10 +82,10 @@ authorized snapshot. Resuming a verified package rechecks the staged catalog
 and content before registering it. A registered package with a surviving
 journal finishes its pending-marker cleanup on restart.
 
-The current OS credential anchor store uses a path-based account. Locked
-cloning requires the ULID-keyed account and migration specified in ADR-0017,
-plus destination credential provisioning and normal recovery verification for
-the new identity. An identity or authority mismatch stays on the normal
+Existing libraries migrate their OS credential anchor to the ULID account
+after an authenticated unlock, as specified in ADR-0017. Locked cloning still
+requires destination credential provisioning and normal recovery verification
+for the new identity. An identity or authority mismatch stays on the normal
 recovery path. Protected albums and scoped or native interop objects require a
 supported cross-library custody transfer that preserves their authorization and
 policy. The ordinary staging path refuses those sources and app-lock evidence

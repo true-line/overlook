@@ -724,7 +724,7 @@ const recoveryExportReceipt = new RecoveryExportReceipt();
 function buildAppLockController(): ReturnType<typeof createAppLockRuntime> {
   return createAppLockRuntime({
     dataDir: libraryDataDir(),
-    library: { id: registryRuntime.resolveActive().id, claim: libraryLock.claim },
+    library: libraryLock.forAppLock(registryRuntime.resolveActive().id),
     safeStorage: pickSafeStorage(),
     ...(harnessEnv('OVERLOOK_APP_LOCK_TEST_ANCHOR') === '1'
       ? { anchorStore: new TestFileCredentialAnchorStore(path.join(app.getPath('userData'), 'app-lock-test-anchor.json')) }

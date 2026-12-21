@@ -20,7 +20,12 @@ They use a disposable profile, a separate destination, and test app-lock storage
    Run `tests/library/clone-staging.test.ts` for bound remote fixture reads,
    independently readable originals, cancellation, and failed custody checks.
 
-Production activation remains gated. Locked cloning needs the ADR-0017 anchor
-migration and an approved destination credential enrollment and recovery
-contract. Protected and scoped content needs an approved complete transfer
-contract under the destination identity. The fixture path refuses these sources.
+`tests/crypto/credential-anchor-migration.test.ts` exercises ADR-0017 anchor
+migration for existing libraries with synthetic OS storage. It checks ordinary
+unlock, credential-store interruption, moved paths, and detached identities.
+The migration accesses credential records and leaves media untouched.
+
+Production cloning remains gated. Locked cloning needs an approved destination
+credential enrollment and recovery contract. Protected and scoped content needs
+an approved complete transfer contract under the destination identity. The
+fixture path refuses these sources.

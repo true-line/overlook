@@ -13,6 +13,21 @@ export class LibraryLockSlot {
     this.release ??= acquireLibraryLock(this.dataDir(), this.instanceId);
   };
 
+  /** Reuse an open or recovery lock, or serialize just the credential commit. */
+  readonly withCredentialMigration = (work: () => boolean): boolean => {
+    if (this.release !== undefined) return work();
+    const release = acquireLibraryLock(this.dataDir(), this.instanceId);
+    try {
+      return work();
+    } finally {
+      release();
+    }
+  };
+
+  forAppLock(id: string) {
+    return { id, claim: this.claim, withCredentialMigration: this.withCredentialMigration };
+  }
+
   async close(work: () => Promise<void>): Promise<void> {
     await releaseLibraryLockAfter(work, this.release ?? (() => undefined));
     this.release = undefined;

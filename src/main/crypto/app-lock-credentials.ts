@@ -38,11 +38,24 @@ export interface CredentialAnchor {
 
 export type AnchorPolicy = 'usability' | 'hardened';
 
+export type CredentialAnchorLookup =
+  { readonly state: 'found'; readonly anchor: CredentialAnchor } | { readonly state: 'missing' | 'unavailable' };
+
 export interface CredentialAnchorStore {
   isAvailable(): boolean;
   read(): CredentialAnchor | null;
   write(anchor: CredentialAnchor): void;
   clear(): void;
+  /** The stable on-disk identity for account-scoped custody, when supported. */
+  libraryId?(): string | null;
+  /** Preserve the distinction between absence and an unreadable OS item. */
+  readForUnlock?(): CredentialAnchorLookup;
+  /** Called only after an authenticated credential releases the master key. */
+  migrateAfterUnlock?(expected: CredentialAnchor): boolean;
+}
+
+export function sameCredentialAnchor(left: CredentialAnchor | null, right: CredentialAnchor): boolean {
+  return left?.libraryId === right.libraryId && left.generation === right.generation && left.recordHash === right.recordHash;
 }
 
 export type AppLockStatus =
@@ -272,6 +285,7 @@ export class AppLockCredentialStore {
     }
     const record = parseRecord(raw);
     if (record === null) return { state: 'recovery-required', reason: 'invalid-record' };
+    if (!this.matchesLibrary(record.libraryId)) return { state: 'recovery-required', reason: 'anchor-mismatch' };
     if (!this.options.anchorStore.isAvailable()) {
       return policyOf(record) === 'usability'
         ? { state: 'locked', libraryId: record.libraryId }
@@ -302,7 +316,8 @@ export class AppLockCredentialStore {
     if (!released.ok) return released;
     try {
       const master = this.unlockWithKey(released.unlockKey);
-      return master.ok ? master : { ok: false, reason: 'recovery-required' };
+      if (master.ok) return master;
+      return { ok: false, reason: master.reason === 'storage-unavailable' ? master.reason : 'recovery-required' };
     } finally {
       released.unlockKey.fill(0);
     }
@@ -342,7 +357,7 @@ export class AppLockCredentialStore {
     try {
       const masterKey = open(unlockKey, record.masterSlot, aad(record, 'master'));
       if (masterKey.length !== KEY_BYTES) return { ok: false, reason: 'recovery-required' };
-      if (!this.repairAnchor(record)) {
+      if (!this.repairAnchor(record, true)) {
         masterKey.fill(0);
         return { ok: false, reason: 'storage-unavailable' };
       }
@@ -446,6 +461,7 @@ export class AppLockCredentialStore {
   }
 
   private async replaceRecord(input: ConfigureAppLockInput, anchorPolicy: AnchorPolicy = 'usability'): Promise<void> {
+    if (!this.matchesLibrary(input.libraryId)) throw new Error('App-lock custody does not match the library identity');
     if (!this.options.anchorStore.isAvailable()) throw new Error('OS credential store is unavailable');
     const current = parseRecord(existsSync(this.masterPath) ? readFileSync(this.masterPath) : Buffer.alloc(0));
     const generation = Math.max(current?.generation ?? 0, this.options.anchorStore.read()?.generation ?? 0) + 1;
@@ -465,6 +481,7 @@ export class AppLockCredentialStore {
     const pending = readFileSync(this.pendingPath);
     const anchor = this.options.anchorStore.read();
     if (anchor?.recordHash === recordHash(pending)) {
+      if (!this.matchesLibrary(anchor.libraryId)) return;
       const pendingRecord = parseRecord(pending);
       if (pendingRecord !== null && (pendingRecord.libraryId !== anchor.libraryId || pendingRecord.generation !== anchor.generation)) {
         return;
@@ -480,7 +497,8 @@ export class AppLockCredentialStore {
     const currentIsCommitted =
       currentRecord === null
         ? anchor === null
-        : anchor?.libraryId === currentRecord.libraryId &&
+        : this.matchesLibrary(currentRecord.libraryId) &&
+          anchor?.libraryId === currentRecord.libraryId &&
           anchor.generation === currentRecord.generation &&
           anchor.recordHash === recordHash(current);
     if (currentIsCommitted) unlinkSync(this.pendingPath);
@@ -495,27 +513,27 @@ export class AppLockCredentialStore {
     return existsSync(this.masterPath) ? parseRecord(readFileSync(this.masterPath)) : null;
   }
 
-  private repairAnchor(record: AppLockRecord): boolean {
+  private matchesLibrary(libraryId: string): boolean {
+    const store = this.options.anchorStore;
+    return store.libraryId === undefined || store.libraryId() === libraryId;
+  }
+
+  private repairAnchor(record: AppLockRecord, masterAuthenticated = false): boolean {
     const raw = readFileSync(this.masterPath);
+    if (!raw.equals(recordBytes(record)) || !this.matchesLibrary(record.libraryId)) return false;
     const expected = { libraryId: record.libraryId, generation: record.generation, recordHash: recordHash(raw) };
-    if (!this.options.anchorStore.isAvailable()) return false;
-    const current = this.options.anchorStore.read();
-    if (
-      current?.libraryId === expected.libraryId &&
-      current.generation === expected.generation &&
-      current.recordHash === expected.recordHash
-    ) {
-      return true;
+    const store = this.options.anchorStore;
+    if (!store.isAvailable()) return false;
+    const lookup = store.readForUnlock?.();
+    if (lookup?.state === 'unavailable') return false;
+    const current = lookup === undefined ? store.read() : lookup.state === 'found' ? lookup.anchor : null;
+    if (sameCredentialAnchor(current, expected)) {
+      return !masterAuthenticated || (store.migrateAfterUnlock?.(expected) ?? true);
     }
     if (policyOf(record) === 'hardened' || supersededByAnchor(record, current)) return false;
     try {
-      this.options.anchorStore.write(expected);
-      const repaired = this.options.anchorStore.read();
-      return (
-        repaired?.libraryId === expected.libraryId &&
-        repaired.generation === expected.generation &&
-        repaired.recordHash === expected.recordHash
-      );
+      store.write(expected);
+      return sameCredentialAnchor(store.read(), expected);
     } catch {
       return false;
     }
@@ -544,7 +562,7 @@ export class AppLockCredentialStore {
     if (this.releasedLockedBackup || !this.options.anchorStore.isAvailable()) return;
     if (this.legacyRemovalWillCommit() || !existsSync(this.masterPath)) return;
     const record = parseRecord(readFileSync(this.masterPath));
-    if (record === null) return;
+    if (record === null || !this.matchesLibrary(record.libraryId)) return;
     try {
       this.deleteMasterBackup(record.libraryId);
       this.releasedLockedBackup = true;
