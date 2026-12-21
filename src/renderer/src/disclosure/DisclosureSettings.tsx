@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactElement } from 'react';
+import { useEffect, useRef, useState, type ReactElement } from 'react';
 import { useIntl } from 'react-intl';
 
 import { Segmented } from '../components/Segmented';
@@ -24,33 +24,56 @@ export function DisclosureSettings(): ReactElement {
   const intl = useIntl();
   const [policy, setPolicy] = useState<DisclosurePolicy | null>(null);
   const [pinned, setPinned] = useState<readonly string[]>(PINNED_PRIVATE);
+  const [loading, setLoading] = useState(false);
+  const generation = useRef(0);
+  const mounted = useRef(false);
   useEffect(() => {
-    let live = true;
-    void window.overlook.disclosure
-      .policy()
-      .then(({ policy: loaded, pinned: loadedPinned }) => {
-        if (!live) return;
-        setPolicy(loaded);
-        setPinned(loadedPinned);
-      })
-      .catch(() => undefined);
+    mounted.current = true;
+    const refresh = (): void => {
+      const request = ++generation.current;
+      setLoading(true);
+      void window.overlook.disclosure
+        .policy()
+        .then(({ policy: loaded, pinned: loadedPinned }) => {
+          if (!mounted.current || request !== generation.current) return;
+          setPolicy(loaded);
+          setPinned(loadedPinned);
+          setLoading(false);
+        })
+        .catch(() => {
+          if (!mounted.current || request !== generation.current) return;
+          setPolicy(null);
+          setLoading(false);
+        });
+    };
+    queueMicrotask(() => {
+      if (mounted.current) refresh();
+    });
+    const unsubscribe = window.overlook.library?.onChanged?.((event) => {
+      if (event.disclosurePolicyChanged === true || (event.membership === 'library' && event.photoIds.length === 0)) refresh();
+    });
+    const unsubscribeLock = window.overlook.appLock?.onChanged?.(refresh);
     return () => {
-      live = false;
+      mounted.current = false;
+      generation.current += 1;
+      unsubscribe?.();
+      unsubscribeLock?.();
     };
   }, []);
   const current = policy ?? DEFAULT_DISCLOSURE_POLICY;
   const setField = (field: DisclosureField, cls: DisclosureClass): void => {
+    const request = ++generation.current;
     setPolicy({ ...current, fields: { ...current.fields, [field]: cls } });
     void window.overlook.disclosure
       .setField({ field, class: cls })
       .then(({ policy: stored }) => {
-        setPolicy(stored);
+        if (mounted.current && request === generation.current) setPolicy(stored);
       })
       .catch(() => undefined);
   };
   const options = (['private', 'shared', 'public'] as const).map((cls) => ({ value: cls, label: classLabel(intl, cls) }));
   return (
-    <section className="ovl-disclosure" data-testid="disclosure-settings" aria-labelledby="disclosure-heading">
+    <section className="ovl-disclosure" data-testid="disclosure-settings" aria-busy={loading} aria-labelledby="disclosure-heading">
       <div className="ovl-disclosure__head">
         <h3 id="disclosure-heading" className="ovl-disclosure__title">
           {intl.formatMessage(disclosureMessages.heading)}
@@ -64,7 +87,7 @@ export function DisclosureSettings(): ReactElement {
             <Segmented
               label={intl.formatMessage(disclosureMessages.classFor, { field: fieldLabel(intl, field) })}
               value={current.fields[field]}
-              disabled={policy === null}
+              disabled={policy === null || loading}
               options={options}
               onChange={(next) => {
                 setField(field, next);

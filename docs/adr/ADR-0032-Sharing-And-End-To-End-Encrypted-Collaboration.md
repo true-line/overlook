@@ -548,7 +548,13 @@ library. Settings can explicitly reclassify a recovered library afterward.
 
 Cloud catalogs carry the same configuration. Concurrent changes to the policy
 or any override require one complete local/cloud configuration choice, never a
-field-by-field splice or timestamp winner. An older catalog without these
+field-by-field splice or timestamp winner. Omitting overrides because their
+scope was deleted is derived inventory cleanup, not permission to widen a kept
+scope: reconcile those entries against the common base before comparing
+configurations, then prune only for scopes the structural decision actually
+removes. Native conflict review shows every changed classification and widening
+flag; long differences require bounded review pages before the atomic choice.
+An older catalog without these
 sections cannot erase an existing configuration; migration publishes the known
 local configuration. Any received change invalidates operation consent already
 issued in that process and refreshes disclosure projections. No consent token,

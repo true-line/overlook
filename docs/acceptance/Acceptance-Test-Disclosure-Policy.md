@@ -37,7 +37,8 @@ class only — never a value.
 Automated recovery coverage: `tests/backup/disclosure-manifest.test.ts`,
 `tests/backup/disclosure-recovery.test.ts` and `tests/disclosure/consent.test.ts`
 (strict schema, round trips, partial recovery, legacy fallback, cloud choices,
-and received-policy consent invalidation).
+received-policy consent invalidation, delete-review policy retention, complete
+native difference pages and already-open Settings refresh).
 
 Automated coverage: `tests/e2e/disclosure.spec.ts`,
 `tests/e2e/import-flow.spec.ts`, `tests/e2e/photokit.spec.ts` (native affirmative
@@ -154,7 +155,14 @@ capture time`, `DisclosureSettings.stories.tsx › Defaults / Preview`.
     which Settings can explicitly change. An older cloud writer cannot erase
     known policy. Ordinary new libraries retain the §6 defaults. Consent tokens
     issued before a received policy/override change become invalid; no operation
-    capability is backed up or restored.
+    capability is backed up or restored. Keep Privacy Settings open during a
+    received policy change: the displayed class must refresh, and older reads or
+    save replies must not overwrite it. In delete review, keeping a collection
+    must retain its Private overrides; deleting it removes only its own overrides.
+    For a long configuration conflict, the native prompt must show the actual
+    differences, including a late override beyond 1,500 characters. Large sets of
+    differences require reviewing every bounded page before choosing a complete
+    version; Cancel or lock applies no decision.
 
 ## Capability regression checks (#1141)
 

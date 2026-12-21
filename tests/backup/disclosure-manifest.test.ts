@@ -5,7 +5,7 @@ import { backupManifestV16Schema, parseBackupManifest } from '../../src/main/bac
 import { buildDisclosureBackupManifest } from '../../src/main/backup/backup-manifest-disclosure.js';
 import { buildScopedBackupManifest } from '../../src/main/backup/scoped-backup-manifest.js';
 import { projectVerifiedManifest } from '../../src/main/backup/restore-projection.js';
-import { projectCloudCatalog, materializeCloudCatalog } from '../../src/main/backup/cloud-catalog.js';
+import { projectCloudCatalog, materializeCloudCatalog, cloudCatalogSchema } from '../../src/main/backup/cloud-catalog.js';
 import { mergeCloudValues } from '../../src/shared/backup/cloud-sync-merge.js';
 import { DEFAULT_DISCLOSURE_POLICY } from '../../src/shared/disclosure/policy.js';
 import { manifest, objects } from './cloud-catalog-fixture.js';
@@ -108,4 +108,34 @@ test('restore comparison normalizes optional metadata defaults without hiding ac
     { metadataVersion: 2 },
   ])
     assert.notDeepEqual(restoredPhotoFacts(photo), restoredPhotoFacts({ ...photo, ...metadata }));
+});
+
+test('scope deletion review preserves Private overrides when keeping the scope and removes them only with the scope', () => {
+  const original = source();
+  const scoped = {
+    ...original,
+    albums: [{ id: 'c', name: 'Collection', createdAt: original.generatedAt, position: 0, photoIds: ['p'] }],
+    albumTree: [{ albumId: 'c', parentId: null, inheritsVisibility: false, tags: [] }],
+    totals: { ...original.totals, albums: 1 },
+    disclosureOverrides: [
+      { scope: 'collection' as const, scopeId: 'c', field: 'camera' as const, class: 'private' as const, widened: false },
+    ],
+  };
+  const base = projectCloudCatalog(scoped);
+  const cloud = projectCloudCatalog({
+    ...scoped,
+    albums: [],
+    albumTree: [],
+    disclosureOverrides: [],
+    totals: { ...scoped.totals, albums: 0 },
+  });
+  const review = mergeCloudValues(base, base, cloud);
+  assert.ok(review.conflicts.some((row) => row.path[0] === 'albums'));
+  for (const choice of ['local', 'cloud'] as const) {
+    const result = mergeCloudValues(base, base, cloud, Object.fromEntries(review.conflicts.map((row) => [row.id, choice])));
+    assert.equal(result.unresolved.length, 0);
+    const catalog = cloudCatalogSchema.parse(result.merged);
+    assert.deepEqual(catalog.disclosureOverrides, choice === 'local' ? scoped.disclosureOverrides : []);
+    assert.equal(catalog.albums.length, choice === 'local' ? 1 : 0);
+  }
 });
