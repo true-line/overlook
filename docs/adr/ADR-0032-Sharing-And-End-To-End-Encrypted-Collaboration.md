@@ -555,4 +555,3 @@ issued in that process and refreshes disclosure projections. No consent token,
 authorization epoch, private field value, or device-local key removal decision
 is restored as authorization. Scoped/protected custody and backup exclusion
 continue to follow their existing contracts.
-
