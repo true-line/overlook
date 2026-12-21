@@ -53,7 +53,7 @@ async function world(onSnapshot?: (photoIds: ReadonlySet<string>) => void): Prom
   const albumKeyA = randomBytes(32);
   const albumKeyB = randomBytes(32);
   run(db, `INSERT INTO keys (id, wrapped_key, created_at) VALUES (1, 'wrapped', '2026-07-16T12:00:00.000Z')`);
-  runNamed(db, `INSERT INTO albums (id, name, created_at, position) VALUES ('ordinary-a', 'Ordinary', @now, 0)`, {
+  runNamed(db, `INSERT INTO collections (id, name, created_at, position) VALUES ('ordinary-a', 'Ordinary', @now, 0)`, {
     now: '2026-07-16T12:00:00.000Z',
   });
   for (const albumId of ['protected-a', 'protected-b']) {

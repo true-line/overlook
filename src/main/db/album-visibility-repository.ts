@@ -12,9 +12,9 @@ import { queryAll, queryGet, runNamed } from './sql.js';
 
 /** §2/§6 composition, evaluated for the row aliased `p`. */
 export const IN_ALL_PHOTOS_EXPR = `(
-  NOT EXISTS (SELECT 1 FROM album_photos m WHERE m.photo_id = p.id)
+  NOT EXISTS (SELECT 1 FROM collection_photos m WHERE m.photo_id = p.id)
   OR EXISTS (
-    SELECT 1 FROM album_photos m JOIN albums a ON a.id = m.album_id
+    SELECT 1 FROM collection_photos m JOIN collections a ON a.id = m.album_id
      WHERE m.photo_id = p.id AND a.show_in_all_photos = 1
   )
 )`;
@@ -32,7 +32,7 @@ export function refreshAlbumMembersInAllPhotos(db: BetterSqlite3.Database, album
   runNamed(
     db,
     `UPDATE photos AS p SET in_all_photos = ${IN_ALL_PHOTOS_EXPR}
-      WHERE p.id IN (SELECT photo_id FROM album_photos WHERE album_id = @albumId)`,
+      WHERE p.id IN (SELECT photo_id FROM collection_photos WHERE album_id = @albumId)`,
     { albumId },
   );
 }
@@ -63,30 +63,31 @@ export function verifyInAllPhotosAsync(db: BetterSqlite3.Database): Promise<AllP
 /** Albums (not folders — those carry their policy in the manifest's folder
  * list) whose effective policy hides them from All Photos. */
 export function readHiddenAlbumIds(db: BetterSqlite3.Database): string[] {
-  return queryAll<{ id: string }>(db, `SELECT id FROM albums WHERE show_in_all_photos = 0 AND kind = 'album' ORDER BY position, id`).map(
-    ({ id }) => id,
-  );
+  return queryAll<{ id: string }>(
+    db,
+    `SELECT id FROM collections WHERE show_in_all_photos = 0 AND kind = 'album' ORDER BY position, id`,
+  ).map(({ id }) => id);
 }
 
 /** Sets one album's policy and re-derives its members' flags in the same
  * transaction. Returns the members whose All Photos membership changed. */
 export function writeAlbumVisibility(db: BetterSqlite3.Database, albumId: string, showInAllPhotos: boolean): string[] {
   return db.transaction(() => {
-    const updated = queryGet<{ id: string }>(db, 'UPDATE albums SET show_in_all_photos = @show WHERE id = @albumId RETURNING id', {
+    const updated = queryGet<{ id: string }>(db, 'UPDATE collections SET show_in_all_photos = @show WHERE id = @albumId RETURNING id', {
       albumId,
       show: showInAllPhotos ? 1 : 0,
     });
     if (updated === undefined) throw new Error(`album ${albumId} does not exist`);
     const before = queryAll<{ id: string; flag: number }>(
       db,
-      'SELECT p.id, p.in_all_photos AS flag FROM photos p WHERE p.id IN (SELECT photo_id FROM album_photos WHERE album_id = @albumId)',
+      'SELECT p.id, p.in_all_photos AS flag FROM photos p WHERE p.id IN (SELECT photo_id FROM collection_photos WHERE album_id = @albumId)',
       { albumId },
     );
     refreshAlbumMembersInAllPhotos(db, albumId);
     const after = new Map(
       queryAll<{ id: string; flag: number }>(
         db,
-        'SELECT p.id, p.in_all_photos AS flag FROM photos p WHERE p.id IN (SELECT photo_id FROM album_photos WHERE album_id = @albumId)',
+        'SELECT p.id, p.in_all_photos AS flag FROM photos p WHERE p.id IN (SELECT photo_id FROM collection_photos WHERE album_id = @albumId)',
         { albumId },
       ).map((row) => [row.id, row.flag]),
     );
@@ -112,11 +113,11 @@ export function readAlbumListings(db: BetterSqlite3.Database): AlbumListing[] {
     `SELECT a.id, a.name, a.show_in_all_photos AS show, a.kind, a.parent_id AS parentId, a.inherits_visibility AS inherits,
             count(ap.photo_id) AS n,
             count(ap.photo_id) FILTER (WHERE EXISTS (
-              SELECT 1 FROM album_photos o JOIN albums oa ON oa.id = o.album_id
+              SELECT 1 FROM collection_photos o JOIN collections oa ON oa.id = o.album_id
                WHERE o.photo_id = ap.photo_id AND o.album_id != a.id AND oa.show_in_all_photos = 1
             )) AS elsewhere
-       FROM albums a
-       LEFT JOIN album_photos ap
+       FROM collections a
+       LEFT JOIN collection_photos ap
          ON ap.album_id = a.id
         AND ap.photo_id IN (SELECT id FROM ordinary_visible_photos)
        GROUP BY a.id ORDER BY a.position, a.id`,
@@ -126,11 +127,11 @@ export function readAlbumListings(db: BetterSqlite3.Database): AlbumListing[] {
     queryAll<{ id: string; n: number }>(
       db,
       `WITH RECURSIVE tree(root, id) AS (
-         SELECT id, id FROM albums WHERE kind = 'folder'
-         UNION ALL SELECT tree.root, a.id FROM albums a JOIN tree ON a.parent_id = tree.id
+         SELECT id, id FROM collections WHERE kind = 'folder'
+         UNION ALL SELECT tree.root, a.id FROM collections a JOIN tree ON a.parent_id = tree.id
        )
        SELECT tree.root AS id, count(DISTINCT ap.photo_id) AS n
-         FROM tree JOIN album_photos ap ON ap.album_id = tree.id
+         FROM tree JOIN collection_photos ap ON ap.album_id = tree.id
         WHERE ap.photo_id IN (SELECT id FROM ordinary_visible_photos)
         GROUP BY tree.root`,
     ).map((row) => [row.id, row.n]),
@@ -138,7 +139,7 @@ export function readAlbumListings(db: BetterSqlite3.Database): AlbumListing[] {
   const tags = new Map<string, string[]>();
   for (const row of queryAll<{ albumId: string; name: string }>(
     db,
-    `SELECT l.album_id AS albumId, t.name FROM album_tag_links l JOIN album_tags t ON t.id = l.tag_id ORDER BY t.name COLLATE NOCASE`,
+    `SELECT l.album_id AS albumId, t.name FROM collection_tag_links l JOIN collection_tags t ON t.id = l.tag_id ORDER BY t.name COLLATE NOCASE`,
   )) {
     tags.set(row.albumId, [...(tags.get(row.albumId) ?? []), row.name]);
   }
@@ -149,10 +150,10 @@ export function readAlbumListings(db: BetterSqlite3.Database): AlbumListing[] {
   const via = queryAll<{ albumId: string; id: string; name: string }>(
     db,
     `SELECT DISTINCT ap.album_id AS albumId, oa.id, oa.name, oa.position
-       FROM album_photos ap
-       JOIN album_photos o ON o.photo_id = ap.photo_id AND o.album_id != ap.album_id
-       JOIN albums oa ON oa.id = o.album_id AND oa.show_in_all_photos = 1
-       JOIN albums a ON a.id = ap.album_id AND a.show_in_all_photos = 0
+       FROM collection_photos ap
+       JOIN collection_photos o ON o.photo_id = ap.photo_id AND o.album_id != ap.album_id
+       JOIN collections oa ON oa.id = o.album_id AND oa.show_in_all_photos = 1
+       JOIN collections a ON a.id = ap.album_id AND a.show_in_all_photos = 0
       WHERE ap.photo_id IN (SELECT id FROM ordinary_visible_photos)
       ORDER BY oa.position, oa.id`,
   );

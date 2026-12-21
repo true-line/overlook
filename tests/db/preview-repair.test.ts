@@ -7,7 +7,7 @@ import Database from 'better-sqlite3-multiple-ciphers';
 import { migrate, MIGRATIONS } from '../../src/main/db/migrations.js';
 import { PhotosRepository } from '../../src/main/db/photos-repository.js';
 import { initializeScopedMetadataCache } from '../../src/main/db/scoped-metadata-repository.js';
-import { VariantRepository } from '../../src/main/db/variant-repository.js';
+import { variantDerivativeKey, VariantRepository } from '../../src/main/db/variant-repository.js';
 import { UNAVAILABLE_WHERE } from '../../src/main/db/photo-clauses.js';
 import { run, queryGet, queryAll } from '../../src/main/db/sql.js';
 
@@ -43,7 +43,8 @@ test('schemas 41/42 queue older variants without declaring them unavailable befo
       keyId: 1,
     });
     repo.setDimensionStatus('root', 'verified');
-    // Build the legacy fixture before current repository reads require later tables.
+    // The current Duplicate path requires the renamed collection tables.
+    // Seed the older variant rows before applying the remaining migrations.
     const row = queryGet<PhotoRow>(
       db,
       `SELECT p.*, 'local' AS sync_state, 'included' AS coverage,
@@ -51,14 +52,22 @@ test('schemas 41/42 queue older variants without declaring them unavailable befo
     );
     assert.ok(row);
     const root = toRecord(row);
-    const variants = new VariantRepository(db);
-    variants.duplicate(root, 'sibling', '2026-09-21');
-    variants.duplicate(root, 'trashed', '2026-09-21');
+    for (const id of ['sibling', 'trashed']) {
+      repo.insert({
+        ...root,
+        id,
+        derivativeKey: variantDerivativeKey(id, root.contentHash),
+        variantSourceId: root.id,
+        assetOwnerId: root.id,
+      });
+      repo.setDimensionStatus(id, 'verified');
+    }
     repo.softDelete(['root', 'trashed']);
     run(db, "UPDATE sync_ledger SET dirty = 0, status = 'offloaded'");
     assert.equal(migrate(db), MIGRATIONS.filter(({ version }) => version >= 41).length);
     assert.equal(migrate(db), 0);
     initializeScopedMetadataCache(db);
+    const variants = new VariantRepository(db);
     // INDEXED BY fails preparation if the partial index cannot serve this predicate.
     const plan = queryAll<{ detail: string }>(
       db,

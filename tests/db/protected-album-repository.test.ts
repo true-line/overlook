@@ -60,12 +60,16 @@ describe('protected album persistence and service (#325)', () => {
   test('migration is independent of ordinary albums and exposes only opaque staged summaries', async () => {
     const w = world();
     const masterKey = randomBytes(32);
-    run(w.db, `INSERT INTO albums (id, name, created_at, position) VALUES ('ORDINARY', 'Visible album', ?, 0)`, new Date().toISOString());
+    run(
+      w.db,
+      `INSERT INTO collections (id, name, created_at, position) VALUES ('ORDINARY', 'Visible album', ?, 0)`,
+      new Date().toISOString(),
+    );
     await w.service.provision({ albumId: 'PROTECTED', password: PASSWORD, masterKey, metadata: metadata('Private family') });
 
     assert.deepEqual(w.repository.listOpaque(), [{ albumId: 'PROTECTED', migrationState: 'staged' }]);
     assert.equal(JSON.stringify(w.repository.listOpaque()).includes('Private family'), false);
-    assert.equal(queryGet<{ name: string }>(w.db, `SELECT name FROM albums WHERE id = 'ORDINARY'`)?.name, 'Visible album');
+    assert.equal(queryGet<{ name: string }>(w.db, `SELECT name FROM collections WHERE id = 'ORDINARY'`)?.name, 'Visible album');
 
     const first = w.repository.get('PROTECTED');
     assert.ok(first);

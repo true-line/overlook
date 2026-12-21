@@ -19,7 +19,7 @@ export interface StoredSmartAlbum {
 
 export function readSmartAlbums(db: BetterSqlite3.Database): Map<string, StoredSmartAlbum> {
   const result = new Map<string, StoredSmartAlbum>();
-  for (const row of queryAll<{ id: string; predicate: string | null }>(db, `SELECT id, predicate FROM albums WHERE kind = 'smart'`)) {
+  for (const row of queryAll<{ id: string; predicate: string | null }>(db, `SELECT id, predicate FROM collections WHERE kind = 'smart'`)) {
     let raw: unknown;
     try {
       raw = row.predicate === null ? null : JSON.parse(row.predicate);

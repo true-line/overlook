@@ -126,9 +126,9 @@ export class VariantRepository {
       );
       run(
         this.db,
-        `INSERT INTO album_photos (album_id, photo_id, position)
-         SELECT ap.album_id, ?, (SELECT coalesce(max(x.position), -1) + 1 FROM album_photos x WHERE x.album_id = ap.album_id)
-           FROM album_photos ap WHERE ap.photo_id = ?`,
+        `INSERT INTO collection_photos (album_id, photo_id, position)
+         SELECT ap.album_id, ?, (SELECT coalesce(max(x.position), -1) + 1 FROM collection_photos x WHERE x.album_id = ap.album_id)
+           FROM collection_photos ap WHERE ap.photo_id = ?`,
         id,
         source.id,
       );

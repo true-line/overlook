@@ -19,13 +19,13 @@ export function restoreAlbumFolders(db: BetterSqlite3.Database, manifest: Restor
     for (const folder of manifest.folders) {
       runNamed(
         db,
-        `INSERT INTO albums (id, name, created_at, position, kind, parent_id, show_in_all_photos, inherits_visibility)
+        `INSERT INTO collections (id, name, created_at, position, kind, parent_id, show_in_all_photos, inherits_visibility)
          VALUES (@id, @name, @createdAt, @position, 'folder', NULL, @show, 0)`,
         { id: folder.id, name: folder.name, createdAt: folder.createdAt, position: folder.position, show: folder.showInAllPhotos ? 1 : 0 },
       );
     }
     for (const folder of manifest.folders) {
-      if (folder.parentId !== null) run(db, 'UPDATE albums SET parent_id = ? WHERE id = ?', folder.parentId, folder.id);
+      if (folder.parentId !== null) run(db, 'UPDATE collections SET parent_id = ? WHERE id = ?', folder.parentId, folder.id);
       if (folder.tags.length > 0) setAlbumTags(db, folder.id, folder.tags, randomUUID);
     }
     // Smart Albums (#514) slot in after their folders exist; the document is
@@ -34,7 +34,7 @@ export function restoreAlbumFolders(db: BetterSqlite3.Database, manifest: Restor
       for (const smart of manifest.smartAlbums) {
         runNamed(
           db,
-          `INSERT INTO albums (id, name, created_at, position, kind, parent_id, show_in_all_photos, inherits_visibility, predicate)
+          `INSERT INTO collections (id, name, created_at, position, kind, parent_id, show_in_all_photos, inherits_visibility, predicate)
            VALUES (@id, @name, @createdAt, @position, 'smart', @parentId, 1, 0, @predicate)`,
           {
             id: smart.id,
@@ -49,7 +49,7 @@ export function restoreAlbumFolders(db: BetterSqlite3.Database, manifest: Restor
       }
     }
     for (const placement of manifest.albumTree) {
-      runNamed(db, 'UPDATE albums SET parent_id = @parentId, inherits_visibility = @inherits WHERE id = @albumId', {
+      runNamed(db, 'UPDATE collections SET parent_id = @parentId, inherits_visibility = @inherits WHERE id = @albumId', {
         albumId: placement.albumId,
         parentId: placement.parentId,
         inherits: placement.inheritsVisibility ? 1 : 0,

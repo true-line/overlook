@@ -15,7 +15,7 @@ export function restoreAlbumVisibility(db: BetterSqlite3.Database, manifest: Res
   restoreAlbumFolders(db, manifest);
   if ('hiddenAlbumIds' in manifest) {
     for (const albumId of manifest.hiddenAlbumIds) {
-      runNamed(db, 'UPDATE albums SET show_in_all_photos = 0 WHERE id = @albumId', { albumId });
+      runNamed(db, 'UPDATE collections SET show_in_all_photos = 0 WHERE id = @albumId', { albumId });
     }
   }
   settleInheritedVisibility(db);

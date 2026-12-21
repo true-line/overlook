@@ -65,8 +65,8 @@ function open() {
   const photos = new PhotosRepository(db);
   photos.insert(photo('P1', { camera: 'Leica M11' }));
   photos.insert(photo('P2', { takenAt: '2026-07-13T10:00:00.000Z', gpsLat: 52.37, gpsLon: 4.9 }));
-  run(db, `INSERT INTO albums (id, name, created_at, position) VALUES ('A1', 'Travel', ?, 0)`, AT);
-  run(db, `INSERT INTO album_photos (album_id, photo_id, position) VALUES ('A1', 'P1', 0)`);
+  run(db, `INSERT INTO collections (id, name, created_at, position) VALUES ('A1', 'Travel', ?, 0)`, AT);
+  run(db, `INSERT INTO collection_photos (album_id, photo_id, position) VALUES ('A1', 'P1', 0)`);
   const audit: string[] = [];
   let changed = 0;
   const activity = createActivityFacade(db, () => undefined);
@@ -256,8 +256,8 @@ describe('scope classification projections (#1139)', () => {
   test('reports library, inherited and resolved classes using the export chain, without metadata values', (t) => {
     const f = open();
     t.after(() => f.db.close());
-    run(f.db, `INSERT INTO albums (id, name, created_at, position) VALUES ('A2', 'Other', ?, 1)`, AT);
-    run(f.db, `INSERT INTO album_photos (album_id, photo_id, position) VALUES ('A2', 'P1', 0)`);
+    run(f.db, `INSERT INTO collections (id, name, created_at, position) VALUES ('A2', 'Other', ?, 1)`, AT);
+    run(f.db, `INSERT INTO collection_photos (album_id, photo_id, position) VALUES ('A2', 'P1', 0)`);
     f.service.setOverride('collection', 'A1', 'title', 'private');
     f.service.setOverride('collection', 'A2', 'title', 'public');
     assert.deepEqual(

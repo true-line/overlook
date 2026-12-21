@@ -522,7 +522,7 @@ export class PhotosRepository {
   albumMembers(albumId: string): string[] {
     return queryAll<{ photo_id: string }>(
       this.db,
-      `SELECT ap.photo_id FROM album_photos ap
+      `SELECT ap.photo_id FROM collection_photos ap
         JOIN ordinary_visible_photos p ON p.id = ap.photo_id
        WHERE ap.album_id = @albumId ORDER BY ap.position`,
       { albumId },
@@ -547,7 +547,7 @@ export class PhotosRepository {
     | undefined {
     const album = queryGet<{ id: string; name: string; createdAt: string; position: number; showInAllPhotos: number }>(
       this.db,
-      `SELECT id, name, created_at AS createdAt, position, show_in_all_photos AS showInAllPhotos FROM albums WHERE id = ? AND kind = 'album'`,
+      `SELECT id, name, created_at AS createdAt, position, show_in_all_photos AS showInAllPhotos FROM collections WHERE id = ? AND kind = 'album'`,
       albumId,
     );
     if (album === undefined) return undefined;
@@ -583,7 +583,7 @@ export class PhotosRepository {
   /** Renames; returns the members to re-manifest. */
   renameAlbum(albumId: string, name: string): string[] {
     return this.db.transaction(() => {
-      const updated = queryGet<{ id: string }>(this.db, 'UPDATE albums SET name = ? WHERE id = ? RETURNING id', name, albumId);
+      const updated = queryGet<{ id: string }>(this.db, 'UPDATE collections SET name = ? WHERE id = ? RETURNING id', name, albumId);
       if (updated === undefined) {
         throw new Error(`album ${albumId} does not exist`);
       }
@@ -600,7 +600,7 @@ export class PhotosRepository {
   deleteAlbum(albumId: string): string[] {
     return this.db.transaction(() => {
       const members = this.albumMembers(albumId);
-      const deleted = queryGet<{ id: string }>(this.db, 'DELETE FROM albums WHERE id = ? RETURNING id', albumId);
+      const deleted = queryGet<{ id: string }>(this.db, 'DELETE FROM collections WHERE id = ? RETURNING id', albumId);
       if (deleted === undefined) {
         throw new Error(`album ${albumId} does not exist`);
       }
@@ -616,15 +616,15 @@ export class PhotosRepository {
    * actually joined, each dirtied for the next manifest. */
   addToAlbum(albumId: string, photoIds: readonly string[]): string[] {
     return this.db.transaction(() => {
-      if (queryGet<{ one: number }>(this.db, `SELECT 1 AS one FROM albums WHERE id = ? AND kind = 'album'`, albumId) === undefined) {
+      if (queryGet<{ one: number }>(this.db, `SELECT 1 AS one FROM collections WHERE id = ? AND kind = 'album'`, albumId) === undefined) {
         throw new Error(`album ${albumId} does not exist`);
       }
       const added: string[] = [];
       for (const photoId of photoIds) {
         const inserted = queryGet<{ photo_id: string }>(
           this.db,
-          `INSERT OR IGNORE INTO album_photos (album_id, photo_id, position)
-           SELECT @albumId, @photoId, (SELECT COALESCE(max(position) + 1, 0) FROM album_photos WHERE album_id = @albumId)
+          `INSERT OR IGNORE INTO collection_photos (album_id, photo_id, position)
+           SELECT @albumId, @photoId, (SELECT COALESCE(max(position) + 1, 0) FROM collection_photos WHERE album_id = @albumId)
             WHERE EXISTS (SELECT 1 FROM ordinary_visible_photos WHERE id = @photoId)
            RETURNING photo_id`,
           { albumId, photoId },
@@ -646,7 +646,7 @@ export class PhotosRepository {
       for (const photoId of photoIds) {
         const gone = queryGet<{ photo_id: string }>(
           this.db,
-          `DELETE FROM album_photos
+          `DELETE FROM collection_photos
             WHERE album_id = @albumId AND photo_id = @photoId
               AND photo_id IN (SELECT id FROM ordinary_visible_photos)
             RETURNING photo_id`,
@@ -672,7 +672,7 @@ export class PhotosRepository {
     return this.db.transaction(() => {
       if (sourceAlbumId === targetAlbumId) throw new Error('source and target albums must differ');
       for (const albumId of [sourceAlbumId, targetAlbumId]) {
-        if (queryGet<{ one: number }>(this.db, `SELECT 1 AS one FROM albums WHERE id = ? AND kind = 'album'`, albumId) === undefined) {
+        if (queryGet<{ one: number }>(this.db, `SELECT 1 AS one FROM collections WHERE id = ? AND kind = 'album'`, albumId) === undefined) {
           throw new Error(`album ${albumId} does not exist`);
         }
       }
@@ -681,7 +681,7 @@ export class PhotosRepository {
       for (const photoId of photoIds) {
         const sourceMember = queryGet<{ one: number }>(
           this.db,
-          `SELECT 1 AS one FROM album_photos ap
+          `SELECT 1 AS one FROM collection_photos ap
              JOIN ordinary_visible_photos p ON p.id = ap.photo_id
             WHERE ap.album_id = @sourceAlbumId AND ap.photo_id = @photoId`,
           { sourceAlbumId, photoId },
@@ -689,13 +689,16 @@ export class PhotosRepository {
         if (sourceMember === undefined) continue;
         const inserted = queryGet<{ photo_id: string }>(
           this.db,
-          `INSERT OR IGNORE INTO album_photos (album_id, photo_id, position)
-           VALUES (@targetAlbumId, @photoId, (SELECT COALESCE(max(position) + 1, 0) FROM album_photos WHERE album_id = @targetAlbumId))
+          `INSERT OR IGNORE INTO collection_photos (album_id, photo_id, position)
+           VALUES (@targetAlbumId, @photoId, (SELECT COALESCE(max(position) + 1, 0) FROM collection_photos WHERE album_id = @targetAlbumId))
            RETURNING photo_id`,
           { targetAlbumId, photoId },
         );
         if (inserted === undefined) alreadyInTarget += 1;
-        runNamed(this.db, 'DELETE FROM album_photos WHERE album_id = @sourceAlbumId AND photo_id = @photoId', { sourceAlbumId, photoId });
+        runNamed(this.db, 'DELETE FROM collection_photos WHERE album_id = @sourceAlbumId AND photo_id = @photoId', {
+          sourceAlbumId,
+          photoId,
+        });
         markDirty(this.db, photoId);
         moved.push(photoId);
       }

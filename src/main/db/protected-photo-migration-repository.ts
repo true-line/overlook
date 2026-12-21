@@ -130,7 +130,7 @@ export class ProtectedPhotoMigrationRepository {
   ordinaryMemberships(photoId: string): ProtectedPhotoMetadata['ordinaryMemberships'] {
     return queryAll<{ albumId: string; position: number }>(
       this.db,
-      `SELECT album_id AS albumId, position FROM album_photos WHERE photo_id = @photoId ORDER BY album_id`,
+      `SELECT album_id AS albumId, position FROM collection_photos WHERE photo_id = @photoId ORDER BY album_id`,
       { photoId },
     );
   }
@@ -470,8 +470,8 @@ export class ProtectedPhotoMigrationRepository {
         for (const membership of restoration.memberships) {
           runNamed(
             this.db,
-            `INSERT OR IGNORE INTO album_photos (album_id, photo_id, position)
-             SELECT @albumId, @photoId, @position WHERE EXISTS (SELECT 1 FROM albums WHERE id = @albumId)`,
+            `INSERT OR IGNORE INTO collection_photos (album_id, photo_id, position)
+             SELECT @albumId, @photoId, @position WHERE EXISTS (SELECT 1 FROM collections WHERE id = @albumId)`,
             { ...membership, photoId: item.photoId },
           );
         }

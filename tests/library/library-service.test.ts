@@ -204,9 +204,9 @@ describe('library IPC contract', () => {
     assert.equal(all.photoIds.length, 19);
     assert.equal(new Set(all.photoIds).size, all.photoIds.length);
 
-    run(db, `INSERT INTO albums (id, name, created_at, position) VALUES ('AL1', 'Travel', '2026-07-01T00:00:00Z', 0)`);
-    run(db, `INSERT INTO album_photos (album_id, photo_id, position) VALUES ('AL1', '01J8LIB000', 0)`);
-    run(db, `INSERT INTO album_photos (album_id, photo_id, position) VALUES ('AL1', '01J8LIB001', 1)`);
+    run(db, `INSERT INTO collections (id, name, created_at, position) VALUES ('AL1', 'Travel', '2026-07-01T00:00:00Z', 0)`);
+    run(db, `INSERT INTO collection_photos (album_id, photo_id, position) VALUES ('AL1', '01J8LIB000', 0)`);
+    run(db, `INSERT INTO collection_photos (album_id, photo_id, position) VALUES ('AL1', '01J8LIB001', 1)`);
     const album = await client.selectAll({ source: 'all', albumId: 'AL1' });
     assert.deepEqual(album.photoIds, ['01J8LIB001', '01J8LIB000']);
 
@@ -331,10 +331,10 @@ describe('library IPC contract', () => {
 
   test('albums lists names with live membership counts (#80)', () => {
     const { service, db } = seededService();
-    run(db, `INSERT INTO albums (id, name, created_at, position) VALUES ('AL1', 'Travel', '2026-07-01T00:00:00Z', 0)`);
-    run(db, `INSERT INTO album_photos (album_id, photo_id, position) VALUES ('AL1', '01J8LIB000', 0)`);
-    run(db, `INSERT INTO album_photos (album_id, photo_id, position) VALUES ('AL1', '01J8LIB001', 1)`);
-    run(db, `INSERT INTO albums (id, name, created_at, position) VALUES ('AL2', 'Empty', '2026-07-01T00:00:00Z', 1)`);
+    run(db, `INSERT INTO collections (id, name, created_at, position) VALUES ('AL1', 'Travel', '2026-07-01T00:00:00Z', 0)`);
+    run(db, `INSERT INTO collection_photos (album_id, photo_id, position) VALUES ('AL1', '01J8LIB000', 0)`);
+    run(db, `INSERT INTO collection_photos (album_id, photo_id, position) VALUES ('AL1', '01J8LIB001', 1)`);
+    run(db, `INSERT INTO collections (id, name, created_at, position) VALUES ('AL2', 'Empty', '2026-07-01T00:00:00Z', 1)`);
     assert.deepEqual(service.albums(), [
       {
         id: 'AL1',
@@ -401,8 +401,8 @@ describe('library IPC contract', () => {
 
   test('album visibility is library data: the toggle announces the photos that changed sides (#494)', () => {
     const { service, db, events } = seededService();
-    run(db, `INSERT INTO albums (id, name, created_at, position) VALUES ('AL1', 'Hidden', '2026-07-01T00:00:00Z', 0)`);
-    run(db, `INSERT INTO album_photos (album_id, photo_id, position) VALUES ('AL1', '01J8LIB000', 0)`);
+    run(db, `INSERT INTO collections (id, name, created_at, position) VALUES ('AL1', 'Hidden', '2026-07-01T00:00:00Z', 0)`);
+    run(db, `INSERT INTO collection_photos (album_id, photo_id, position) VALUES ('AL1', '01J8LIB000', 0)`);
     const before = events.changed.length;
     const album = service.setAlbumVisibility('AL1', false);
     assert.equal(album.showInAllPhotos, false);

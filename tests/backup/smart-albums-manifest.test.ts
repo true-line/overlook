@@ -114,7 +114,14 @@ describe('smart albums in backup manifests (#514)', () => {
     });
     run(db, `INSERT INTO keys (id, wrapped_key, created_at) VALUES (1, 'test', '2026-01-01T00:00:00.000Z')`);
     for (const row of snapshot.albums) {
-      run(db, `INSERT INTO albums (id, name, created_at, position) VALUES (?, ?, ?, ?)`, row.id, row.name, row.createdAt, row.position);
+      run(
+        db,
+        `INSERT INTO collections (id, name, created_at, position) VALUES (?, ?, ?, ?)`,
+        row.id,
+        row.name,
+        row.createdAt,
+        row.position,
+      );
     }
     const manifest = build({});
     restoreAlbumVisibility(db, manifest);
@@ -130,11 +137,11 @@ describe('smart albums in backup manifests (#514)', () => {
     assert.equal(stored.get('future')?.predicate, null);
     assert.match(stored.get('future')?.unsupported ?? '', /newer than this app/u);
     assert.equal(
-      queryAll<{ p: string }>(db, `SELECT predicate AS p FROM albums WHERE id = 'future'`)[0]?.p,
+      queryAll<{ p: string }>(db, `SELECT predicate AS p FROM collections WHERE id = 'future'`)[0]?.p,
       JSON.stringify(FUTURE.predicate),
       'the unsupported document is stored exactly as carried',
     );
-    run(db, `UPDATE albums SET parent_id = NULL WHERE id = 'fuji'`);
+    run(db, `UPDATE collections SET parent_id = NULL WHERE id = 'fuji'`);
     assert.equal(albumVisibilityMatches(db, manifest), false, 'a Smart Album that drifted fails the verification');
     db.close();
   });

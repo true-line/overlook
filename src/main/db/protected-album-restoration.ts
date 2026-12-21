@@ -60,7 +60,7 @@ export function restoreProtectedAlbum(
     : (organization?.siblingPosition ?? siblings.filter((row) => row.position < album.position).length);
   runNamed(
     db,
-    `INSERT INTO albums (id, name, created_at, position, parent_id, inherits_visibility, show_in_all_photos)
+    `INSERT INTO collections (id, name, created_at, position, parent_id, inherits_visibility, show_in_all_photos)
     VALUES (@id, @name, @createdAt, @position, @parentId, @inherits, @show)`,
     {
       id: album.id,
@@ -75,7 +75,7 @@ export function restoreProtectedAlbum(
   const order = siblings.map((row) => row.id);
   order.splice(Math.min(slot, order.length), 0, album.id);
   for (const [position, id] of depthFirstOrder(readAlbumTree(db), { parentId, order }).entries()) {
-    run(db, 'UPDATE albums SET position = ? WHERE id = ?', position, id);
+    run(db, 'UPDATE collections SET position = ? WHERE id = ?', position, id);
   }
   setAlbumTags(db, album.id, organization?.tags ?? [], ports.createId);
   if (fallback) {

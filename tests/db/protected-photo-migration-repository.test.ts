@@ -317,7 +317,7 @@ describe('ProtectedPhotoMigrationRepository', () => {
       'the flag is written in the unprotect transaction',
     );
     assert.deepEqual(
-      queryAll<{ id: string; show: number }>(db, `SELECT id, show_in_all_photos AS show FROM albums ORDER BY position`),
+      queryAll<{ id: string; show: number }>(db, `SELECT id, show_in_all_photos AS show FROM collections ORDER BY position`),
       [
         { id: 'ordinary-restored', show: 0 },
         { id: 'ordinary-hidden', show: 0 },

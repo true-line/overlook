@@ -28,6 +28,7 @@ import { migratePendingManifestPublication } from './manifest-publication-migrat
 import { migrateCommandPathExpiryIndexes } from './command-history-migration.js';
 import { migrateScopedMetadata } from './scoped-metadata-repository.js';
 import { migrateKeyCustodyRemovals } from './key-custody-removals.js';
+import { migrateCollectionTableNames } from './collection-table-rename-migration.js';
 
 // ADR-0030 collection migrations (27..30), kept together so `migrations.ts`
 // stays a ledger: gallery inclusion rules (#512), collection visibility
@@ -84,4 +85,5 @@ export const COLLECTION_MIGRATIONS: readonly {
   { version: 55, name: 'cloud-sync-state', up: migrateCloudSyncState },
   { version: 56, name: 'scoped-metadata', up: migrateScopedMetadata },
   { version: 57, name: 'local-key-custody-removals', up: migrateKeyCustodyRemovals },
+  { version: 58, name: 'physical-collection-table-names', up: migrateCollectionTableNames },
 ];
