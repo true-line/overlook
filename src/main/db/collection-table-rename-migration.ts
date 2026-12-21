@@ -15,13 +15,5 @@ export function migrateCollectionTableNames(db: BetterSqlite3.Database): void {
     CREATE INDEX idx_collection_photos_photo ON collection_photos (photo_id, album_id);
     DROP INDEX idx_photos_hidden_by_albums;
     CREATE INDEX idx_photos_hidden_by_collections ON photos (id) WHERE in_all_photos = 0;
-
-    -- Keep this view's name for the scoped projection installed on open.
-    DROP VIEW main.ordinary_visible_photos;
-    CREATE VIEW main.ordinary_visible_photos AS
-      SELECT p.* FROM photos p
-      WHERE NOT EXISTS (
-        SELECT 1 FROM protected_photo_migration_items item WHERE item.photo_id = p.id
-      );
   `);
 }
