@@ -8,6 +8,7 @@ import { SidecarRepository } from '../db/sidecar-repository.js';
 import { queryAll, queryGet, run, runNamed } from '../db/sql.js';
 import { assetOwnerOf } from '../../shared/library/asset-owner.js';
 import type { CloneOriginal } from './clone-originals.js';
+import { snapshotProtectedClone } from './clone-protected.js';
 
 export class CloneCatalogError extends Error {
   override readonly name = 'CloneCatalogError';
@@ -55,17 +56,20 @@ function copyTable(source: Database.Database, clone: Database.Database, table: C
 
 /** Only the ordinary snapshot has a destination custody implementation here.
  * Refuse the entire snapshot when it contains another custody domain. */
-export function assertOrdinaryCloneCatalog(source: Database.Database): void {
+export function assertCloneCatalog(source: Database.Database, protectedAllowed = false): void {
   const guarded = queryGet<{ present: number }>(
     source,
-    `SELECT EXISTS (SELECT 1 FROM protected_album_records)
-         OR EXISTS (SELECT 1 FROM protected_photo_records)
+    `SELECT (NOT @protectedAllowed AND (
+           EXISTS (SELECT 1 FROM protected_album_records)
+           OR EXISTS (SELECT 1 FROM protected_photo_records)
+           OR EXISTS (SELECT 1 FROM protected_remote_objects)))
+         OR EXISTS (SELECT 1 FROM protected_album_records WHERE migration_state <> 'active')
          OR EXISTS (SELECT 1 FROM protected_photo_migrations)
-         OR EXISTS (SELECT 1 FROM protected_remote_objects)
          OR EXISTS (SELECT 1 FROM scoped_metadata)
          OR EXISTS (SELECT 1 FROM scoped_item_spaces)
          OR EXISTS (SELECT 1 FROM interop_records)
          OR EXISTS (SELECT 1 FROM interop_albums) AS present`,
+    { protectedAllowed: Number(protectedAllowed) },
   );
   if (guarded?.present !== 0) throw new CloneCatalogError('The source has custody that this clone staging path cannot transfer.');
 }
@@ -115,9 +119,10 @@ function copyCoverage(source: Database.Database, clone: Database.Database): void
   }
 }
 
-export function stageCloneCatalog(source: Database.Database, clone: Database.Database, key: WrappedKeyRecord) {
+export function stageCloneCatalog(source: Database.Database, clone: Database.Database, key: WrappedKeyRecord, protectedLibraryId?: string) {
   return source.transaction(() => {
-    assertOrdinaryCloneCatalog(source);
+    assertCloneCatalog(source, protectedLibraryId !== undefined);
+    const protectedAlbums = protectedLibraryId === undefined ? [] : snapshotProtectedClone(source, protectedLibraryId);
     const originals = cloneOriginals(source);
     const sidecars = new SidecarRepository(source).allRows();
     clone.transaction(() => {
@@ -160,6 +165,6 @@ export function stageCloneCatalog(source: Database.Database, clone: Database.Dat
       copyCoverage(source, clone);
       createManifestDebtStore(clone, () => new Date()).save(true);
     })();
-    return { originals, sidecars };
+    return { originals, sidecars, protectedAlbums };
   })();
 }

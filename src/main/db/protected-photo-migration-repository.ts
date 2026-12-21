@@ -160,6 +160,21 @@ export class ProtectedPhotoMigrationRepository {
     ).map(stored);
   }
 
+  /** The clone already verified independently encrypted local envelopes. The
+   * destination starts with the same unpublished ledger as a new protection. */
+  insertClonedPhoto(record: ProtectedPhotoStoredRecord, sidecarRefs: readonly string[], now: string): void {
+    this.db.transaction(() => {
+      runNamed(
+        this.db,
+        `INSERT INTO protected_photo_records
+           (photo_id, album_id, record_version, blob_ref, sealed_metadata, has_thumb, has_mid, created_at, updated_at)
+         VALUES (@photoId, @albumId, 1, @blobRef, @sealedMetadata, @hasThumb, @hasMid, @now, @now)`,
+        { ...record, hasThumb: Number(record.hasThumb), hasMid: Number(record.hasMid), now },
+      );
+      this.insertRemoteObjects(record.photoId, record.hasThumb, record.hasMid, sidecarRefs);
+    })();
+  }
+
   countProtectedBlobOwners(albumId: string, blobRef: string): number {
     return (
       queryGet<{ count: number }>(

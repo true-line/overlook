@@ -12,12 +12,35 @@ export const cloneFailureSchema = z.enum([
   'insufficient-space',
   'source-changed',
   'source-custody',
+  'source-authorization',
+  'destination-custody',
 ]);
 
 export const cloneFailureResponseSchema = z.object({ ok: z.literal(false), reason: cloneFailureSchema });
 
 export const cloneTargetSchema = z.object({ id: libraryIdSchema, root: z.string().min(1), authorization: z.string().uuid() });
-export const cloneStartSchema = cloneTargetSchema.extend({ name: libraryDisplayNameSchema });
+const password = z.string().min(1).max(1024);
+const albumCredentials = z.object({ albumId: z.string().min(1).max(256), sourcePassword: password, destinationPassword: password });
+const credentials = z.object({
+  albums: z.array(albumCredentials).max(10000),
+  appLock: z
+    .object({ sourcePassword: password, destinationPassword: password, recoveryPassword: password, recoveryGrant: z.string().uuid() })
+    .optional(),
+});
+export type CloneAlbumCredentials = z.output<typeof albumCredentials>;
+export type CloneCredentialsRequest = z.output<typeof credentials>;
+
+export const cloneStartSchema = cloneTargetSchema.extend({ name: libraryDisplayNameSchema, credentials: credentials.optional() });
+export const cloneResumeSchema = z.object({ id: libraryIdSchema, credentials: credentials.optional() });
+export const cloneRequirementsSchema = z.discriminatedUnion('ok', [
+  cloneFailureResponseSchema,
+  z.object({
+    ok: z.literal(true),
+    appLock: z.enum(['ordinary', 'authorize', 'open-and-unlock']),
+    albums: z.array(z.string()),
+  }),
+]);
+export type CloneRequirements = z.output<typeof cloneRequirementsSchema>;
 
 export const cloneProbeResponseSchema = z.discriminatedUnion('ok', [
   cloneFailureResponseSchema,

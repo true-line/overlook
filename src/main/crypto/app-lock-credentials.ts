@@ -306,9 +306,9 @@ export class AppLockCredentialStore {
     return { state: 'locked', libraryId: record.libraryId };
   }
 
-  async configure(input: ConfigureAppLockInput): Promise<void> {
+  async configure(input: ConfigureAppLockInput, policy: AnchorPolicy = 'usability'): Promise<void> {
     if (this.status().state !== 'unconfigured') throw new Error('app lock is already configured');
-    await this.replaceRecord(input);
+    await this.replaceRecord(input, policy);
   }
 
   async unlock(password: string): Promise<UnlockResult> {

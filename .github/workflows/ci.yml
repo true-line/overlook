@@ -370,12 +370,19 @@ jobs:
       - name: Real copy-import E2E
         timeout-minutes: 15
         run: npm run test:e2e:windows-import:inner
+      - name: Independent library clone E2E
+        timeout-minutes: 10
+        env:
+          PLAYWRIGHT_HTML_OUTPUT_DIR: playwright-report-clone
+        run: npm run test:e2e:inner -- tests/e2e/library-clone.spec.ts
       - name: Upload Windows Playwright report
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: playwright-report-windows-x64
-          path: playwright-report/
+          path: |
+            playwright-report/
+            playwright-report-clone/
           retention-days: 14
 
   # Full-suite policy approval is required before scheduling owner-provided hardware.

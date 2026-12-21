@@ -1,11 +1,12 @@
 import { useEffect, useState, type ReactElement } from 'react';
 import { defineMessages, useIntl } from 'react-intl';
 
-import type { CloneFailure, CloneStatus } from '../../../shared/library/clone.js';
+import type { CloneFailure, CloneRequirements, CloneStatus } from '../../../shared/library/clone.js';
 import { libraryDisplayNameSchema, truncateLibraryDisplayName } from '../../../shared/library/registry.js';
 import { Button } from '../components/Button';
 import { Dialog } from '../components/Dialog';
 import { useFormats } from '../i18n/use-formats';
+import { CloneCredentialFields, cloneCredentialsRequest, type CloneCredentialDraft } from './CloneCredentialFields';
 
 const messages = defineMessages({
   title: { id: 'libswitch.clone.title', defaultMessage: 'Clone library' },
@@ -37,6 +38,17 @@ const messages = defineMessages({
   busy: { id: 'libswitch.clone.busy', defaultMessage: 'A clone operation is already running.' },
   conflict: { id: 'libswitch.clone.conflict', defaultMessage: 'Resolve the existing clone operation before trying again.' },
   disabled: { id: 'libswitch.clone.disabled', defaultMessage: 'Library cloning is unavailable.' },
+  'source-authorization': {
+    id: 'libswitch.clone.sourceAuthorization',
+    defaultMessage: 'Authorize the source with its current app-lock password.',
+  },
+  'destination-custody': {
+    id: 'libswitch.clone.destinationCustody',
+    defaultMessage: 'Use distinct new passwords and choose a new recovery file outside both libraries.',
+  },
+  lockedSource: { id: 'libswitch.clone.openLockedSource', defaultMessage: 'Open and unlock the source library before cloning it.' },
+  openSource: { id: 'libswitch.clone.openSource', defaultMessage: 'Open source library' },
+  protectedSpace: { id: 'libswitch.clone.protectedSpace', defaultMessage: 'Protected storage is checked after album authorization.' },
 });
 
 type CloneDialogTarget =
@@ -65,8 +77,28 @@ export function CloneLibraryDialog({
   const [verifying, setVerifying] = useState(false);
   const [progress, setProgress] = useState<CloneStatus['progress']>(null);
   const [cancelling, setCancelling] = useState(false);
+  const [requirements, setRequirements] = useState<CloneRequirements | null>(null);
+  const [draft, setDraft] = useState<CloneCredentialDraft>({ lock: {}, albums: {}, recovery: null });
   const sourceId = target.pending === undefined ? target.source.id : target.pending.sourceId;
   const parsedName = libraryDisplayNameSchema.safeParse(name);
+  const credentials = requirements?.ok === true ? cloneCredentialsRequest(requirements, draft) : null;
+
+  useEffect(() => {
+    let cancelled = false;
+    void window.overlook.libraryClone
+      .requirements({ id: sourceId })
+      .then((result) => {
+        if (cancelled) return;
+        setRequirements(result);
+        if (!result.ok) setError(result.reason);
+      })
+      .catch(() => {
+        if (!cancelled) setError('failed');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [sourceId]);
 
   useEffect(() => {
     if (working !== 'clone') return;
@@ -101,6 +133,7 @@ export function CloneLibraryDialog({
   };
 
   const clone = async (): Promise<void> => {
+    if (credentials === null) return;
     setWorking('clone');
     setError(null);
     setVerifying(target.pending?.state === 'verified');
@@ -108,9 +141,9 @@ export function CloneLibraryDialog({
     try {
       const result =
         target.pending !== undefined
-          ? await window.overlook.libraryClone.resume({ id: target.pending.id })
+          ? await window.overlook.libraryClone.resume({ id: target.pending.id, credentials })
           : destination !== null && parsedName.success
-            ? await window.overlook.libraryClone.start({ id: sourceId, name: parsedName.data, ...destination })
+            ? await window.overlook.libraryClone.start({ id: sourceId, name: parsedName.data, ...destination, credentials })
             : null;
       if (result?.ok === true) setCreatedId(result.id);
       else if (result !== null) setError(result.reason);
@@ -119,6 +152,7 @@ export function CloneLibraryDialog({
     } finally {
       setWorking(null);
       setCancelling(false);
+      setDraft({ lock: {}, albums: {}, recovery: null });
     }
   };
 
@@ -149,7 +183,9 @@ export function CloneLibraryDialog({
     }
   };
 
-  const canStart = working === null && parsedName.success && space !== null && space.availableBytes >= space.requiredBytes;
+  const canStart =
+    working === null && credentials !== null && parsedName.success && space !== null && space.availableBytes >= space.requiredBytes;
+  const needsSourceOpen = requirements?.ok === true && requirements.appLock === 'open-and-unlock';
   return (
     <Dialog
       open
@@ -185,17 +221,22 @@ export function CloneLibraryDialog({
               {intl.formatMessage(messages.open)}
             </Button>
           ) : null}
+          {needsSourceOpen ? (
+            <Button variant="primary" disabled={working !== null} onClick={() => void open(sourceId)}>
+              {intl.formatMessage(messages.openSource)}
+            </Button>
+          ) : null}
           {createdId === null && target.pending !== undefined && working !== 'clone' ? (
             <>
               <Button variant="ghost" disabled={working !== null} onClick={() => void discard(target.pending.id)}>
                 {intl.formatMessage(messages.discard)}
               </Button>
-              <Button variant="primary" disabled={working !== null} onClick={() => void clone()}>
+              <Button variant="primary" disabled={working !== null || credentials === null} onClick={() => void clone()}>
                 {intl.formatMessage(messages.resume)}
               </Button>
             </>
           ) : null}
-          {createdId === null && target.source !== undefined && working !== 'clone' ? (
+          {createdId === null && target.source !== undefined && working !== 'clone' && !needsSourceOpen ? (
             <Button variant="primary" disabled={!canStart} onClick={() => void clone()}>
               {intl.formatMessage(messages.start)}
             </Button>
@@ -213,7 +254,8 @@ export function CloneLibraryDialog({
       {createdId === null && working !== 'clone' && target.pending !== undefined ? (
         <p>{intl.formatMessage(messages.interrupted, { name })}</p>
       ) : null}
-      {createdId === null && working !== 'clone' && target.source !== undefined ? (
+      {needsSourceOpen ? <p>{intl.formatMessage(messages.lockedSource)}</p> : null}
+      {createdId === null && working !== 'clone' && target.source !== undefined && !needsSourceOpen ? (
         <>
           <label className="ovl-libswitch__label" htmlFor="clone-name">
             {intl.formatMessage(messages.name)}
@@ -226,7 +268,7 @@ export function CloneLibraryDialog({
             aria-invalid={!parsedName.success}
             onChange={(event) => setName(event.currentTarget.value)}
           />
-          <Button size="sm" icon="folder" disabled={working !== null} onClick={() => void choose()}>
+          <Button size="sm" icon="folder" disabled={working !== null || requirements?.ok !== true} onClick={() => void choose()}>
             {intl.formatMessage(messages.choose)}
           </Button>
           {destination === null ? null : <p className="prose-note">{destination.root}</p>}
@@ -238,7 +280,25 @@ export function CloneLibraryDialog({
               })}
             </p>
           )}
+          {requirements?.ok === true && requirements.albums.length > 0 ? (
+            <p className="prose-note">{intl.formatMessage(messages.protectedSpace)}</p>
+          ) : null}
         </>
+      ) : null}
+      {createdId === null && working === null && requirements?.ok === true && !needsSourceOpen ? (
+        <CloneCredentialFields
+          requirements={requirements}
+          draft={draft}
+          setDraft={setDraft}
+          onPickRecovery={() => {
+            setWorking('choose');
+            void window.overlook.libraryClone
+              .pickRecovery()
+              .then((recovery) => setDraft((previous) => ({ ...previous, recovery })))
+              .catch(() => setError('destination-custody'))
+              .finally(() => setWorking(null));
+          }}
+        />
       ) : null}
       {error === null ? null : (
         <p className="ovl-libswitch__error" role="alert">

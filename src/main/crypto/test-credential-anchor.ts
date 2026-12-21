@@ -1,13 +1,32 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { dirname, join } from 'node:path';
 
 import type { CredentialAnchor, CredentialAnchorStore } from './app-lock-credentials.js';
+import { readStoredLibraryId } from '../library/library-id.js';
+
+export function fixtureAppLockAnchor(
+  harnessEnv: (name: string) => string | undefined,
+  profile: string,
+  dataDir: string,
+): { anchorStore?: CredentialAnchorStore } {
+  if (harnessEnv('OVERLOOK_APP_LOCK_TEST_ANCHOR') !== '1') return {};
+  return {
+    anchorStore: new TestFileCredentialAnchorStore(() => {
+      const id = harnessEnv('OVERLOOK_E2E_CLONE') === '1' ? readStoredLibraryId(dataDir) : null;
+      return join(profile, id === null ? 'app-lock-test-anchor.json' : `app-lock-test-anchor-${id}.json`);
+    }),
+  };
+}
 
 /** Explicit unpackaged-test seam. Production never selects this adapter;
  * it exists so E2E can persist restart state without modifying a developer's
  * Keychain or depending on CI desktop credential services. */
 export class TestFileCredentialAnchorStore implements CredentialAnchorStore {
-  constructor(private readonly path: string) {}
+  constructor(private readonly location: string | (() => string)) {}
+
+  private get path(): string {
+    return typeof this.location === 'string' ? this.location : this.location();
+  }
 
   isAvailable(): boolean {
     return true;

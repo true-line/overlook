@@ -3,6 +3,7 @@ import { mkdir, realpath, rename, rm, statfs, writeFile } from 'node:fs/promises
 import path from 'node:path';
 
 import type { SafeStorageLike } from '../crypto/keystore.js';
+import { ProtectedBlobStore } from '../blobs/protected-blob-store.js';
 import { queryGet } from '../db/sql.js';
 import { syncDirectoryEntry, syncFileData } from '../filesystem/durability.js';
 import { ulid } from '../import/ulid.js';
@@ -11,7 +12,7 @@ import { libraryDisplayNameSchema, type LibraryEntry } from '../../shared/librar
 import { CLONE_PENDING_MARKER, clonePackagePath, ownsClonePackage, type CloneJournal, type CloneJournalStore } from './clone-journal.js';
 import {
   CLONE_STAGED_CATALOG,
-  assertOrdinaryCloneSource,
+  assertCloneSource,
   stageOrdinaryLibraryClone,
   verifyClonePackage,
   type OrdinaryCloneStagingOptions,
@@ -20,6 +21,14 @@ import { writeLibraryDocumentSummary } from './library-document-summary.js';
 import { readStoredLibraryId, writeLibraryId } from './library-id.js';
 import type { LibraryRegistry } from './library-registry.js';
 import { classifyVolume } from './volume-info.js';
+import {
+  defaultCloneAnchorStore,
+  enrollCloneLock,
+  validateCloneCredentials,
+  type CloneAnchorStore,
+  type CloneCredentials,
+} from './clone-enrollment.js';
+import { protectedCloneBytes } from './clone-protected.js';
 
 export type CloneSource = OrdinaryCloneStagingOptions['source'];
 type CloneProgress = OrdinaryCloneStagingOptions['progress'];
@@ -29,11 +38,15 @@ interface CloneEngineOptions {
   readonly syncRegistry: () => Promise<void>;
   readonly journals: CloneJournalStore;
   readonly safeStorage: SafeStorageLike;
+  readonly anchorStore?: CloneAnchorStore;
   readonly freeBytes?: (root: string) => Promise<number>;
   readonly checkpoint?: (phase: 'reserved' | 'verified' | 'published' | 'registered') => void;
 }
 
-type CloneFailure = 'insufficient-space' | 'conflict' | 'source-changed' | 'destination-changed';
+type CloneFailure =
+  'insufficient-space' | 'conflict' | 'source-changed' | 'destination-changed' | 'source-authorization' | 'destination-custody';
+
+const noCredentials: CloneCredentials = { albums: [] };
 
 export class CloneTransferError extends Error {
   override readonly name = 'CloneTransferError';
@@ -64,7 +77,7 @@ export class CloneEngine {
   async probe(source: CloneSource, requestedRoot: string): Promise<{ requiredBytes: number; availableBytes: number }> {
     const root = await realpath(requestedRoot);
     if (classifyVolume(root).blocked) throw new CloneTransferError('destination-changed');
-    const id = await assertOrdinaryCloneSource(source, root);
+    const id = await assertCloneSource(source, root, true);
     this.assertSourceRegistered(id, source.dataDir);
     for (const entry of this.options.registry.list()) {
       if (!existsSync(entry.path)) continue;
@@ -91,12 +104,50 @@ export class CloneEngine {
     name: string,
     signal?: AbortSignal,
     progress?: CloneProgress,
+    credentials: CloneCredentials = noCredentials,
   ): Promise<LibraryEntry> {
     const root = await realpath(requestedRoot);
-    const sourceId = await assertOrdinaryCloneSource(source, root);
-    const capacity = await this.probe(source, root);
-    if (capacity.availableBytes < capacity.requiredBytes) throw new CloneTransferError('insufficient-space');
+    const { id, protectedBytes } = await this.authorizeTransfer(source, root, credentials, signal);
+    await this.assertTransferCapacity(source, root, protectedBytes);
     signal?.throwIfAborted();
+    return this.begin(source, root, id, name, credentials, signal, progress);
+  }
+
+  private async authorizeTransfer(
+    source: CloneSource,
+    root: string,
+    credentials: CloneCredentials,
+    signal?: AbortSignal,
+  ): Promise<{ id: string; protectedBytes: number }> {
+    const id = await assertCloneSource(source, root, true);
+    this.assertSourceRegistered(id, source.dataDir);
+    validateCloneCredentials(credentials, source.lockPolicy);
+    if (credentials.appLock !== undefined && source.ownerAuthorized?.() !== true) {
+      throw new CloneTransferError('source-authorization');
+    }
+    const protectedBytes = await protectedCloneBytes(
+      { db: source.db, libraryId: id, blobs: new ProtectedBlobStore(source.dataDir) },
+      credentials.albums,
+      signal,
+    );
+    signal?.throwIfAborted();
+    return { id, protectedBytes };
+  }
+
+  private async assertTransferCapacity(source: CloneSource, root: string, protectedBytes = 0): Promise<void> {
+    const capacity = await this.probe(source, root);
+    if (capacity.availableBytes < capacity.requiredBytes + protectedBytes) throw new CloneTransferError('insufficient-space');
+  }
+
+  private async begin(
+    source: CloneSource,
+    root: string,
+    sourceId: string,
+    name: string,
+    credentials: CloneCredentials,
+    signal?: AbortSignal,
+    progress?: CloneProgress,
+  ): Promise<LibraryEntry> {
     const journal: CloneJournal = {
       version: 1,
       id: ulid(),
@@ -105,23 +156,41 @@ export class CloneEngine {
       name: libraryDisplayNameSchema.parse(name),
       createdAt: new Date().toISOString(),
       state: 'copying',
+      protectedCopy: credentials.albums.length > 0,
+      lockedCopy: source.lockPolicy !== undefined,
     };
     await this.options.journals.save(journal);
-    return this.copy(journal, source, signal, progress);
+    return this.copy(journal, source, credentials, signal, progress);
   }
 
-  async resume(journal: CloneJournal, source: CloneSource, signal?: AbortSignal, progress?: CloneProgress): Promise<LibraryEntry> {
+  async resume(
+    journal: CloneJournal,
+    source: CloneSource,
+    signal?: AbortSignal,
+    progress?: CloneProgress,
+    credentials: CloneCredentials = noCredentials,
+  ): Promise<LibraryEntry> {
     if ((await realpath(journal.root)) !== journal.root) throw new CloneTransferError('destination-changed');
-    const sourceId = await assertOrdinaryCloneSource(source, journal.root);
+    const sourceId = await assertCloneSource(source, journal.root, true);
     this.assertSourceRegistered(sourceId, source.dataDir);
     if (sourceId !== journal.sourceId) throw new CloneTransferError('source-changed');
     const committed = await this.finishCommitted(journal);
     if (committed !== undefined) return committed;
-    if (journal.state === 'verified') return this.activate(journal, source, signal);
+    if (journal.protectedCopy === true || journal.lockedCopy === true || credentials.albums.length > 0 || source.lockPolicy !== undefined) {
+      const { protectedBytes } = await this.authorizeTransfer(source, journal.root, credentials, signal);
+      // Protected resumes require fresh authorizations and a fresh identity.
+      // No decrypted key or credential survives in the journal.
+      await this.removeUncommittedPackage(journal);
+      await this.assertTransferCapacity(source, journal.root, protectedBytes);
+      signal?.throwIfAborted();
+      await this.options.journals.clear(journal.id);
+      return this.begin(source, journal.root, sourceId, journal.name, credentials, signal, progress);
+    }
+    await protectedCloneBytes({ db: source.db, libraryId: sourceId, blobs: new ProtectedBlobStore(source.dataDir) }, [], signal);
+    if (journal.state === 'verified') return this.activate(journal, source, credentials, signal);
     await this.removeUncommittedPackage(journal);
-    const capacity = await this.probe(source, journal.root);
-    if (capacity.availableBytes < capacity.requiredBytes) throw new CloneTransferError('insufficient-space');
-    return this.copy(journal, source, signal, progress);
+    await this.assertTransferCapacity(source, journal.root);
+    return this.copy(journal, source, credentials, signal, progress);
   }
 
   async discard(journal: CloneJournal): Promise<void> {
@@ -131,7 +200,13 @@ export class CloneEngine {
     await this.options.journals.clear(journal.id);
   }
 
-  private async copy(journal: CloneJournal, source: CloneSource, signal?: AbortSignal, progress?: CloneProgress): Promise<LibraryEntry> {
+  private async copy(
+    journal: CloneJournal,
+    source: CloneSource,
+    credentials: CloneCredentials,
+    signal?: AbortSignal,
+    progress?: CloneProgress,
+  ): Promise<LibraryEntry> {
     const directory = clonePackagePath(journal);
     try {
       signal?.throwIfAborted();
@@ -142,26 +217,49 @@ export class CloneEngine {
       await syncDirectoryEntry(directory);
       await syncDirectoryEntry(journal.root);
       this.options.checkpoint?.('reserved');
+      const appLock = credentials.appLock;
+      const policy = source.lockPolicy;
       await stageOrdinaryLibraryClone({
         source,
         destinationParent: journal.root,
         safeStorage: this.options.safeStorage,
         signal,
         progress,
+        protectedAccess: credentials.albums,
+        enroll:
+          appLock === undefined || policy === undefined
+            ? undefined
+            : async (directory, libraryId, master) => {
+                await enrollCloneLock({
+                  directory,
+                  libraryId,
+                  master,
+                  policy,
+                  sourceDir: source.dataDir,
+                  credentials: appLock,
+                  safeStorage: this.options.safeStorage,
+                  anchorStore: this.options.anchorStore ?? defaultCloneAnchorStore,
+                });
+              },
         reservation: { libraryId: journal.id, directory },
       });
       await this.flushPackage(directory, CLONE_STAGED_CATALOG);
       const verified = { ...journal, state: 'verified' } as const;
       await this.options.journals.save(verified);
       this.options.checkpoint?.('verified');
-      return await this.activate(verified, source, signal);
+      return await this.activate(verified, source, credentials, signal);
     } catch (error) {
       if (signal?.aborted === true && this.options.registry.get(journal.id) === undefined) await this.discard(journal);
       throw error;
     }
   }
 
-  private async activate(journal: CloneJournal, source: CloneSource, signal?: AbortSignal): Promise<LibraryEntry> {
+  private async activate(
+    journal: CloneJournal,
+    source: CloneSource,
+    credentials: CloneCredentials,
+    signal?: AbortSignal,
+  ): Promise<LibraryEntry> {
     signal?.throwIfAborted();
     const directory = clonePackagePath(journal);
     if (!(await ownsClonePackage(journal))) throw new CloneTransferError('destination-changed');
@@ -170,21 +268,33 @@ export class CloneEngine {
     const stagedCatalog = path.join(directory, CLONE_STAGED_CATALOG);
     if (existsSync(finalCatalog) && existsSync(stagedCatalog)) throw new CloneTransferError('conflict');
     const catalog = existsSync(finalCatalog) ? 'library.db' : CLONE_STAGED_CATALOG;
-    const count = await verifyClonePackage(directory, catalog, this.options.safeStorage, signal);
-    if ((await assertOrdinaryCloneSource(source, journal.root)) !== journal.sourceId) throw new CloneTransferError('source-changed');
+    const count = await verifyClonePackage(directory, catalog, this.options.safeStorage, signal, {
+      libraryId: journal.id,
+      policy: source.lockPolicy,
+      credentials,
+      anchorStore: this.options.anchorStore ?? defaultCloneAnchorStore,
+    });
+    if ((await assertCloneSource(source, journal.root, true)) !== journal.sourceId) throw new CloneTransferError('source-changed');
     this.assertSourceRegistered(journal.sourceId, source.dataDir);
     signal?.throwIfAborted();
     if (!(await ownsClonePackage(journal))) throw new CloneTransferError('destination-changed');
     const identity = path.join(directory, 'library-id');
     if (existsSync(identity) && readStoredLibraryId(directory) !== journal.id) throw new CloneTransferError('conflict');
     writeLibraryId(directory, journal.id);
-    writeLibraryDocumentSummary(directory, { version: 1, name: journal.name, itemCount: count, updatedAt: journal.createdAt });
+    writeLibraryDocumentSummary(directory, {
+      version: 1,
+      name: journal.name,
+      itemCount: journal.lockedCopy === true ? 0 : count,
+      updatedAt: journal.createdAt,
+    });
     if (catalog === CLONE_STAGED_CATALOG) await rename(stagedCatalog, finalCatalog);
     await syncFileData(identity);
     await this.flushPackage(directory, 'library.db');
     this.options.checkpoint?.('published');
     signal?.throwIfAborted();
-    if (!source.db.open || hasAppLockDiskEvidence(source.dataDir)) throw new CloneTransferError('source-changed');
+    if (!source.db.open || hasAppLockDiskEvidence(source.dataDir) !== (source.lockPolicy !== undefined))
+      throw new CloneTransferError('source-changed');
+    if (source.lockPolicy !== undefined && source.ownerAuthorized?.() !== true) throw new CloneTransferError('source-authorization');
     this.assertDestinationUnregistered(journal);
     const entry = this.options.registry.register({
       id: journal.id,
@@ -226,7 +336,15 @@ export class CloneEngine {
   private async removeUncommittedPackage(journal: CloneJournal): Promise<void> {
     this.assertDestinationUnregistered(journal);
     if (await ownsClonePackage(journal)) {
-      await rm(clonePackagePath(journal), { recursive: true });
+      const directory = clonePackagePath(journal);
+      if (journal.lockedCopy === true && readStoredLibraryId(directory) === journal.id) {
+        try {
+          (this.options.anchorStore ?? defaultCloneAnchorStore)(directory).clear();
+        } catch {
+          throw new CloneTransferError('destination-custody');
+        }
+      }
+      await rm(directory, { recursive: true });
       await syncDirectoryEntry(journal.root);
     }
   }

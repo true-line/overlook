@@ -2372,6 +2372,12 @@
   "libswitch.actions.duplicate": {
     "defaultMessage": "Actions for {name} ({hint})"
   },
+  "libswitch.clone.album": {
+    "defaultMessage": "Protected album {number}"
+  },
+  "libswitch.clone.albumHelp": {
+    "defaultMessage": "Authorize each protected album by its position in the library’s protected album list. Choose a different new password for each."
+  },
   "libswitch.clone.busy": {
     "defaultMessage": "A clone operation is already running."
   },
@@ -2384,11 +2390,20 @@
   "libswitch.clone.choose": {
     "defaultMessage": "Choose destination…"
   },
+  "libswitch.clone.chooseRecovery": {
+    "defaultMessage": "Choose where to save the recovery key…"
+  },
   "libswitch.clone.close": {
     "defaultMessage": "Close"
   },
   "libswitch.clone.completed": {
     "defaultMessage": "Created {name}."
+  },
+  "libswitch.clone.confirmPassword": {
+    "defaultMessage": "Confirm new password"
+  },
+  "libswitch.clone.confirmRecovery": {
+    "defaultMessage": "Confirm recovery key password"
   },
   "libswitch.clone.conflict": {
     "defaultMessage": "Resolve the existing clone operation before trying again."
@@ -2408,6 +2423,12 @@
   "libswitch.clone.destinationChanged": {
     "defaultMessage": "Reconnect or choose the destination again."
   },
+  "libswitch.clone.destinationCustody": {
+    "defaultMessage": "Use distinct new passwords and choose a new recovery file outside both libraries."
+  },
+  "libswitch.clone.destinationPassword": {
+    "defaultMessage": "New clone password"
+  },
   "libswitch.clone.disabled": {
     "defaultMessage": "Library cloning is unavailable."
   },
@@ -2419,6 +2440,12 @@
   },
   "libswitch.clone.interrupted": {
     "defaultMessage": "Interrupted clone of {name}"
+  },
+  "libswitch.clone.lock": {
+    "defaultMessage": "Library lock"
+  },
+  "libswitch.clone.lockHelp": {
+    "defaultMessage": "The clone keeps the source’s lock policy. Save its own recovery key before it opens. Set up Touch ID for the clone after unlocking it."
   },
   "libswitch.clone.name": {
     "defaultMessage": "Display name"
@@ -2432,14 +2459,32 @@
   "libswitch.clone.openFailed": {
     "defaultMessage": "The clone was created. It could not be opened now."
   },
+  "libswitch.clone.openLockedSource": {
+    "defaultMessage": "Open and unlock the source library before cloning it."
+  },
+  "libswitch.clone.openSource": {
+    "defaultMessage": "Open source library"
+  },
   "libswitch.clone.pending": {
     "defaultMessage": "Interrupted clone: {name}"
+  },
+  "libswitch.clone.protectedSpace": {
+    "defaultMessage": "Protected storage is checked after album authorization."
+  },
+  "libswitch.clone.recoveryPassword": {
+    "defaultMessage": "Recovery key password"
   },
   "libswitch.clone.resume": {
     "defaultMessage": "Resume clone"
   },
+  "libswitch.clone.sourceAuthorization": {
+    "defaultMessage": "Authorize the source with its current app-lock password."
+  },
   "libswitch.clone.sourceChanged": {
     "defaultMessage": "The original library is missing or has changed."
+  },
+  "libswitch.clone.sourcePassword": {
+    "defaultMessage": "Source password"
   },
   "libswitch.clone.space": {
     "defaultMessage": "{required} required · {available} available"

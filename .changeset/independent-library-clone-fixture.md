@@ -2,4 +2,4 @@
 'overlook': patch
 ---
 
-Add fixture coverage for independent library cloning, including crash recovery and registration. Keep the command gated while locked and protected library transfer is unresolved.
+Add independent library cloning with verified registration, restart recovery, and fresh custody for authorized app-locked libraries and protected albums.

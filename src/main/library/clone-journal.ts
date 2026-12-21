@@ -28,6 +28,8 @@ const cloneJournalSchema = z
     name: libraryDisplayNameSchema,
     createdAt: z.string().datetime(),
     state: z.enum(['copying', 'verified']),
+    protectedCopy: z.boolean().optional(),
+    lockedCopy: z.boolean().optional(),
   })
   .strict()
   .refine(({ id, sourceId }) => id !== sourceId);

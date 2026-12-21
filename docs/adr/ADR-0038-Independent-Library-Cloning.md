@@ -24,17 +24,21 @@ creating an independent library from a verified snapshot.
   namespace. Preserve the source's registry entry, backup configuration, and
   credentials.
 - Obtain source authority through the normal open and unlock path. If the source
-  needs a password or recovery, complete that ceremony before reading protected
-  data. Apply the accepted recovery-required behavior for a discovered locked
-  copy. For a clone created in the app, require explicit destination app-lock
-  setup for a locked source and provision its authority under the new ULID before
-  registration. Require the user to enroll any device-specific unlock method
-  through the standard flow.
+  is inactive and locked, open it through the normal switcher and complete its
+  password or recovery ceremony. After opening it, the clone command asks for
+  fresh password authorization with the existing retry and recovery rules.
+  Enroll a new destination password at the source anchor policy. Save and read
+  back the destination's ADR-0008 recovery file outside both packages before
+  sealing the destination master and copying content. Require normal opt-in
+  for any device-specific unlock method after the clone is opened.
 - Transfer protected albums only through their normal source authorization.
-  Preserve their protection in the clone with independent destination
-  credentials. Refuse the clone if required authority is missing, expires, or
-  cannot be established. Treat nondelegable shared custody the same way. A
-  completed clone contains the complete authorized snapshot.
+  Ask for a fresh owner password per album through an operation-scoped release
+  that closes when cloning finishes. Give each clone album a distinct new
+  password, album key, recovery slot and opaque media references. Keep protected
+  metadata and media inside the protected domain, including while staged. Existing
+  disclosure and export rules apply after opening. Refuse nondelegable scoped
+  or native interop data and in-progress changes to album protection. A completed
+  clone contains the complete authorized snapshot.
 
 ### Snapshot and backup
 
@@ -43,6 +47,10 @@ creating an independent library from a verified snapshot.
   library-scoped settings. Rebuild derived indexes and disposable caches in the
   clone. Provider credentials, sync baselines, pending publications, and active
   operation journals stay with the source.
+- For an inactive source, hold its normal per-library lock and open a private
+  encrypted copy of the catalog and its WAL. SQLite can create or update
+  shared-memory files even with a read-only connection. The private copy is
+  removed on close or at app startup after an interruption.
 - Prepare and verify destination objects through the library's established
   storage and custody APIs. Keep media encrypted during staging and verify the
   committed destination can read every required original under its own custody.
@@ -53,6 +61,10 @@ creating an independent library from a verified snapshot.
   home. Read and authenticate the source object, then seal and verify it under
   the clone's fresh key. Leave source custody records and remote objects intact.
   A missing original, unbound custody, or unavailable account aborts staging.
+  Protected ciphertext requires verified local custody because its per-object
+  ledger has no provider-account binding for an independent transfer. Use the
+  normal authorized rehydrate flow to make those objects available first.
+  Protected storage is counted only after owner authentication.
 
 ### Staging and registration
 
@@ -69,27 +81,11 @@ creating an independent library from a verified snapshot.
   allow the user to resume or discard staging. After a crash, require any
   needed authorization again and verify the journal and staged data before
   resuming. Reconcile an interrupted registry commit against the journal and
-  registry before exposing the clone.
-
-### Implementation prerequisites
-
-The ordinary fixture path verifies local and bound remote originals, local
-companions, and the encrypted catalog. It offers native directory selection,
-capacity review, cancellation, restart recovery, registration, and optional
-open in a disposable test profile. Add Existing and document open refuse a
-pending package. Resuming an interrupted copy restarts the copy from an
-authorized snapshot. Resuming a verified package rechecks the staged catalog
-and content before registering it. A registered package with a surviving
-journal finishes its pending-marker cleanup on restart.
-
-Existing libraries migrate their OS credential anchor to the ULID account
-after an authenticated unlock, as specified in ADR-0017. Locked cloning still
-requires destination credential provisioning and normal recovery verification
-for the new identity. An identity or authority mismatch stays on the normal
-recovery path. Protected albums and scoped or native interop objects require a
-supported cross-library custody transfer that preserves their authorization and
-policy. The ordinary staging path refuses those sources and app-lock evidence
-before any remote reads or destination staging.
+  registry before exposing the clone. Relaunching a locked or protected copy
+  before registration requires a fresh credential ceremony and starts a new
+  staging identity from the source. The main-owned journal contains no passwords.
+  An exported key from the interrupted attempt stays at the user-selected path
+  and is never overwritten by the new attempt.
 
 ## Consequences
 

@@ -12,6 +12,10 @@ type Res<C extends { response: z.ZodType }> = z.output<C['response']>;
 export interface OverlookApi {
   readonly libraryClone: {
     readonly status: () => Promise<Res<typeof channels.libraryCloneStatus>>;
+    readonly requirements: (
+      request: Req<typeof channels.libraryCloneRequirements>,
+    ) => Promise<Res<typeof channels.libraryCloneRequirements>>;
+    readonly pickRecovery: () => Promise<Res<typeof channels.libraryClonePickRecovery>>;
     readonly pick: () => Promise<Res<typeof channels.libraryClonePick>>;
     readonly probe: (request: Req<typeof channels.libraryCloneProbe>) => Promise<Res<typeof channels.libraryCloneProbe>>;
     readonly start: (request: Req<typeof channels.libraryCloneStart>) => Promise<Res<typeof channels.libraryCloneStart>>;

@@ -1,6 +1,6 @@
 import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { createReadStream, createWriteStream, existsSync } from 'node:fs';
-import { link, mkdir, readdir, rm } from 'node:fs/promises';
+import { link, mkdir, readdir, rm, stat } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type { Readable } from 'node:stream';
 import { pipeline as composeStreams } from 'node:stream';
@@ -164,6 +164,10 @@ export class ProtectedBlobStore {
     return this.encryptedDigest(this.getEncryptedStream(albumId, blobRef, kind));
   }
 
+  async ciphertextBytes(albumId: string, blobRef: string, kind: ProtectedBlobKind): Promise<number> {
+    return (await stat(this.path(albumId, blobRef, kind))).size;
+  }
+
   /** Fresh-machine restore publishes only ciphertext whose digest is bound
    * by the authenticated manifest. Album keys remain closed. */
   async restoreEncrypted(input: {
@@ -207,8 +211,15 @@ export class ProtectedBlobStore {
     }
   }
 
-  async verify(albumId: string, blobRef: string, kind: ProtectedBlobKind, albumKey: Buffer, expectedHash?: string): Promise<boolean> {
-    const hash = await this.plaintextHash(albumId, blobRef, kind, albumKey);
+  async verify(
+    albumId: string,
+    blobRef: string,
+    kind: ProtectedBlobKind,
+    albumKey: Buffer,
+    expectedHash?: string,
+    signal?: AbortSignal,
+  ): Promise<boolean> {
+    const hash = await this.plaintextHash(albumId, blobRef, kind, albumKey, signal);
     return hash !== undefined && (expectedHash === undefined || hash === expectedHash);
   }
 
@@ -274,17 +285,30 @@ export class ProtectedBlobStore {
     }
   }
 
-  private async plaintextHash(albumId: string, blobRef: string, kind: ProtectedBlobKind, albumKey: Buffer): Promise<string | undefined> {
+  private async plaintextHash(
+    albumId: string,
+    blobRef: string,
+    kind: ProtectedBlobKind,
+    albumKey: Buffer,
+    signal?: AbortSignal,
+  ): Promise<string | undefined> {
     if (!this.has(albumId, blobRef, kind)) return undefined;
-    return this.streamPlaintextHash(this.path(albumId, blobRef, kind), this.envelopeContext(albumId, blobRef, kind), albumKey);
+    return this.streamPlaintextHash(this.path(albumId, blobRef, kind), this.envelopeContext(albumId, blobRef, kind), albumKey, signal);
   }
 
-  private async streamPlaintextHash(filePath: string, envelopeContext: string, albumKey: Buffer): Promise<string | undefined> {
+  private async streamPlaintextHash(
+    filePath: string,
+    envelopeContext: string,
+    albumKey: Buffer,
+    signal?: AbortSignal,
+  ): Promise<string | undefined> {
     assertAlbumKey(albumKey);
     const hasher = createHash('sha256');
     try {
-      const decrypted = createReadStream(filePath).pipe(
+      const decrypted = composeStreams(
+        createReadStream(filePath, { signal }),
         createDecryptStream((keyId) => (keyId === PROTECTED_ENVELOPE_KEY_ID ? albumKey : undefined), { photoId: envelopeContext }),
+        () => undefined,
       );
       for await (const chunk of decrypted) hasher.update(chunk as Buffer);
       return hasher.digest('hex');

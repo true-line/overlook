@@ -432,6 +432,8 @@ const overlook: OverlookApi = {
   }),
   libraryClone: Object.freeze({
     status: async () => createInvoker(channels.libraryCloneStatus, invokeTransport)({}),
+    requirements: createInvoker(channels.libraryCloneRequirements, invokeTransport),
+    pickRecovery: async () => createInvoker(channels.libraryClonePickRecovery, invokeTransport)({}),
     pick: async () => createInvoker(channels.libraryClonePick, invokeTransport)({}),
     probe: createInvoker(channels.libraryCloneProbe, invokeTransport),
     start: createInvoker(channels.libraryCloneStart, invokeTransport),

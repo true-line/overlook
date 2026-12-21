@@ -154,7 +154,7 @@ test('an app-locked source is refused even when the caller has its open catalog'
 
   await assert.rejects(
     stageOrdinaryLibraryClone({ source: w.source, destinationParent: w.destinationParent, safeStorage }),
-    /ordinary, unlocked source/u,
+    /authorized source with verified lock custody/u,
   );
   assert.deepEqual(w.requested, []);
   assert.deepEqual(await readdir(w.destinationParent), []);

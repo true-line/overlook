@@ -15,7 +15,14 @@ They use a disposable profile, a separate destination, and test app-lock storage
    fixture profile. Confirm **Add Existing** refuses the pending package and
    the source remains registered. Select the interrupted clone and resume. The
    clone becomes visible after successful verification and registry commit.
-4. Run `tests/library/clone-engine.test.ts` through the Electron Node runner for
+4. Open a locked source. Protect a fixture album, relock it, and start a clone.
+   Confirm the wizard requires the current app password and each protected
+   album password, a new destination app password and protected album passwords,
+   and an independent recovery key export. Confirm the clone initially opens
+   locked. Unlock it with the destination password, verify the protected
+   album stays hidden until its new password is used, then switch to the source
+   and confirm its existing app and album passwords still work.
+5. Run `tests/library/clone-engine.test.ts` through the Electron Node runner for
    crash boundaries, unavailable space, corrupt catalogs, and marker ownership.
    Run `tests/library/clone-staging.test.ts` for bound remote fixture reads,
    independently readable originals, cancellation, and failed custody checks.
@@ -25,7 +32,13 @@ migration for existing libraries with synthetic OS storage. It checks ordinary
 unlock, credential-store interruption, moved paths, and detached identities.
 The migration accesses credential records and leaves media untouched.
 
-Production cloning remains gated. Locked cloning needs an approved destination
-credential enrollment and recovery contract. Protected and scoped content needs
-an approved complete transfer contract under the destination identity. The
-fixture path refuses these sources.
+For a native-store and removable-volume check, repeat the locked and protected
+case with a disposable library and a removable drive on macOS and Windows.
+Export the destination recovery key to a separate volume. Close and reconnect
+the package, reopen through the switcher, and verify the destination password
+and recovery key through the ordinary app-lock recovery view. For source
+custody that cannot be proved, verify cloning fails before registration.
+
+The hosted Linux and Windows x64 Electron fixtures record total clone time and
+sampled IPC round-trip latency while a synthetic copy runs. The timing artifact
+is informational.

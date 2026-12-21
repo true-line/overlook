@@ -17,7 +17,7 @@ import { createAppLockRuntime, registerAppLockIpc } from './crypto/app-lock-runt
 import { heldKeyAdmission } from './crypto/held-key-admission.js';
 import { AuthorizedLibraryActivation } from './crypto/authorized-library-activation.js';
 import { drainWithCancellationFence } from './crypto/library-shutdown.js';
-import { TestFileCredentialAnchorStore } from './crypto/test-credential-anchor.js';
+import { fixtureAppLockAnchor } from './crypto/test-credential-anchor.js';
 import { RecoveryExportReceipt } from './crypto/recovery-export-receipt.js';
 import { pickSafeStorage } from './crypto/safe-storage-runtime.js';
 import { createIntegrityAvailabilityNotifications, createOriginalRecoveryNotification } from './db/original-availability.js';
@@ -726,9 +726,7 @@ function buildAppLockController(): ReturnType<typeof createAppLockRuntime> {
     dataDir: libraryDataDir(),
     library: libraryLock.forAppLock(registryRuntime.resolveActive().id),
     safeStorage: pickSafeStorage(),
-    ...(harnessEnv('OVERLOOK_APP_LOCK_TEST_ANCHOR') === '1'
-      ? { anchorStore: new TestFileCredentialAnchorStore(path.join(app.getPath('userData'), 'app-lock-test-anchor.json')) }
-      : {}),
+    ...fixtureAppLockAnchor(harnessEnv, app.getPath('userData'), libraryDataDir()),
     openAuthorized: masterSlot.open,
     closeAuthorized: () => closeLibrary('lock'),
     failClosed: relaunchLocked,

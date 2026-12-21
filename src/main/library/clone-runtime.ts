@@ -1,9 +1,13 @@
-import type { CloneFailure, CloneStatus } from '../../shared/library/clone.js';
+import type { CloneFailure, CloneRequirements, CloneStatus } from '../../shared/library/clone.js';
 import { CustodyResolutionError } from '../backup/custody-handle.js';
 import { CloneCatalogError } from './clone-catalog.js';
 import { CloneTransferError, type CloneEngine, type CloneSource } from './clone-engine.js';
 import type { CloneJournal, CloneJournalStore } from './clone-journal.js';
 import { CloneOriginalError } from './clone-originals.js';
+import { CloneEnrollmentError, type CloneCredentials } from './clone-enrollment.js';
+import { CloneProtectedError } from './clone-protected.js';
+
+export type CloneOwnerGrant = () => boolean;
 
 export class CloneSourceCustodyError extends Error {
   override readonly name = 'CloneSourceCustodyError';
@@ -13,9 +17,11 @@ interface CloneRuntimeOptions {
   readonly engine: CloneEngine;
   readonly journals: CloneJournalStore;
   readonly authorize: () => void;
-  readonly withSource: <T>(id: string, use: (source: CloneSource) => Promise<T>) => Promise<T>;
+  readonly cleanupCatalogReads: () => Promise<void>;
+  readonly requirement: (id: string) => Promise<Omit<Extract<CloneRequirements, { ok: true }>, 'ok'>>;
+  readonly authorizeSource: (id: string, password: string) => Promise<CloneOwnerGrant | undefined>;
+  readonly withSource: <T>(id: string, use: (source: CloneSource) => Promise<T>, grant?: CloneOwnerGrant) => Promise<T>;
   readonly setBusy: (busy: boolean) => void;
-  readonly enabled: boolean;
 }
 
 function failure(reason: CloneFailure): { readonly ok: false; readonly reason: CloneFailure } {
@@ -25,10 +31,12 @@ function failure(reason: CloneFailure): { readonly ok: false; readonly reason: C
 function refusal(error: unknown, signal?: AbortSignal): ReturnType<typeof failure> {
   if (signal?.aborted === true) return failure('cancelled');
   if (error instanceof CloneTransferError) return failure(error.reason);
+  if (error instanceof CloneEnrollmentError) return failure('destination-custody');
   if (
     error instanceof CloneCatalogError ||
     error instanceof CloneSourceCustodyError ||
     error instanceof CloneOriginalError ||
+    error instanceof CloneProtectedError ||
     error instanceof CustodyResolutionError
   ) {
     return failure('source-custody');
@@ -43,7 +51,6 @@ export class CloneRuntime {
   constructor(private readonly options: CloneRuntimeOptions) {}
 
   async status(): Promise<CloneStatus> {
-    if (!this.options.enabled) return { enabled: false, pending: [], unreadable: 0, progress: null };
     this.options.authorize();
     const { entries, unreadable } = await this.options.journals.list();
     return {
@@ -55,7 +62,7 @@ export class CloneRuntime {
   }
 
   async recoverCommitted(): Promise<void> {
-    if (!this.options.enabled) return;
+    await this.options.cleanupCatalogReads();
     const { entries } = await this.options.journals.list();
     for (const entry of entries) {
       try {
@@ -67,7 +74,6 @@ export class CloneRuntime {
   }
 
   async probe(id: string, root: string) {
-    if (!this.options.enabled) return failure('disabled');
     if (this.active !== undefined) return failure('busy');
     try {
       this.options.authorize();
@@ -78,25 +84,43 @@ export class CloneRuntime {
     }
   }
 
-  start(id: string, root: string, name: string) {
+  async requirements(id: string): Promise<CloneRequirements> {
+    try {
+      this.options.authorize();
+      return { ok: true, ...(await this.options.requirement(id)) };
+    } catch (error) {
+      return refusal(error);
+    }
+  }
+
+  async start(id: string, root: string, name: string, credentials: CloneCredentials = { albums: [] }) {
+    const grant = await this.authenticate(id, credentials);
+    if (grant !== undefined && 'ok' in grant) return grant;
     return this.run(id, async (signal) => {
       const { entries } = await this.options.journals.list();
       if (entries.some((entry) => entry.sourceId === id)) return failure('conflict');
-      const entry = await this.options.withSource(id, (source) => this.options.engine.start(source, root, name, signal, this.track(id)));
+      const entry = await this.options.withSource(
+        id,
+        (source) => this.options.engine.start(source, root, name, signal, this.track(id), credentials),
+        grant,
+      );
       return { ok: true as const, id: entry.id };
     });
   }
 
-  async resume(id: string) {
-    if (!this.options.enabled) return failure('disabled');
+  async resume(id: string, credentials: CloneCredentials = { albums: [] }) {
     try {
       this.options.authorize();
       const journal = await this.options.journals.load(id);
       if (journal === null) return failure('conflict');
+      const grant = await this.authenticate(journal.sourceId, credentials);
+      if (grant !== undefined && 'ok' in grant) return grant;
       return await this.run(journal.sourceId, async (signal) => {
         try {
-          const entry = await this.options.withSource(journal.sourceId, (source) =>
-            this.options.engine.resume(journal, source, signal, this.track(journal.sourceId)),
+          const entry = await this.options.withSource(
+            journal.sourceId,
+            (source) => this.options.engine.resume(journal, source, signal, this.track(journal.sourceId), credentials),
+            grant,
           );
           return { ok: true as const, id: entry.id };
         } catch (error) {
@@ -110,7 +134,6 @@ export class CloneRuntime {
   }
 
   async discard(id: string) {
-    if (!this.options.enabled) return failure('disabled');
     try {
       this.options.authorize();
       const journal = await this.options.journals.load(id);
@@ -119,6 +142,19 @@ export class CloneRuntime {
         await this.options.engine.discard(journal);
         return { ok: true as const };
       });
+    } catch (error) {
+      return refusal(error);
+    }
+  }
+
+  private async authenticate(id: string, credentials: CloneCredentials): Promise<CloneOwnerGrant | ReturnType<typeof failure> | undefined> {
+    if (this.active !== undefined) return failure('busy');
+    try {
+      this.options.authorize();
+      if (credentials.appLock === undefined) return undefined;
+      // Authorization can legitimately lock the app on a failed attempt.
+      // Do it before installing a clone operation that teardown would await.
+      return (await this.options.authorizeSource(id, credentials.appLock.sourcePassword)) ?? failure('source-authorization');
     } catch (error) {
       return refusal(error);
     }
@@ -148,7 +184,6 @@ export class CloneRuntime {
   }
 
   private async run<T>(id: string, work: (signal: AbortSignal) => Promise<T>): Promise<T | ReturnType<typeof failure>> {
-    if (!this.options.enabled) return failure('disabled');
     if (this.active !== undefined) return failure('busy');
     try {
       this.options.authorize();

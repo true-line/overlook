@@ -1,12 +1,16 @@
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { readFile, readdir, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdir, readFile, readdir, rename, rmdir, writeFile } from 'node:fs/promises';
+import { basename, join } from 'node:path';
 import { buffer } from 'node:stream/consumers';
 import { test, type TestContext } from 'node:test';
 
 import { BlobStore } from '../../src/main/blobs/blob-store.js';
 import { KeyStore } from '../../src/main/crypto/keystore.js';
+import { AppLockCredentialStore } from '../../src/main/crypto/app-lock-credentials.js';
+import { TestFileCredentialAnchorStore } from '../../src/main/crypto/test-credential-anchor.js';
+import { readRecoveryKeyFile } from '../../src/main/crypto/recovery-key-facade.js';
+import { openRecoveryKey } from '../../src/main/crypto/recovery.js';
 import { CloneEngine, CloneTransferError } from '../../src/main/library/clone-engine.js';
 import { CLONE_PENDING_MARKER, CloneJournalStore, clonePackagePath } from '../../src/main/library/clone-journal.js';
 import { readLibraryDocumentIdentity } from '../../src/main/library/library-document-router.js';
@@ -141,4 +145,108 @@ test('a corrupt staged catalog remains pending and never becomes registered', as
   assert.equal(readLibraryDocumentIdentity(clonePackagePath(journal)), null);
   await w.makeEngine().discard(journal);
   assert.deepEqual(await readdir(w.destinationParent), []);
+});
+
+test('a disconnected destination remains pending until the same package returns', async (t) => {
+  const w = await setup(t);
+  await w.photo('local', 'source original');
+  const fault = w.makeEngine({
+    checkpoint: (phase) => {
+      if (phase === 'verified') throw new Error('simulated interruption');
+    },
+  });
+  await assert.rejects(fault.start(w.source, w.destinationParent, 'Removable copy'), /simulated interruption/u);
+  const {
+    entries: [journal],
+  } = await w.journals.list();
+  assert.ok(journal);
+  const detached = join(w.root, 'detached-volume');
+  await rename(w.destinationParent, detached);
+  await assert.rejects(w.makeEngine().resume(journal, w.source), { code: 'ENOENT' });
+  assert.deepEqual(w.registry.list(), [w.sourceEntry]);
+  assert.deepEqual(await w.journals.load(journal.id), journal);
+  await rename(detached, w.destinationParent);
+  const clone = await w.makeEngine().resume(journal, w.source);
+  assert.equal(clone.id, journal.id);
+  assert.deepEqual(w.registry.list(), [w.sourceEntry, clone]);
+});
+
+test('registration failure leaves the verified package hidden until registry writes recover', async (t) => {
+  const w = await setup(t);
+  const tempPath = join(w.root, 'libraries.json.tmp');
+  await mkdir(tempPath);
+  await assert.rejects(w.makeEngine().start(w.source, w.destinationParent, 'Pending registration'), /EISDIR|EPERM|EACCES/u);
+  const {
+    entries: [journal],
+  } = await w.journals.list();
+  assert.ok(journal);
+  assert.equal(readLibraryDocumentIdentity(clonePackagePath(journal)), null);
+  assert.deepEqual(w.registry.list(), [w.sourceEntry]);
+  const restarted = new LibraryRegistryRuntime({ userDataDir: () => w.root }).getRegistry();
+  assert.deepEqual(restarted.list(), [w.sourceEntry]);
+  await rmdir(tempPath);
+  const clone = await w.makeEngine({ registry: restarted }).resume(journal, w.source);
+  assert.deepEqual(restarted.list(), [w.sourceEntry, clone]);
+});
+
+test('hardened enrollment precedes staging and a sensitive resume uses a fresh identity', async (t) => {
+  const w = await setup(t);
+  await w.photo('photo', 'locked fixture original');
+  const anchorStore = (directory: string) => new TestFileCredentialAnchorStore(join(w.root, `${basename(directory)}.anchor`));
+  const sourceLock = new AppLockCredentialStore({ dataDir: w.dataDir, safeStorage, anchorStore: anchorStore(w.dataDir) });
+  const sourcePassword = 'Fixture source app password 16!';
+  const masterKey = w.keys.masterKeyBytes();
+  try {
+    await sourceLock.configure({ libraryId: w.libraryId, password: sourcePassword, masterKey }, 'hardened');
+  } finally {
+    masterKey.fill(0);
+  }
+  const before = await readFile(join(w.dataDir, 'master.key'));
+  const source = { ...w.source, lockPolicy: 'hardened' as const, ownerAuthorized: () => true };
+  const appLock = {
+    sourcePassword,
+    destinationPassword: 'Fixture destination app password 29!',
+    recoveryPassword: 'Fixture recovery passphrase 37!',
+    recoveryPath: join(w.root, 'interrupted.key'),
+  };
+  const interrupted = w.makeEngine({
+    anchorStore,
+    checkpoint: (phase) => {
+      if (phase === 'published') throw new Error('simulated interruption');
+    },
+  });
+  await assert.rejects(
+    interrupted.start(source, w.destinationParent, 'Locked clone', undefined, undefined, { albums: [], appLock }),
+    /simulated interruption/u,
+  );
+  const {
+    entries: [journal],
+  } = await w.journals.list();
+  assert.ok(journal);
+  const pending = clonePackagePath(journal);
+  assert.equal(readLibraryDocumentIdentity(pending), null);
+  assert.deepEqual(w.registry.list(), [w.sourceEntry]);
+  assert.equal((await readFile(join(pending, 'master.key'))).subarray(0, 4).toString(), 'OVLK');
+  const pendingMaster = openRecoveryKey(await readRecoveryKeyFile(appLock.recoveryPath), appLock.recoveryPassword);
+  const destinationLock = new AppLockCredentialStore({ dataDir: pending, safeStorage, anchorStore: anchorStore(pending) });
+  const pendingUnlock = await destinationLock.unlock(appLock.destinationPassword);
+  assert.ok(pendingUnlock.ok);
+  assert.deepEqual(pendingUnlock.masterKey, pendingMaster);
+  pendingUnlock.masterKey.fill(0);
+  pendingMaster.fill(0);
+
+  const resumed = await w.makeEngine({ anchorStore }).resume(journal, source, undefined, undefined, {
+    albums: [],
+    appLock: { ...appLock, recoveryPath: join(w.root, 'committed.key') },
+  });
+  assert.notEqual(resumed.id, journal.id);
+  assert.equal(existsSync(pending), false);
+  assert.equal(anchorStore(pending).read(), null);
+  assert.equal(existsSync(appLock.recoveryPath), true);
+  assert.equal(
+    new AppLockCredentialStore({ dataDir: resumed.path, safeStorage, anchorStore: anchorStore(resumed.path) }).anchorPolicy(),
+    'hardened',
+  );
+  assert.deepEqual(await readFile(join(w.dataDir, 'master.key')), before);
+  assert.deepEqual(w.registry.list(), [w.sourceEntry, resumed]);
 });

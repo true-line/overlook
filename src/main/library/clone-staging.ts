@@ -5,32 +5,41 @@ import path from 'node:path';
 import type Database from 'better-sqlite3-multiple-ciphers';
 
 import { BlobStore } from '../blobs/blob-store.js';
+import { ProtectedBlobStore } from '../blobs/protected-blob-store.js';
 import type { StorageProvider } from '../backup/provider.js';
-import { hasAppLockDiskEvidence } from '../crypto/app-lock-credentials.js';
+import { AppLockCredentialStore, hasAppLockDiskEvidence, type AnchorPolicy } from '../crypto/app-lock-credentials.js';
 import { KeyStore, type SafeStorageLike } from '../crypto/keystore.js';
 import { openLibraryDatabase, openLibraryDatabaseReadOnly, verifyLibraryDatabaseReadOnly } from '../db/database.js';
 import { SidecarRepository, type SidecarRecord } from '../db/sidecar-repository.js';
 import { recoverLibrarySettings, type LibrarySettings } from '../../shared/settings/settings.js';
 import { ulid } from '../import/ulid.js';
 import { sidecarOwnerOf } from '../../shared/library/sidecar-files.js';
-import { CloneCatalogError, assertOrdinaryCloneCatalog, cloneOriginals, stageCloneCatalog } from './clone-catalog.js';
+import { CloneCatalogError, assertCloneCatalog, cloneOriginals, stageCloneCatalog } from './clone-catalog.js';
 import { CloneOriginalError, stageCloneOriginals, type CloneOriginalStage, type CloneOriginalSource } from './clone-originals.js';
 import { readStoredLibraryId } from './library-id.js';
+import { stageProtectedClone, verifyProtectedClone } from './clone-protected.js';
+import { type CloneAnchorStore, type CloneCredentials } from './clone-enrollment.js';
+import type { CloneAlbumCredentials } from '../../shared/library/clone.js';
 
 export const CLONE_STAGED_CATALOG = 'clone-catalog.db';
 
 export interface OrdinaryCloneStagingOptions {
   readonly source: {
     readonly dataDir: string;
+    readonly catalogPath?: string;
     readonly db: Database.Database;
     readonly blobs: CloneOriginalSource['blobs'] & Pick<BlobStore, 'getSidecarStream'>;
     readonly resolveKey: CloneOriginalSource['resolveKey'];
     readonly provider: (providerId: string) => StorageProvider | undefined;
+    readonly lockPolicy?: AnchorPolicy | undefined;
+    readonly ownerAuthorized?: (() => boolean) | undefined;
   };
   readonly destinationParent: string;
   readonly safeStorage: SafeStorageLike;
   readonly signal?: AbortSignal | undefined;
   readonly progress?: ((copied: number, total: number) => void) | undefined;
+  readonly protectedAccess?: readonly CloneAlbumCredentials[] | undefined;
+  readonly enroll?: ((directory: string, libraryId: string, master: Buffer) => Promise<void>) | undefined;
   /** Exclusively reserved and journal-owned by the clone engine. */
   readonly reservation?: { readonly libraryId: string; readonly directory: string };
 }
@@ -65,13 +74,14 @@ async function stageCloneSidecars(
   }
 }
 
-/** A main-process staging primitive for ordinary custody only. The caller
- * supplies the already-authorized source. This deliberately does not write an
- * identity file, create an OS master backup, or register the staged catalog. */
-export async function assertOrdinaryCloneSource(source: OrdinaryCloneStagingOptions['source'], destinationParent: string): Promise<string> {
+export async function assertCloneSource(
+  source: OrdinaryCloneStagingOptions['source'],
+  destinationParent: string,
+  protectedAllowed = false,
+): Promise<string> {
   const sourceDir = await realpath(source.dataDir);
   const parent = await realpath(destinationParent);
-  if ((await realpath(source.db.name)) !== (await realpath(path.join(sourceDir, 'library.db')))) {
+  if ((await realpath(source.catalogPath ?? source.db.name)) !== (await realpath(path.join(sourceDir, 'library.db')))) {
     throw new CloneCatalogError('The authorized source catalog does not match the source library.');
   }
   const fromSource = path.relative(sourceDir, parent);
@@ -79,10 +89,10 @@ export async function assertOrdinaryCloneSource(source: OrdinaryCloneStagingOpti
     throw new CloneCatalogError('The clone destination must be outside the source library.');
   }
   const sourceId = readStoredLibraryId(sourceDir);
-  if (sourceId === null || hasAppLockDiskEvidence(sourceDir)) {
-    throw new CloneCatalogError('This staging path requires an ordinary, unlocked source with a verified library identity.');
+  if (sourceId === null || hasAppLockDiskEvidence(sourceDir) !== (source.lockPolicy !== undefined)) {
+    throw new CloneCatalogError('Staging requires an authorized source with verified lock custody and library identity.');
   }
-  assertOrdinaryCloneCatalog(source.db);
+  assertCloneCatalog(source.db, protectedAllowed);
   return sourceId;
 }
 
@@ -105,7 +115,10 @@ export async function stageOrdinaryLibraryClone(
   const { source, signal, reservation } = options;
   signal?.throwIfAborted();
   const parent = await realpath(options.destinationParent);
-  const sourceId = await assertOrdinaryCloneSource(source, parent);
+  const sourceId = await assertCloneSource(source, parent, options.protectedAccess !== undefined);
+  if ((source.lockPolicy !== undefined) !== (options.enroll !== undefined)) {
+    throw new CloneCatalogError('The destination must preserve the source lock.');
+  }
 
   const libraryId = reservation?.libraryId ?? ulid();
   const stagingDir = reservation?.directory ?? (await mkdtemp(path.join(parent, '.overlook-clone-')));
@@ -116,18 +129,46 @@ export async function stageOrdinaryLibraryClone(
     const settings = readCloneSettings(source.dataDir);
     const keys = KeyStore.open({ dataDir: stagingDir, safeStorage: options.safeStorage, recordMasterBackup: false });
     try {
+      if (options.enroll !== undefined) {
+        const master = keys.masterKeyBytes();
+        try {
+          await options.enroll(stagingDir, libraryId, master);
+        } finally {
+          master.fill(0);
+        }
+      }
+      signal?.throwIfAborted();
       const writeKey = keys.currentKey();
       const key = keys.exportWrappedKeys().find((item) => item.id === writeKey.id);
       if (key === undefined) throw new CloneCatalogError('Fresh clone key custody is incomplete.');
       const catalog = { path: catalogPath, dbKey: writeKey.key };
       const db = openLibraryDatabase(catalog);
       try {
-        const { originals, sidecars } = stageCloneCatalog(source.db, db, key);
+        const { originals, sidecars, protectedAlbums } = stageCloneCatalog(
+          source.db,
+          db,
+          key,
+          options.protectedAccess === undefined ? undefined : sourceId,
+        );
         const blobs = new BlobStore({ dataDir: stagingDir });
         await blobs.init();
         const clone = { blobs, writeKey, resolveKey: keys.resolver() };
         await stageCloneOriginals(originals, { ...source, libraryId: sourceId }, clone, signal, options.progress);
         await stageCloneSidecars(sidecars, source, clone, signal);
+        if (options.protectedAccess !== undefined) {
+          const masterKey = keys.masterKeyBytes();
+          try {
+            await stageProtectedClone(
+              { db: source.db, libraryId: sourceId, blobs: new ProtectedBlobStore(source.dataDir) },
+              { db, libraryId, blobs: new ProtectedBlobStore(stagingDir), masterKey },
+              protectedAlbums,
+              options.protectedAccess,
+              signal,
+            );
+          } finally {
+            masterKey.fill(0);
+          }
+        }
         signal?.throwIfAborted();
         db.pragma('wal_checkpoint(TRUNCATE)');
       } finally {
@@ -154,16 +195,32 @@ export async function verifyClonePackage(
   catalogName: string,
   safeStorage: SafeStorageLike,
   signal?: AbortSignal,
+  protection?: { libraryId: string; policy: AnchorPolicy | undefined; credentials: CloneCredentials; anchorStore: CloneAnchorStore },
 ): Promise<number> {
-  if (hasAppLockDiskEvidence(directory)) throw new CloneCatalogError('Staged clone custody changed.');
-  const keys = KeyStore.open({ dataDir: directory, safeStorage, readonly: true, recordMasterBackup: false });
+  const locked = protection?.credentials.appLock;
+  if (hasAppLockDiskEvidence(directory) !== (locked !== undefined)) throw new CloneCatalogError('Staged clone custody changed.');
+  const keyOptions = { dataDir: directory, safeStorage, readonly: true, recordMasterBackup: false };
+  let keys: KeyStore;
+  if (locked !== undefined && protection !== undefined) {
+    const lock = new AppLockCredentialStore({ dataDir: directory, safeStorage, anchorStore: protection.anchorStore(directory) });
+    if (lock.anchorPolicy() !== protection.policy) throw new CloneCatalogError('The clone protection policy could not be verified.');
+    const result = await lock.unlock(locked.destinationPassword);
+    if (!result.ok) throw new CloneCatalogError('The destination credentials did not open the clone.');
+    try {
+      keys = KeyStore.openWithMaster(keyOptions, result.masterKey);
+    } finally {
+      result.masterKey.fill(0);
+    }
+  } else {
+    keys = KeyStore.open(keyOptions);
+  }
   try {
     const resolveKey = keys.resolver();
     const dbKey = resolveKey(1);
     if (dbKey === undefined) throw new CloneCatalogError('The staged catalog key is missing.');
     const db = openLibraryDatabaseReadOnly({ path: path.join(directory, catalogName), dbKey });
     try {
-      assertOrdinaryCloneCatalog(db);
+      assertCloneCatalog(db, protection !== undefined);
       const blobs = new BlobStore({ dataDir: directory });
       const originals = cloneOriginals(db);
       const verified = new Set<string>();
@@ -180,6 +237,13 @@ export async function verifyClonePackage(
         if (!(await blobs.verifySidecar(sidecarOwnerOf(sidecar), sidecar.contentHash, resolveKey))) {
           throw new CloneOriginalError('A staged companion failed verification.');
         }
+      }
+      if (protection !== undefined) {
+        await verifyProtectedClone(
+          { db, libraryId: protection.libraryId, blobs: new ProtectedBlobStore(directory) },
+          protection.credentials.albums,
+          signal,
+        );
       }
       return originals.length;
     } finally {
