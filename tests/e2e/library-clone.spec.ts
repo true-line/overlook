@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { readFile, readdir } from 'node:fs/promises';
-import { join } from 'node:path';
+import { readFile, readdir, realpath } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import type { Page } from '@playwright/test';
 
 import type { OverlookApi } from '../../src/shared/ipc/api.js';
@@ -80,10 +80,11 @@ test('ACCEPTANCE: the library switcher clones an active library and opens the in
   await expect(page.getByText('Created Independent copy.')).toBeVisible();
 
   const clone = (await listLibraries(page)).libraries.find((library) => library.name === 'Independent copy');
-  expect(clone?.id).not.toBe(source?.id);
-  expect(clone?.open).toBe(false);
-  expect(clone?.path).toContain(destination);
-  const cloneRemote = join(launched.userData, 'mock-remote', clone?.id ?? '');
+  if (clone === undefined) throw new Error('Cannot locate the independent fixture clone');
+  expect(clone.id).not.toBe(source?.id);
+  expect(clone.open).toBe(false);
+  expect(dirname(clone.path)).toBe(await realpath(destination));
+  const cloneRemote = join(launched.userData, 'mock-remote', clone.id);
   expect(existsSync(cloneRemote)).toBe(false);
   await expectRendererReload(launched, () => page.getByRole('button', { name: 'Open clone' }).click());
   await expect(page.getByTestId('library-trigger')).toContainText('Independent copy');
