@@ -1,5 +1,11 @@
 # photos
 
+## 0.82.1
+
+### Patch Changes
+
+- 9f49ef9: Preserve disclosure classifications and collection/photo overrides through encrypted backup, restore, and cloud sync. Recover older backups conservatively when their source policy is unknown.
+
 ## 0.82.0
 
 ### Minor Changes
