@@ -45,7 +45,9 @@ the OS credential store, restart it, and recover it through the lock screen.
 The images cover APFS on macOS and NTFS, exFAT, and FAT32 on Windows. They detach
 the image after a crash, refuse registration while it is absent, and resume
 after remount. The Windows FAT-family fixtures also check that two concurrent
-publications preserve exactly one complete ciphertext. FAT32 limits each file
+publications preserve exactly one complete ciphertext and that a protected
+original, both preview derivatives, and its imported XMP companion survive
+cloning and open under the destination’s independent custody. FAT32 limits each file
 to 4 GiB minus one byte, including its encryption envelope. Confirm the dialog
 refuses an oversized file before copying when the size is known. Physical USB
 disconnects and device-specific biometric enrollment need a separate check on

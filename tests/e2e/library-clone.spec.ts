@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { chmod, mkdir, readFile, readdir, realpath, stat, writeFile } from 'node:fs/promises';
+import { chmod, copyFile, mkdir, readFile, readdir, realpath, stat, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import type { Page } from '@playwright/test';
@@ -306,6 +306,35 @@ if (process.platform !== 'win32' && process.getuid?.() !== 0) {
   });
 }
 
+const companionPhoto = 'clone-protected-companion.jpg';
+const ALL_PROTECTED_KINDS = ['mid', 'original', 'sidecar', 'thumb'];
+
+async function createCompanionSource(): Promise<string> {
+  const directory = mkE2eTmpDir('overlook-e2e-clone-companion-');
+  await copyFile(join(import.meta.dirname, '../fixtures/exif/exif-full.jpg'), join(directory, companionPhoto));
+  await writeFile(
+    join(directory, 'clone-protected-companion.xmp'),
+    '<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:dc="http://purl.org/dc/elements/1.1/"><rdf:Description><dc:subject><rdf:Bag><rdf:li>Clone companion fixture</rdf:li></rdf:Bag></dc:subject></rdf:Description></rdf:RDF></x:xmpmeta>',
+  );
+  return directory;
+}
+
+async function importCompanionFixture(page: Page): Promise<void> {
+  await page.getByRole('button', { name: 'Import', exact: true }).click();
+  await expect(page.getByText(/JPG · 1 sidecar$/u)).toBeVisible();
+  await page.getByRole('button', { name: 'Import 1 photo', exact: true }).click();
+  await expect(page.getByText('All 1 photo imported and encrypted.')).toBeVisible({ timeout: 30_000 });
+  await page.getByRole('button', { name: 'Show in library' }).click();
+}
+
+async function protectedKinds(libraryPath: string): Promise<string[]> {
+  const files = await readdir(join(libraryPath, 'protected-blobs'), { recursive: true, withFileTypes: true });
+  return files
+    .filter((entry) => entry.isFile())
+    .map((entry) => entry.name.split('.')[1] ?? '')
+    .sort();
+}
+
 function testLockedClone(native: boolean): void {
   const storage = native ? 'native credential storage' : 'fixture credential storage';
   test(`ACCEPTANCE: a locked source and its protected album get independent destination custody with ${storage} (#687)`, async ({
@@ -315,6 +344,8 @@ function testLockedClone(native: boolean): void {
     const mounted = native && diskMount !== undefined;
     const destination = mounted ? join(diskMount, 'locked-clone') : mkE2eTmpDir('overlook-e2e-clone-locked-dest-');
     if (mounted) await mkdir(destination);
+    const withCompanion = mounted && process.platform === 'win32' && (diskFormat === 'FAT32' || diskFormat === 'exFAT');
+    const companionSource = withCompanion ? await createCompanionSource() : undefined;
     const recoveryFile = join(mkE2eTmpDir('overlook-e2e-clone-recovery-'), 'destination.key');
     const recoveryPassword = 'Fixture independent recovery key 93!';
     const env = {
@@ -323,10 +354,11 @@ function testLockedClone(native: boolean): void {
       OVERLOOK_PICK_LIBRARY_CLONE_DIR: destination,
       OVERLOOK_PICK_CLONE_RECOVERY_KEY: recoveryFile,
       OVERLOOK_KEY_IMPORT_SOURCE: recoveryFile,
+      ...(companionSource === undefined ? {} : { OVERLOOK_IMPORT_SOURCE: companionSource }),
     };
     let launched = await launchOverlook({
       prefix: 'overlook-e2e-clone-locked-',
-      env: { ...env, OVERLOOK_SEED: '3' },
+      env: { ...env, OVERLOOK_SEED: withCompanion ? '2' : '3' },
     });
     let { page } = launched;
     if (native) expect(await launched.app.evaluate(({ safeStorage }) => safeStorage.isEncryptionAvailable())).toBe(true);
@@ -345,28 +377,33 @@ function testLockedClone(native: boolean): void {
     const destinationPassword = 'Fixture destination app password 92!';
     const albumPassword = 'Fixture original album password 41!';
     const nextAlbumPassword = 'Fixture destination album password 76!';
-    const fixture = await page.evaluate(async (password) => {
-      const api = (globalThis as unknown as { overlook: OverlookApi }).overlook;
-      const { album } = await api.albums.create({ name: 'Sealed fixture album' });
-      const { photos } = await api.library.page({ source: 'all', limit: 10 });
-      const [photo] = photos;
-      if (photos.length !== 3 || photo === undefined) throw new Error('Expected three seeded originals');
-      const { added } = await api.albums.addPhotos({ albumId: album.id, photoIds: [photo.id] });
-      if (added !== 1) throw new Error('Could not add the selected original to the protected album');
-      const result = await api.protectedAlbums.protect({ albumId: album.id, password });
-      if (!result.ok || result.albumId === null) throw new Error('Cannot provision the fixture album');
-      const authorized = await api.protectedAlbums.unlock({ albumId: result.albumId, password });
-      if (!authorized.ok) throw new Error('Cannot verify the protected source membership');
-      const { photos: sealed } = await api.protectedAlbums.page({ albumId: result.albumId, limit: 10 });
-      await api.protectedAlbums.relock({ albumId: result.albumId });
-      return { albumId: result.albumId, expected: photo.id, sealed: sealed.map(({ id }) => id) };
-    }, albumPassword);
+    if (withCompanion) await importCompanionFixture(page);
+    const fixture = await page.evaluate(
+      async ({ password, fileName }) => {
+        const api = (globalThis as unknown as { overlook: OverlookApi }).overlook;
+        const { album } = await api.albums.create({ name: 'Sealed fixture album' });
+        const { photos } = await api.library.page({ source: 'all', limit: 10 });
+        const photo = fileName === null ? photos[0] : photos.find((entry) => entry.fileName === fileName);
+        if (photos.length !== 3 || photo === undefined) throw new Error('Expected the fixture original among three photos');
+        const { added } = await api.albums.addPhotos({ albumId: album.id, photoIds: [photo.id] });
+        if (added !== 1) throw new Error('Could not add the selected original to the protected album');
+        const result = await api.protectedAlbums.protect({ albumId: album.id, password });
+        if (!result.ok || result.albumId === null) throw new Error('Cannot provision the fixture album');
+        const authorized = await api.protectedAlbums.unlock({ albumId: result.albumId, password });
+        if (!authorized.ok) throw new Error('Cannot verify the protected source membership');
+        const { photos: sealed } = await api.protectedAlbums.page({ albumId: result.albumId, limit: 10 });
+        await api.protectedAlbums.relock({ albumId: result.albumId });
+        return { albumId: result.albumId, expected: photo.id, sealed: sealed.map(({ id }) => id) };
+      },
+      { password: albumPassword, fileName: withCompanion ? companionPhoto : null },
+    );
     expect(fixture.sealed).toEqual([fixture.expected]);
     const protectedId = fixture.albumId;
     const {
       libraries: [source],
     } = await listLibraries(page);
     if (source === undefined) throw new Error('Cannot resolve the fixture source');
+    if (withCompanion) expect(await protectedKinds(source.path)).toEqual(ALL_PROTECTED_KINDS);
     const sourceRemote = join(launched.userData, 'mock-remote', source.id);
     const sourceProtectedRemote = await backUpProtected(page, join(sourceRemote, 'protected'));
     expect(sourceProtectedRemote.length).toBeGreaterThan(0);
@@ -403,6 +440,7 @@ function testLockedClone(native: boolean): void {
     const clone = (await listLibraries(page)).libraries.find(({ name }) => name === 'Copy of My Library');
     if (clone === undefined) throw new Error('Cannot resolve the fixture clone');
     if (mounted) expect((await stat(clone.path)).dev).not.toBe((await stat(source.path)).dev);
+    if (withCompanion) expect(await protectedKinds(clone.path)).toEqual(ALL_PROTECTED_KINDS);
     expect(existsSync(recoveryFile)).toBe(true);
     expect(await readFile(join(source.path, 'master.key'))).toEqual(originalLock);
     if (native) {

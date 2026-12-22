@@ -29,6 +29,9 @@ bind to the issuing renderer, canonical filesystem containment, and one
 multi-library batch with active-operation leases, idle renewal, and explicit
 revocation. The create-library save picker and its contract are unchanged.
 
+**Windows cloning extension ([#687](https://github.com/true-line/overlook/issues/687)).**
+The preflight and publication rules in §5 apply to independent clones on Windows.
+
 Section map for [#483](https://github.com/qwts/photos/issues/483): §1–§2 govern
 the relocation service and its journal, §3–§4 the staging identity rule and the
 copy/verify/commit protocol, §5 preflight and refusals, §6 external-volume
@@ -171,6 +174,18 @@ always copy.
   or overwrite a non-empty directory or any registered path — source
   readability, and filesystem support. Failures map to stable, user-showable
   reasons (ADR-0010's discipline).
+- Resolve the actual mounted filesystem for a Windows clone destination,
+  including mounted folders. NTFS and exFAT are supported. Windows FAT
+  destinations must fit each catalog and ciphertext file, including its
+  envelope, within the filesystem limit. FAT32 permits 4 GiB minus one byte
+  per file. Report a known oversize file or verification failure through a
+  user-readable refusal.
+- Flush ciphertext staging before publishing a blob. Where hard links are
+  unavailable on Windows, use a same-volume atomic move that refuses an
+  existing destination and refuses a cross-volume copy. Resolve an existing
+  name through normal envelope and ownership checks. Register a clone only
+  after the package and its independent custody have verified. A publication
+  failure leaves the source registered and any incomplete clone pending.
 - Network-mount destinations get ADR-0017 §5's unsupported-but-not-blocked
   treatment: strong warning plus the advisory-lock caveat. Anything stronger
   is a new decision (ADR amendment).

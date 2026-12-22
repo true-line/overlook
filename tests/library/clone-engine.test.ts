@@ -38,8 +38,8 @@ async function setup(t: TestContext) {
 test('FAT32 checks the complete envelope size before reserving a clone', async (t) => {
   const w = await setup(t);
   await w.photo('limit', 'file-size metadata fixture');
-  const fat = w.makeEngine({ windowsFormat: async () => 'FAT32', freeBytes: async () => 10_000_000_000 });
-  const exfat = w.makeEngine({ windowsFormat: async () => 'exFAT', freeBytes: async () => 10_000_000_000 });
+  const fat = w.makeEngine({ windowsFormat: () => Promise.resolve('FAT32'), freeBytes: () => Promise.resolve(10_000_000_000) });
+  const exfat = w.makeEngine({ windowsFormat: () => Promise.resolve('exFAT'), freeBytes: () => Promise.resolve(10_000_000_000) });
   // 31 header bytes and 1024 chunk prefixes fit exactly below 2^32 bytes.
   run(w.source.db, 'UPDATE photos SET bytes = ? WHERE id = ?', 4_294_941_664, 'limit');
   await fat.probe(w.source, w.destinationParent);
