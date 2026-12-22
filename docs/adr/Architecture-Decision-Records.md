@@ -45,6 +45,7 @@ decision gets a new ADR that links back to the one it replaces.
 | [ADR-0035](./ADR-0035-Same-Mac-Master-Key-Backup.md)                                         | Same-Mac Master-Key Backup           | Accepted |
 | [ADR-0036](./ADR-0036-Conflict-Safe-Cloud-Library-Sync.md)                                   | Conflict-Safe Cloud Library Sync     | Accepted |
 | [ADR-0037](./ADR-0037-Explicit-Held-Key-Custody-Migration.md)                                | Explicit Held-Key Custody Migration  | Accepted |
+| [ADR-0039](./ADR-0039-Transactional-Ciphertext-Publication.md)                               | Transactional Ciphertext Publication | Proposed |
 
 ## Template
 
