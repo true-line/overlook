@@ -7,6 +7,8 @@ export const cloneFailureSchema = z.enum([
   'cancelled',
   'conflict',
   'destination-changed',
+  'destination-file-too-large',
+  'destination-filesystem',
   'disabled',
   'failed',
   'insufficient-space',

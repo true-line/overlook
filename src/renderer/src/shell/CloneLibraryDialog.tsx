@@ -30,6 +30,14 @@ const messages = defineMessages({
   'source-custody': { id: 'libswitch.clone.custody', defaultMessage: 'This library’s content or custody cannot be transferred safely.' },
   'source-changed': { id: 'libswitch.clone.sourceChanged', defaultMessage: 'The original library is missing or has changed.' },
   'destination-changed': { id: 'libswitch.clone.destinationChanged', defaultMessage: 'Reconnect or choose the destination again.' },
+  'destination-file-too-large': {
+    id: 'libswitch.clone.destinationFileTooLarge',
+    defaultMessage: 'A file is too large for the destination’s filesystem. Choose a different destination.',
+  },
+  'destination-filesystem': {
+    id: 'libswitch.clone.destinationFilesystem',
+    defaultMessage: 'Overlook could not safely use this filesystem for cloning. Choose a different destination.',
+  },
   cancelled: { id: 'libswitch.clone.cancelled', defaultMessage: 'Cloning was cancelled.' },
   failed: {
     id: 'libswitch.clone.failed',

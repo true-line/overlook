@@ -1,12 +1,14 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { chmod, mkdir, readFile, readdir, realpath, stat } from 'node:fs/promises';
+import { chmod, mkdir, readFile, readdir, realpath, stat, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import type { Page } from '@playwright/test';
 
 import { OsCredentialAnchorStore } from '../../src/main/crypto/credential-anchor.js';
+import { publishStagedFile, syncFileData } from '../../src/main/filesystem/durability.js';
+import { windowsVolumeFormat } from '../../src/main/filesystem/windows-file-operations.js';
 import type { OverlookApi } from '../../src/shared/ipc/api.js';
 import { appExited, expect, expectRendererReload, test } from './support/app.js';
 import { mkE2eTmpDir } from './support/tmp-dir.js';
@@ -15,10 +17,11 @@ const fixtureEnvironment = { OVERLOOK_E2E_CLONE: '1', OVERLOOK_APP_LOCK_TEST_ANC
 const useNativeStores = process.env['OVERLOOK_CLONE_HOSTED_NATIVE'] === '1';
 const diskImage = process.env['OVERLOOK_CLONE_DISK_IMAGE'];
 const diskMount = process.env['OVERLOOK_CLONE_DISK_MOUNT'];
+const diskFormat = process.env['OVERLOOK_CLONE_DISK_FORMAT'];
 const run = promisify(execFile);
 
 if (
-  (useNativeStores || diskImage !== undefined || diskMount !== undefined) &&
+  (useNativeStores || diskImage !== undefined || diskMount !== undefined || diskFormat !== undefined) &&
   (process.env['GITHUB_ACTIONS'] !== 'true' || process.env['RUNNER_ENVIRONMENT'] !== 'github-hosted')
 ) {
   throw new Error('Native clone acceptance requires a disposable GitHub-hosted runner');
@@ -255,6 +258,31 @@ function testCrashRecovery(mounted: boolean): void {
 testCrashRecovery(false);
 if (diskImage !== undefined) testCrashRecovery(true);
 
+if (process.platform === 'win32' && diskMount !== undefined && (diskFormat === 'exFAT' || diskFormat === 'FAT32')) {
+  test('FAT atomic publication has exactly one winner and preserves the complete bytes', async () => {
+    expect((await windowsVolumeFormat(diskMount)).toUpperCase()).toBe(diskFormat.toUpperCase());
+    const folder = join(diskMount, 'atomic-publish');
+    await mkdir(folder);
+    const stages = [join(folder, 'first'), join(folder, 'second')];
+    const bytes = [Buffer.alloc(8192, 0x51), Buffer.alloc(32768, 0x73)];
+    await Promise.all(
+      stages.map(async (stage, index) => {
+        await writeFile(stage, bytes[index] ?? Buffer.alloc(0), { flag: 'wx' });
+        await syncFileData(stage);
+      }),
+    );
+    const final = join(folder, 'original');
+    const results = await Promise.allSettled(stages.map((stage) => publishStagedFile(stage, final)));
+    const winner = results.findIndex((result) => result.status === 'fulfilled');
+    const loser = results.findIndex((result) => result.status === 'rejected');
+    expect(winner).toBeGreaterThanOrEqual(0);
+    expect(loser).toBeGreaterThanOrEqual(0);
+    expect(results[loser]).toMatchObject({ reason: { code: 'EEXIST' } });
+    expect(await readFile(final)).toEqual(bytes[winner]);
+    expect(await readFile(stages[loser] ?? '')).toEqual(bytes[loser]);
+  });
+}
+
 if (process.platform !== 'win32' && process.getuid?.() !== 0) {
   test('ACCEPTANCE: a read-only destination directory cannot register a clone (#687)', async ({ launchOverlook }) => {
     const destination = mkE2eTmpDir('overlook-e2e-clone-readonly-');
@@ -284,7 +312,9 @@ function testLockedClone(native: boolean): void {
     launchOverlook,
   }) => {
     test.setTimeout(native ? 240_000 : 120_000);
-    const destination = mkE2eTmpDir('overlook-e2e-clone-locked-dest-');
+    const mounted = native && diskMount !== undefined;
+    const destination = mounted ? join(diskMount, 'locked-clone') : mkE2eTmpDir('overlook-e2e-clone-locked-dest-');
+    if (mounted) await mkdir(destination);
     const recoveryFile = join(mkE2eTmpDir('overlook-e2e-clone-recovery-'), 'destination.key');
     const recoveryPassword = 'Fixture independent recovery key 93!';
     const env = {
@@ -372,6 +402,7 @@ function testLockedClone(native: boolean): void {
     await expect(page.getByText('Created Copy of My Library.')).toBeVisible({ timeout: native ? 90_000 : 30_000 });
     const clone = (await listLibraries(page)).libraries.find(({ name }) => name === 'Copy of My Library');
     if (clone === undefined) throw new Error('Cannot resolve the fixture clone');
+    if (mounted) expect((await stat(clone.path)).dev).not.toBe((await stat(source.path)).dev);
     expect(existsSync(recoveryFile)).toBe(true);
     expect(await readFile(join(source.path, 'master.key'))).toEqual(originalLock);
     if (native) {

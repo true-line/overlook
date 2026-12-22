@@ -1,13 +1,13 @@
 import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { createReadStream, createWriteStream, existsSync } from 'node:fs';
-import { link, mkdir, readdir, rm, stat } from 'node:fs/promises';
+import { mkdir, readdir, rm, stat } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type { Readable } from 'node:stream';
 import { pipeline as composeStreams } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 
 import { createDecryptStream, createEncryptStream } from '../crypto/envelope.js';
-import { syncDirectoryEntry, syncFileData } from '../filesystem/durability.js';
+import { publishStagedFile, syncDirectoryEntry, syncFileData } from '../filesystem/durability.js';
 
 export type ProtectedBlobKind = 'original' | 'thumb' | 'mid' | `sidecar.${string}`;
 
@@ -195,7 +195,7 @@ export class ProtectedBlobStore {
       }
       await mkdir(dirname(finalPath), { recursive: true });
       try {
-        await link(stagePath, finalPath);
+        await publishStagedFile(stagePath, finalPath);
       } catch (error) {
         if (!isErrno(error, 'EEXIST')) throw error;
         const existing = await this.ciphertextInfo(input.albumId, input.blobRef, input.kind);
@@ -271,7 +271,7 @@ export class ProtectedBlobStore {
       }
       await mkdir(dirname(finalPath), { recursive: true });
       try {
-        await link(stagePath, finalPath);
+        await publishStagedFile(stagePath, finalPath);
       } catch (error) {
         if (!isErrno(error, 'EEXIST')) throw error;
         const existingHash = await this.streamPlaintextHash(finalPath, envelopeContext, albumKey);

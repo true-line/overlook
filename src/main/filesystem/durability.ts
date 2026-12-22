@@ -1,5 +1,7 @@
-import { open } from 'node:fs/promises';
+import { link, open } from 'node:fs/promises';
 import type { FileHandle } from 'node:fs/promises';
+
+import { moveWindowsFileExclusive } from './windows-file-operations.js';
 
 type SyncHandle = Pick<FileHandle, 'close' | 'sync'>;
 type OpenDirectory = (path: string) => Promise<SyncHandle>;
@@ -24,6 +26,25 @@ export async function syncFileData(path: string, openHandle: OpenWritableFile = 
     await handle.sync();
   } finally {
     await handle.close();
+  }
+}
+
+export function windowsHardLinksUnavailable(error: unknown): boolean {
+  return (
+    process.platform === 'win32' &&
+    error instanceof Error &&
+    ['EISDIR', 'ENOSYS', 'ENOTSUP', 'EINVAL'].includes((error as NodeJS.ErrnoException).code ?? '')
+  );
+}
+
+/** Publish a flushed staging file without replacing an existing destination.
+ * The stage may be consumed on a Windows filesystem without hard links. */
+export async function publishStagedFile(stage: string, destination: string): Promise<void> {
+  try {
+    await link(stage, destination);
+  } catch (error) {
+    if (!windowsHardLinksUnavailable(error)) throw error;
+    await moveWindowsFileExclusive(stage, destination);
   }
 }
 

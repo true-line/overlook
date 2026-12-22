@@ -375,6 +375,10 @@ jobs:
           $env:PLAYWRIGHT_HTML_OUTPUT_DIR = 'playwright-report-clone'
           $env:OVERLOOK_CLONE_HOSTED_NATIVE = '1'
           & ./scripts/run-windows-clone-acceptance.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & ./scripts/run-windows-clone-acceptance.ps1 -FileSystem exFAT
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & ./scripts/run-windows-clone-acceptance.ps1 -FileSystem FAT32
       - name: Upload Windows Playwright report
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

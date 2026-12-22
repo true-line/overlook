@@ -1,5 +1,6 @@
 import type { CloneFailure, CloneRequirements, CloneStatus } from '../../shared/library/clone.js';
 import { CustodyResolutionError } from '../backup/custody-handle.js';
+import { WindowsFileOperationError } from '../filesystem/windows-file-operations.js';
 import { CloneCatalogError } from './clone-catalog.js';
 import { CloneTransferError, type CloneEngine, type CloneSource } from './clone-engine.js';
 import type { CloneJournal, CloneJournalStore } from './clone-journal.js';
@@ -31,6 +32,9 @@ function failure(reason: CloneFailure): { readonly ok: false; readonly reason: C
 function refusal(error: unknown, signal?: AbortSignal): ReturnType<typeof failure> {
   if (signal?.aborted === true) return failure('cancelled');
   if (error instanceof CloneTransferError) return failure(error.reason);
+  if (error instanceof Error && (error as NodeJS.ErrnoException).code === 'EFBIG') return failure('destination-file-too-large');
+  if (error instanceof WindowsFileOperationError) return failure('destination-filesystem');
+  if (error instanceof Error && (error as NodeJS.ErrnoException).code === 'SQLITE_FULL') return failure('insufficient-space');
   if (error instanceof CloneEnrollmentError) return failure('destination-custody');
   if (
     error instanceof CloneCatalogError ||

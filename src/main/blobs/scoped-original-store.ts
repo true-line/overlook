@@ -1,11 +1,11 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { createReadStream, createWriteStream, existsSync } from 'node:fs';
-import { link, mkdir, opendir, rm } from 'node:fs/promises';
+import { mkdir, opendir, rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { Transform, type Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 
-import { syncDirectoryEntry, syncFileData } from '../filesystem/durability.js';
+import { publishStagedFile, syncDirectoryEntry, syncFileData } from '../filesystem/durability.js';
 import type { BlobStore } from './blob-store.js';
 import type { KeyResolver } from '../crypto/envelope.js';
 
@@ -104,7 +104,7 @@ export class ScopedOriginalStore {
         throw new ScopedOriginalError('scoped ciphertext failed verification');
       signal?.throwIfAborted();
       try {
-        await link(stage, destination);
+        await publishStagedFile(stage, destination);
       } catch (error) {
         if (!(error instanceof Error) || (error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
         const existing = await this.ciphertextInfo(ref);

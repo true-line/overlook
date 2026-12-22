@@ -225,10 +225,11 @@ export async function protectedCloneBytes(
   source: ProtectedCloneSource,
   access: readonly CloneAlbumCredentials[],
   signal?: AbortSignal,
-): Promise<number> {
+): Promise<{ total: number; largest: number }> {
   const albums = snapshotProtectedClone(source.db, source.libraryId);
   const credentials = matchingCredentials(albums, access);
-  let bytes = 0;
+  let total = 0;
+  let largest = 0;
   for (const album of albums) {
     const sourcePassword = credentials.get(album.record.albumId)?.sourcePassword;
     if (sourcePassword === undefined) throw new CloneProtectedError('Protected album authorization is missing.');
@@ -236,11 +237,15 @@ export async function protectedCloneBytes(
       for (const photo of album.photos) {
         signal?.throwIfAborted();
         authenticatedPhoto(source, photo, key);
-        for (const kind of photo.kinds) bytes += await source.blobs.ciphertextBytes(photo.record.albumId, photo.record.blobRef, kind);
+        for (const kind of photo.kinds) {
+          const bytes = await source.blobs.ciphertextBytes(photo.record.albumId, photo.record.blobRef, kind);
+          total += bytes;
+          largest = Math.max(largest, bytes);
+        }
       }
     });
   }
-  return bytes;
+  return { total, largest };
 }
 
 export async function verifyProtectedClone(

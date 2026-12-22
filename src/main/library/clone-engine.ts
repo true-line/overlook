@@ -4,8 +4,11 @@ import path from 'node:path';
 
 import type { SafeStorageLike } from '../crypto/keystore.js';
 import { ProtectedBlobStore } from '../blobs/protected-blob-store.js';
+import { CHUNK_SIZE } from '../crypto/envelope.js';
+import { ENVELOPE_CHUNK_PREFIX_BYTES, MAX_ENVELOPE_HEADER_BYTES } from '../crypto/envelope-header.js';
 import { queryGet } from '../db/sql.js';
 import { syncDirectoryEntry, syncFileData } from '../filesystem/durability.js';
+import { windowsVolumeFormat } from '../filesystem/windows-file-operations.js';
 import { ulid } from '../import/ulid.js';
 import { hasAppLockDiskEvidence } from '../crypto/app-lock-credentials.js';
 import { libraryDisplayNameSchema, type LibraryEntry } from '../../shared/library/registry.js';
@@ -40,13 +43,27 @@ interface CloneEngineOptions {
   readonly safeStorage: SafeStorageLike;
   readonly anchorStore?: CloneAnchorStore;
   readonly freeBytes?: (root: string) => Promise<number>;
+  readonly windowsFormat?: (root: string) => Promise<string>;
   readonly checkpoint?: (phase: 'reserved' | 'verified' | 'published' | 'registered') => void;
 }
 
 type CloneFailure =
-  'insufficient-space' | 'conflict' | 'source-changed' | 'destination-changed' | 'source-authorization' | 'destination-custody';
+  | 'insufficient-space'
+  | 'destination-file-too-large'
+  | 'destination-filesystem'
+  | 'conflict'
+  | 'source-changed'
+  | 'destination-changed'
+  | 'source-authorization'
+  | 'destination-custody';
 
 const noCredentials: CloneCredentials = { albums: [] };
+const FAT_FILE_MAX = 0xffffffff;
+
+function envelopeBytes(plaintext: number): number {
+  // The default writer always emits a final chunk, including after a full chunk.
+  return plaintext + MAX_ENVELOPE_HEADER_BYTES + (Math.floor(plaintext / CHUNK_SIZE) + 1) * ENVELOPE_CHUNK_PREFIX_BYTES;
+}
 
 export class CloneTransferError extends Error {
   override readonly name = 'CloneTransferError';
@@ -91,9 +108,29 @@ export class CloneEngine {
     if (entry === undefined || path.resolve(entry.path) !== path.resolve(directory)) throw new CloneTransferError('source-changed');
   }
 
+  private async fileLimit(root: string): Promise<number> {
+    const windowsFormat = this.options.windowsFormat ?? (process.platform === 'win32' ? windowsVolumeFormat : undefined);
+    if (windowsFormat === undefined) {
+      if (classifyVolume(root).blocked) throw new CloneTransferError('destination-filesystem');
+      return Infinity;
+    }
+    let format: string;
+    try {
+      format = (await windowsFormat(root)).toUpperCase();
+    } catch {
+      throw new CloneTransferError('destination-filesystem');
+    }
+    if (format === 'FAT' || format === 'FAT32') return FAT_FILE_MAX;
+    if (format !== 'NTFS' && format !== 'EXFAT') throw new CloneTransferError('destination-filesystem');
+    return Infinity;
+  }
+
   async probe(source: CloneSource, requestedRoot: string): Promise<{ requiredBytes: number; availableBytes: number }> {
     const root = await realpath(requestedRoot);
-    if (classifyVolume(root).blocked) throw new CloneTransferError('destination-changed');
+    return this.capacity(source, root, await this.fileLimit(root));
+  }
+
+  private async capacity(source: CloneSource, root: string, fileLimit: number): Promise<{ requiredBytes: number; availableBytes: number }> {
     const id = await assertCloneSource(source, root, true);
     this.assertSourceRegistered(id, source.dataDir);
     for (const entry of this.options.registry.list()) {
@@ -102,16 +139,19 @@ export class CloneEngine {
     }
     const { page_count: pages } = queryGet<{ page_count: number }>(source.db, 'PRAGMA page_count') ?? { page_count: 0 };
     const { page_size: size } = queryGet<{ page_size: number }>(source.db, 'PRAGMA page_size') ?? { page_size: 0 };
-    const payload =
-      queryGet<{ total: number }>(
-        source.db,
-        `
+    const payload = queryGet<{ total: number; largest: number }>(
+      source.db,
+      `
       SELECT coalesce((SELECT sum(bytes) FROM (SELECT max(bytes) AS bytes FROM photos GROUP BY content_hash)), 0)
-           + coalesce((SELECT sum(bytes) FROM photo_sidecars), 0) AS total
+           + coalesce((SELECT sum(bytes) FROM photo_sidecars), 0) AS total,
+             max(coalesce((SELECT max(bytes) FROM photos), 0), coalesce((SELECT max(bytes) FROM photo_sidecars), 0)) AS largest
     `,
-      )?.total ?? 0;
+    ) ?? { total: 0, largest: 0 };
+    if (envelopeBytes(payload.largest) > fileLimit || pages * size > fileLimit) {
+      throw new CloneTransferError('destination-file-too-large');
+    }
     // Allow space for the encrypted catalog and its WAL, envelope overhead, and settings.
-    const requiredBytes = Math.ceil(1.02 * payload + 3 * pages * size + 4 * 1024 * 1024);
+    const requiredBytes = Math.ceil(1.02 * payload.total + 3 * pages * size + 4 * 1024 * 1024);
     return { requiredBytes, availableBytes: await (this.options.freeBytes ?? freeBytes)(root) };
   }
 
@@ -125,8 +165,9 @@ export class CloneEngine {
   ): Promise<LibraryEntry> {
     const root = await realpath(requestedRoot);
     const destination = await destinationIdentity(root);
-    const { id, protectedBytes } = await this.authorizeTransfer(source, root, credentials, signal);
-    await this.assertTransferCapacity(source, root, protectedBytes);
+    const fileLimit = await this.fileLimit(root);
+    const { id, protectedBytes } = await this.authorizeTransfer(source, root, credentials, fileLimit, signal);
+    await this.assertTransferCapacity(source, root, fileLimit, protectedBytes);
     signal?.throwIfAborted();
     return this.begin(source, root, destination, id, name, credentials, signal, progress);
   }
@@ -135,6 +176,7 @@ export class CloneEngine {
     source: CloneSource,
     root: string,
     credentials: CloneCredentials,
+    fileLimit: number,
     signal?: AbortSignal,
   ): Promise<{ id: string; protectedBytes: number }> {
     const id = await assertCloneSource(source, root, true);
@@ -143,17 +185,18 @@ export class CloneEngine {
     if (credentials.appLock !== undefined && source.ownerAuthorized?.() !== true) {
       throw new CloneTransferError('source-authorization');
     }
-    const protectedBytes = await protectedCloneBytes(
+    const protectedSize = await protectedCloneBytes(
       { db: source.db, libraryId: id, blobs: new ProtectedBlobStore(source.dataDir) },
       credentials.albums,
       signal,
     );
+    if (protectedSize.largest > fileLimit) throw new CloneTransferError('destination-file-too-large');
     signal?.throwIfAborted();
-    return { id, protectedBytes };
+    return { id, protectedBytes: protectedSize.total };
   }
 
-  private async assertTransferCapacity(source: CloneSource, root: string, protectedBytes = 0): Promise<void> {
-    const capacity = await this.probe(source, root);
+  private async assertTransferCapacity(source: CloneSource, root: string, fileLimit: number, protectedBytes = 0): Promise<void> {
+    const capacity = await this.capacity(source, root, fileLimit);
     if (capacity.availableBytes < capacity.requiredBytes + protectedBytes) throw new CloneTransferError('insufficient-space');
   }
 
@@ -198,12 +241,13 @@ export class CloneEngine {
     // A disconnected volume can leave an empty directory at the same path.
     // Its spelling never authorizes restarting a copy onto that directory.
     if (!(await ownsClonePackage(journal))) throw new CloneTransferError('destination-changed');
+    const fileLimit = await this.fileLimit(journal.root);
     if (journal.protectedCopy === true || journal.lockedCopy === true || credentials.albums.length > 0 || source.lockPolicy !== undefined) {
-      const { protectedBytes } = await this.authorizeTransfer(source, journal.root, credentials, signal);
+      const { protectedBytes } = await this.authorizeTransfer(source, journal.root, credentials, fileLimit, signal);
       // Protected resumes require fresh authorizations and a fresh identity.
       // No decrypted key or credential survives in the journal.
       await this.removeUncommittedPackage(journal);
-      await this.assertTransferCapacity(source, journal.root, protectedBytes);
+      await this.assertTransferCapacity(source, journal.root, fileLimit, protectedBytes);
       signal?.throwIfAborted();
       await this.options.journals.clear(journal.id);
       return this.begin(source, journal.root, destination, sourceId, journal.name, credentials, signal, progress);
@@ -211,7 +255,7 @@ export class CloneEngine {
     await protectedCloneBytes({ db: source.db, libraryId: sourceId, blobs: new ProtectedBlobStore(source.dataDir) }, [], signal);
     if (journal.state === 'verified') return this.activate(journal, source, destination, credentials, signal);
     await this.removeUncommittedPackage(journal);
-    await this.assertTransferCapacity(source, journal.root);
+    await this.assertTransferCapacity(source, journal.root, fileLimit);
     return this.copy(journal, source, destination, credentials, signal, progress);
   }
 

@@ -40,14 +40,17 @@ the package, reopen through the switcher, and verify the destination password
 and recovery key through the ordinary app-lock recovery view. For source
 custody that cannot be proved, verify cloning fails before registration.
 
-Hosted macOS and Windows x64 also run the locked clone against the OS credential
-store, restart it, and recover it through the lock screen. Both check copy and
-resume across a mounted disk image (APFS on macOS, NTFS on Windows). They detach
-it after a crash, refuse registration while it is absent, and resume after
-remount. This exercises a separate filesystem and a real OS unmount. Physical
-drives, USB disconnects, and device-specific biometric enrollment need a
-separate check on authorized disposable hardware. The unit fixture simulates a
-missing or replaced destination by moving its directory.
+Hosted macOS and Windows x64 also clone a locked library to a disk image using
+the OS credential store, restart it, and recover it through the lock screen.
+The images cover APFS on macOS and NTFS, exFAT, and FAT32 on Windows. They detach
+the image after a crash, refuse registration while it is absent, and resume
+after remount. The Windows FAT-family fixtures also check that two concurrent
+publications preserve exactly one complete ciphertext. FAT32 limits each file
+to 4 GiB minus one byte, including its encryption envelope. Confirm the dialog
+refuses an oversized file before copying when the size is known. Physical USB
+disconnects and device-specific biometric enrollment need a separate check on
+authorized disposable hardware. The unit fixture simulates a missing or
+replaced destination by moving its directory.
 
 The hosted Electron fixtures record total clone time and sampled IPC round-trip
 latency while a synthetic copy runs. The timing artifact is informational.

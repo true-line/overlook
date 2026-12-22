@@ -11,6 +11,7 @@ import { AppLockCredentialStore } from '../../src/main/crypto/app-lock-credentia
 import { TestFileCredentialAnchorStore } from '../../src/main/crypto/test-credential-anchor.js';
 import { readRecoveryKeyFile } from '../../src/main/crypto/recovery-key-facade.js';
 import { openRecoveryKey } from '../../src/main/crypto/recovery.js';
+import { run } from '../../src/main/db/sql.js';
 import { CloneEngine, CloneTransferError } from '../../src/main/library/clone-engine.js';
 import { CLONE_PENDING_MARKER, CloneJournalStore, clonePackagePath } from '../../src/main/library/clone-journal.js';
 import { readLibraryDocumentIdentity } from '../../src/main/library/library-document-router.js';
@@ -33,6 +34,24 @@ async function setup(t: TestContext) {
     });
   return { ...world, registryRuntime, registry, sourceEntry, journals, makeEngine };
 }
+
+test('FAT32 checks the complete envelope size before reserving a clone', async (t) => {
+  const w = await setup(t);
+  await w.photo('limit', 'file-size metadata fixture');
+  const fat = w.makeEngine({ windowsFormat: async () => 'FAT32', freeBytes: async () => 10_000_000_000 });
+  const exfat = w.makeEngine({ windowsFormat: async () => 'exFAT', freeBytes: async () => 10_000_000_000 });
+  // 31 header bytes and 1024 chunk prefixes fit exactly below 2^32 bytes.
+  run(w.source.db, 'UPDATE photos SET bytes = ? WHERE id = ?', 4_294_941_664, 'limit');
+  await fat.probe(w.source, w.destinationParent);
+  run(w.source.db, 'UPDATE photos SET bytes = bytes + 1 WHERE id = ?', 'limit');
+  const refusal = { name: 'CloneTransferError', reason: 'destination-file-too-large' };
+  await assert.rejects(fat.probe(w.source, w.destinationParent), refusal);
+  await assert.rejects(fat.start(w.source, w.destinationParent, 'Too large'), refusal);
+  await exfat.probe(w.source, w.destinationParent);
+  assert.deepEqual(await readdir(w.destinationParent), []);
+  assert.deepEqual(await w.journals.list(), { entries: [], unreadable: 0 });
+  assert.deepEqual(w.registry.list(), [w.sourceEntry]);
+});
 
 test('registers a fully verified package with a separate identity and copies library settings', async (t) => {
   const w = await setup(t);

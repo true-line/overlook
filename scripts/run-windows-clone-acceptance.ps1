@@ -1,5 +1,6 @@
 param(
     [ValidateSet('Run', 'Attach', 'Detach')][string]$Operation = 'Run',
+    [ValidateSet('NTFS', 'exFAT', 'FAT32')][string]$FileSystem = 'NTFS',
     [string]$ImagePath,
     [string]$MountPath
 )
@@ -54,16 +55,27 @@ try {
     if (@($disk).Count -ne 1 -or $disk.PartitionStyle -ne 'RAW') { throw 'The fixture did not mount as a new RAW disk.' }
     Initialize-Disk -InputObject $disk -PartitionStyle GPT
     $partition = New-Partition -DiskNumber $disk.Number -UseMaximumSize
-    Format-Volume -Partition $partition -FileSystem NTFS -NewFileSystemLabel OverlookCloneFixture -Confirm:$false | Out-Null
+    Format-Volume -Partition $partition -FileSystem $FileSystem -NewFileSystemLabel OVLCLONE -Confirm:$false | Out-Null
     Add-FixtureMount $ImagePath $MountPath
 
     $env:OVERLOOK_CLONE_DISK_IMAGE = $ImagePath
     $env:OVERLOOK_CLONE_DISK_MOUNT = $MountPath
-    npm run test:e2e:inner -- tests/e2e/library-clone.spec.ts
+    $env:OVERLOOK_CLONE_DISK_FORMAT = $FileSystem
+    Write-Output "Running clone acceptance on a disposable $FileSystem image."
+    if ($FileSystem -eq 'NTFS') {
+        npm run test:e2e:inner -- tests/e2e/library-clone.spec.ts
+    } else {
+        npm run test:e2e:inner -- tests/e2e/library-clone.spec.ts --grep 'mounted disk image|credential storage|FAT atomic publication'
+    }
     exit $LASTEXITCODE
 } finally {
     if ((Test-Path -LiteralPath $ImagePath) -and (Get-DiskImage -ImagePath $ImagePath).Attached) {
         Dismount-DiskImage -ImagePath $ImagePath | Out-Null
     }
-    Remove-Item -LiteralPath $fixtureRoot -Recurse -Force
+    $resolvedFixture = (Resolve-Path -LiteralPath $fixtureRoot).Path
+    $resolvedParent = (Resolve-Path -LiteralPath $env:RUNNER_TEMP).Path
+    if ((Split-Path -Parent $resolvedFixture) -ne $resolvedParent -or (Split-Path -Leaf $resolvedFixture) -notmatch '^overlook-clone-[a-f0-9]{32}$') {
+        throw 'Refusing to delete a path outside the disposable clone fixture.'
+    }
+    Remove-Item -LiteralPath $resolvedFixture -Recurse -Force
 }

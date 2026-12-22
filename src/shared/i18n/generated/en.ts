@@ -815,6 +815,8 @@ export const en = {
   "libswitch.clone.defaultName": "Copy of {name}",
   "libswitch.clone.destinationChanged": "Reconnect or choose the destination again.",
   "libswitch.clone.destinationCustody": "Use distinct new passwords and choose a new recovery file outside both libraries.",
+  "libswitch.clone.destinationFileTooLarge": "A file is too large for the destination’s filesystem. Choose a different destination.",
+  "libswitch.clone.destinationFilesystem": "Overlook could not safely use this filesystem for cloning. Choose a different destination.",
   "libswitch.clone.destinationPassword": "New clone password",
   "libswitch.clone.disabled": "Library cloning is unavailable.",
   "libswitch.clone.discard": "Discard staging",
