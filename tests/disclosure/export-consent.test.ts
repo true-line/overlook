@@ -275,7 +275,10 @@ test('Drive rejects a picker grant from another library and revokes a no-widenin
   const fixture = consentFixture(t);
   const handlers: Handlers = new Map();
   const listeners = new Set<() => void>();
-  const started = Promise.withResolvers<AbortSignal>();
+  let signalStarted!: (value: AbortSignal) => void;
+  const started = new Promise<AbortSignal>((resolve) => {
+    signalStarted = resolve;
+  });
   fixture.photos.createAlbum('private-collection', 'Private collection');
   fixture.service.setOverride('collection', 'private-collection', 'captureTime', 'private');
   let calls = 0;
@@ -288,7 +291,7 @@ test('Drive rejects a picker grant from another library and revokes a no-widenin
     run: (_ids, _path, _format, _metadata, _edits, _disclosure, _portable, drive) => {
       calls += 1;
       assert.ok(drive);
-      started.resolve(drive.signal);
+      signalStarted(drive.signal);
       return new Promise((resolve) => drive.signal.addEventListener('abort', () => resolve(RESULT), { once: true }));
     },
   });
@@ -329,7 +332,7 @@ test('Drive rejects a picker grant from another library and revokes a no-widenin
 
   const authorization = await pick();
   const running = invokeExport(handlers, channels.exportRun.name, { ...options, authorization });
-  const signal = await started.promise;
+  const signal = await started;
   assert.equal(signal.aborted, false);
   fixture.photos.addToAlbum('private-collection', ['P1']);
   for (const notify of listeners) notify();
