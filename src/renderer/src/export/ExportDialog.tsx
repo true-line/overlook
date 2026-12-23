@@ -66,6 +66,12 @@ const messages = defineMessages({
     defaultMessage: 'Retry with the same selection, options, account, and folder to continue this export.',
   },
   driveRetry: { id: 'export.drive.retry', defaultMessage: 'Retry Drive export' },
+  driveResumePackage: { id: 'export.drive.resumePackage', defaultMessage: 'Resume encrypted package' },
+  driveRetainedCredential: {
+    id: 'export.drive.retainedCredential',
+    defaultMessage: 'The existing encrypted package keeps its original password or key file.',
+  },
+
   driveDiscard: { id: 'export.drive.discard', defaultMessage: 'Discard pending Drive export' },
   driveDiscardConfirm: {
     id: 'export.drive.discardConfirm',
@@ -168,6 +174,8 @@ export function ExportDialog({ open, photoIds, allPhotos = false, onClose }: Exp
       ? intl.formatMessage(messages.portableProgress)
       : 'Decrypting and writing files';
   const [drivePending, setDrivePending] = useState(false);
+  const [retainedPackage, setRetainedPackage] = useState(false);
+  const resumeDrivePackage = drive && encrypted && retainedPackage;
   const [driveReceipt, setDriveReceipt] = useState<string | null>(null);
   const [driveError, setDriveError] = useState<string | null>(null);
   const [pickingDrive, setPickingDrive] = useState(false);
@@ -231,7 +239,11 @@ export function ExportDialog({ open, photoIds, allPhotos = false, onClose }: Exp
 
   const count = photoIds.length;
   const noun = count === 1 ? 'photo' : 'photos';
-  const exportLabel = allPhotos ? intl.formatMessage(messages.allPhotos) : `Export ${formatCount(count)} ${noun}`;
+  const exportLabel = allPhotos
+    ? intl.formatMessage(messages.allPhotos)
+    : resumeDrivePackage
+      ? intl.formatMessage(messages.driveResumePackage)
+      : `Export ${formatCount(count)} ${noun}`;
   // One declared payload mode (ADR-0031 §6); `format` keeps the wire shape.
   const format = mode === 'baked' ? 'jpeg' : 'original';
   const edits = mode === 'baked' ? { mode, quality: EXPORT_JPEG_QUALITIES[quality] } : { mode };
@@ -252,6 +264,7 @@ export function ExportDialog({ open, photoIds, allPhotos = false, onClose }: Exp
     : {
         operation: 'selected',
         ...(drive ? { destinationKind: 'google-drive' as const } : {}),
+        ...(resumeDrivePackage ? { resumeDrivePackage: true as const } : {}),
         photoIds: [...photoIds],
         format,
         metadata,
@@ -260,7 +273,9 @@ export function ExportDialog({ open, photoIds, allPhotos = false, onClose }: Exp
         ...(encrypted ? { protection } : {}),
       };
   const passwordReady =
-    !encrypted || (password.length >= 8 && password.length <= 1024 && password === confirmation && strengthOf(password).score >= 3);
+    !encrypted ||
+    resumeDrivePackage ||
+    (password.length >= 8 && password.length <= 1024 && password === confirmation && strengthOf(password).score >= 3);
 
   const clearPassword = (): void => {
     setPassword('');
@@ -327,12 +342,13 @@ export function ExportDialog({ open, photoIds, allPhotos = false, onClose }: Exp
             : window.overlook.export.run({
                 photoIds: [...photoIds],
                 ...(drive ? { destinationKind: 'google-drive' as const } : {}),
+                ...(resumeDrivePackage ? { resumeDrivePackage: true as const } : {}),
                 authorization: destination.authorization,
                 format,
                 metadata,
                 ...edits,
                 disclosure,
-                ...(encrypted ? { protection, portablePassword: { password, confirmation } } : {}),
+                ...(encrypted ? { protection, ...(resumeDrivePackage ? {} : { portablePassword: { password, confirmation } }) } : {}),
               });
     };
     setRunError(false);
@@ -343,6 +359,7 @@ export function ExportDialog({ open, photoIds, allPhotos = false, onClose }: Exp
         if (summary === null) return;
         setExported(summary.exported);
         setDrivePending('drivePending' in summary && summary.drivePending === true);
+        setRetainedPackage('driveResumePackage' in summary && summary.driveResumePackage === true);
         setDriveReceipt('driveReceipt' in summary && typeof summary.driveReceipt === 'string' ? summary.driveReceipt : null);
         setFailed(summary.failed);
         setFailures(summary.failures);
@@ -567,7 +584,9 @@ export function ExportDialog({ open, photoIds, allPhotos = false, onClose }: Exp
               />
             )}
           </div>
-          {encrypted ? (
+          {resumeDrivePackage ? (
+            <p className="prose-note">{intl.formatMessage(messages.driveRetainedCredential)}</p>
+          ) : encrypted ? (
             <PortableExportCredentials
               protection={protection}
               changeProtection={(value) => {
@@ -618,6 +637,8 @@ export function ExportDialog({ open, photoIds, allPhotos = false, onClose }: Exp
                         .then(() => {
                           setConfirmDiscard(false);
                           setDrivePending(false);
+                          setRetainedPackage(false);
+                          setRetainedPackage(false);
                         })
                         .catch(() => setRunError(true));
                     }}

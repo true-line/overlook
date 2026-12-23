@@ -1070,6 +1070,12 @@
   "export.drive.progress": {
     "defaultMessage": "Uploading to Google Drive"
   },
+  "export.drive.resumePackage": {
+    "defaultMessage": "Resume encrypted package"
+  },
+  "export.drive.retainedCredential": {
+    "defaultMessage": "The existing encrypted package keeps its original password or key file."
+  },
   "export.drive.retry": {
     "defaultMessage": "Retry Drive export"
   },

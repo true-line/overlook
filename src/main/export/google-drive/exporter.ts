@@ -172,6 +172,7 @@ export class DriveExporter {
     this.active = new AbortController();
     const signal = AbortSignal.any([sourceSignal, this.active.signal]);
     let pending = false;
+    let reusePackage = false;
     try {
       input.disclosure.assertCurrent?.();
       const intentHash = hashIntent(input);
@@ -188,6 +189,21 @@ export class DriveExporter {
           true,
         );
       }
+      reusePackage = prior !== null && input.portable !== undefined;
+      if (reusePackage && input.portable?.resumeExisting !== true) {
+        return {
+          ...summary(
+            input.photoIds,
+            0,
+            'This interrupted export already has an encrypted package. Resume it with its original credentials.',
+            true,
+          ),
+          driveResumePackage: true,
+        };
+      }
+      if (prior === null && input.portable?.resumeExisting === true) {
+        return summary(input.photoIds, 0, 'There is no pending encrypted package to resume. Start a new export.');
+      }
       const checked = await this.options.authority.revalidate(destination, signal);
       this.admit();
       let plan = prior;
@@ -195,14 +211,21 @@ export class DriveExporter {
         plan = await this.stage(checked, input, intentHash, signal);
         if (plan === null) return summary(input.photoIds, 0, undefined, false, true);
         pending = true;
+        reusePackage = input.portable !== undefined;
       }
       return await this.deliver(plan, input, signal);
     } catch (error) {
       if (signal.aborted)
-        return summary(input.photoIds, 0, pending ? 'Retry to check the status of the interrupted upload.' : undefined, pending, true);
+        return {
+          ...summary(input.photoIds, 0, pending ? 'Retry to check the status of the interrupted upload.' : undefined, pending, true),
+          driveResumePackage: reusePackage,
+        };
       if (error instanceof DriveExportError || error instanceof DrivePreparationError)
-        return summary(input.photoIds, 0, error.message, pending);
-      return summary(input.photoIds, 0, 'The Google Drive export could not be completed. Check the destination and try again.', pending);
+        return { ...summary(input.photoIds, 0, error.message, pending), driveResumePackage: reusePackage };
+      return {
+        ...summary(input.photoIds, 0, 'The Google Drive export could not be completed. Check the destination and try again.', pending),
+        driveResumePackage: reusePackage,
+      };
     } finally {
       this.active = undefined;
     }
@@ -349,7 +372,11 @@ export class DriveExporter {
       } catch (error) {
         const reason = error instanceof DriveExportError ? error.message : 'Retry to check the status of the interrupted Drive export.';
         const result = summary(plan.photoIds, completed.size, reason, true, signal.aborted);
-        return { ...result, failures: [{ photoId: entry.photoId ?? '', fileName: entry.name, reason }] };
+        return {
+          ...result,
+          driveResumePackage: input.portable !== undefined,
+          failures: [{ photoId: entry.photoId ?? '', fileName: entry.name, reason }],
+        };
       }
       bytes += entry.bytes;
       input.deps.events.progress(bytes, plan.bytes);

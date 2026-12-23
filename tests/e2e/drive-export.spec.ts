@@ -156,7 +156,7 @@ class SyntheticDrive {
   }
 }
 
-async function selectOne(page: Page, protection = false): Promise<void> {
+async function selectOne(page: Page, protection = false, inputPassword = password): Promise<void> {
   await page.locator('.ovl-tile__img').first().waitFor();
   await page.locator('.ovl-grid__cell').first().getByRole('button', { name: 'Select' }).click();
   await page.getByTestId('selection-pill').getByRole('button', { name: 'Export' }).click();
@@ -164,8 +164,8 @@ async function selectOne(page: Page, protection = false): Promise<void> {
   await page.getByRole('radio', { name: 'Original only', exact: true }).click();
   if (protection) {
     await page.getByRole('switch', { name: 'Decrypt originals' }).click();
-    await page.getByLabel('Package password', { exact: true }).fill(password);
-    await page.getByLabel('Confirm password', { exact: true }).fill(password);
+    await page.getByLabel('Package password', { exact: true }).fill(inputPassword);
+    await page.getByLabel('Confirm password', { exact: true }).fill(inputPassword);
   }
   await page.getByRole('button', { name: 'Choose Drive folder…' }).click();
 }
@@ -224,14 +224,28 @@ test('Drive export from selection verifies the persisted file ID after a lost fi
 
     drive.selection = 'synthetic-private-folder';
     drive.shared = false;
+    drive.dropFinal = true;
     const third = await launchOverlook({ prefix: 'overlook-drive-protected-export-', env });
     await selectOne(third.page, true);
     await third.page.getByRole('button', { name: 'Export 1 photo', exact: true }).click();
-    await expect(third.page.getByText('1 photo exported to Google Drive.')).toBeVisible({ timeout: 40_000 });
+    await expect(third.page.getByRole('button', { name: 'Retry Drive export' })).toBeVisible({ timeout: 40_000 });
+    await third.close();
+    const protectedRetry = await launchOverlook({ userData: third.userData, env });
+    await selectOne(protectedRetry.page, true, 'Different-Synthetic-Password_2026');
+    await protectedRetry.page.getByRole('button', { name: 'Export 1 photo', exact: true }).click();
+    await expect(protectedRetry.page.getByRole('button', { name: 'Retry Drive export' })).toBeVisible({ timeout: 30_000 });
+    expect(drive.creates).toEqual(['fixture-1', 'fixture-1', 'fixture-2']);
+    await protectedRetry.page.getByRole('button', { name: 'Retry Drive export' }).click();
+    await expect(protectedRetry.page.getByText('The existing encrypted package keeps its original password or key file.')).toBeVisible();
+    await expect(protectedRetry.page.getByLabel('Package password', { exact: true })).toHaveCount(0);
+    await protectedRetry.page.getByRole('button', { name: 'Choose Drive folder…' }).click();
+    await protectedRetry.page.getByRole('button', { name: 'Resume encrypted package', exact: true }).click();
+    await expect(protectedRetry.page.getByText('1 photo exported to Google Drive.')).toBeVisible({ timeout: 30_000 });
+    expect(drive.creates).toEqual(['fixture-1', 'fixture-1', 'fixture-2', 'fixture-2']);
     expect(drive.uploaded.get('fixture-2')?.subarray(0, 21).toString('ascii')).toBe('age-encryption.org/v1');
     expect(drive.metadata.get('fixture-2')?.name).toMatch(/\.overlook\.tar\.age$/u);
     expect(drive.exactReads).toEqual(['fixture-1', 'fixture-2']);
-    await third.close();
+    await protectedRetry.close();
     expect(failures).toEqual([]);
   } finally {
     server.closeAllConnections();

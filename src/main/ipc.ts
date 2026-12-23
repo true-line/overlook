@@ -1014,6 +1014,7 @@ export interface ExportRunResult {
   readonly editSidecars: number;
   readonly packagePath?: string;
   readonly drivePending?: boolean;
+  readonly driveResumePackage?: boolean;
   readonly driveReceipt?: string;
   readonly driveActivity?: NonNullable<ActivityDraft['identity']>;
   readonly failures: { photoId: string; fileName: string; reason: string }[];

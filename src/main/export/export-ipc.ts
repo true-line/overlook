@@ -72,7 +72,25 @@ export function registerExportHandlersWith(
   registrar.handle(channels.exportRun.name, (event, request: unknown) =>
     wrapHandler(
       channels.exportRun,
-      async ({ photoIds, authorization, format, metadata, mode, quality, disclosure, protection, portablePassword, destinationKind }) => {
+      async ({
+        photoIds,
+        authorization,
+        format,
+        metadata,
+        mode,
+        quality,
+        disclosure,
+        protection,
+        portablePassword,
+        destinationKind,
+        resumeDrivePackage,
+      }) => {
+        if (
+          resumeDrivePackage === true &&
+          (destinationKind !== 'google-drive' || protection === undefined || portablePassword !== undefined)
+        ) {
+          throw new Error('Confirm resumption without supplying a new package password.');
+        }
         if (destinationKind === 'google-drive' && disclosure?.destination !== 'shared') {
           throw new Error('Google Drive export requires shared disclosure review.');
         }
@@ -86,7 +104,7 @@ export function registerExportHandlersWith(
         });
         const grant = destinationAuthority.consumeGrant(
           event.sender.id,
-          { operation: 'selected', destinationKind, photoIds, format, metadata, mode, quality, protection, disclosure },
+          { operation: 'selected', destinationKind, resumeDrivePackage, photoIds, format, metadata, mode, quality, protection, disclosure },
           authorization,
         );
         const portable =
@@ -94,6 +112,7 @@ export function registerExportHandlersWith(
             ? undefined
             : {
                 protection,
+                resumeExisting: resumeDrivePackage,
                 directory: grant.portable,
                 password: portablePassword,
                 destinationSignal: grant.signal,
@@ -148,6 +167,7 @@ export function registerExportHandlersWith(
           failures: _failures,
           packagePath: _packagePath,
           drivePending: _drivePending,
+          driveResumePackage: _driveResumePackage,
           driveReceipt,
           driveActivity,
           ...summary

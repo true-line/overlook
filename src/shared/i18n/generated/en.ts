@@ -363,6 +363,8 @@ export const en = {
   "export.drive.pending": "Retry with the same selection, options, account, and folder to continue this export.",
   "export.drive.picking": "Finish choosing a folder in your browser.",
   "export.drive.progress": "Uploading to Google Drive",
+  "export.drive.resumePackage": "Resume encrypted package",
+  "export.drive.retainedCredential": "The existing encrypted package keeps its original password or key file.",
   "export.drive.retry": "Retry Drive export",
   "export.edits.acknowledge": "Export without {count, plural, one {this edit} other {these # edits}}",
   "export.edits.bake": "Bake",

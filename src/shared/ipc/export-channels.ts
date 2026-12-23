@@ -33,6 +33,7 @@ export const exportDisclosureIntentSchema = z
 const selectedExportIntent = z.object({
   operation: z.literal('selected'),
   destinationKind: z.literal('google-drive').optional(),
+  resumeDrivePackage: z.literal(true).optional(),
   photoIds: z.array(z.string().min(1)).min(1),
   format: z.enum(['original', 'jpeg']).optional(),
   metadata: metadataMode.optional(),
@@ -59,6 +60,7 @@ const result = z.object({
   editSidecars: z.number().int().nonnegative(),
   packagePath: z.string().optional(),
   drivePending: z.boolean().optional(),
+  driveResumePackage: z.boolean().optional(),
   driveReceipt: z.uuid().optional(),
   failures: z.array(
     z.object({ photoId: z.string(), fileName: z.string(), reason: z.string(), custody: photoCustodyStatusSchema.optional() }),
