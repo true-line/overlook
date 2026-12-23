@@ -21,8 +21,15 @@ function installStub(custodyFailure?: PhotoCustodyStatus, preflight: PreflightSt
   const exportApi: OverlookApi['export'] = {
     // Original only omits every edit by design, so main reports nothing lost for it.
     preflight: ({ mode }) => Promise.resolve({ edited: preflight.edited, losses: mode === 'original' ? [] : [...preflight.losses] }),
-    pickDestination: () => Promise.resolve({ path: '/Users/demo/Exports', authorization: '00000000-0000-4000-8000-000000000001' }),
+    pickDestination: ({ intent }) =>
+      Promise.resolve(
+        intent.operation === 'selected' && intent.destinationKind === 'google-drive'
+          ? { path: 'Shared photos', driveAccount: 'export@example.test', authorization: '00000000-0000-4000-8000-000000000002' }
+          : { path: '/Users/demo/Exports', authorization: '00000000-0000-4000-8000-000000000001' },
+      ),
     revokeDestination: () => Promise.resolve({ revoked: true }),
+    cancelDrivePicker: () => Promise.resolve({}),
+    discardDrive: () => Promise.resolve({}),
     runAll: async () => {
       for (let done = 1; done <= IDS.length; done += 1) {
         await new Promise((resolve) => setTimeout(resolve, 40));
@@ -299,5 +306,18 @@ export const BlockedByDisclosure: Story = {
     await expect(exportButton).toHaveAccessibleDescription('Include the withheld field, or export Baked.');
     await userEvent.click(body.getByRole('radio', { name: 'Bake' }));
     await waitFor(() => expect(exportButton).not.toHaveAttribute('aria-disabled'));
+  },
+};
+
+export const GoogleDriveDestination: Story = {
+  play: async ({ canvasElement }) => {
+    const body = within(canvasElement.ownerDocument.body);
+    await userEvent.click(body.getByRole('radio', { name: 'Google Drive', exact: true }));
+    await expect(body.getByRole('button', { name: 'Export 3 photos' })).toBeDisabled();
+    await userEvent.click(body.getByRole('button', { name: 'Choose Drive folder…' }));
+    await expect(body.getByRole('button', { name: 'Shared photos' })).toBeVisible();
+    await expect(body.getByText('export@example.test')).toBeVisible();
+    await userEvent.click(body.getByRole('button', { name: 'Export 3 photos' }));
+    await expect(body.getByText('3 photos exported to Google Drive.')).toBeVisible();
   },
 };

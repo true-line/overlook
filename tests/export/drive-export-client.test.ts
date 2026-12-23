@@ -183,3 +183,26 @@ test('uses shared drive requests without applying personal quota or mutating per
   assert.equal(await client.nameExists(destination, file.name, signal), true);
   assert.deepEqual(paths, [`/drive/v3/files/${folder}`, '/drive/v3/files']);
 });
+
+test('distinguishes a read-only folder, storage quota and a shared-drive item limit', async () => {
+  const folderRecord = {
+    id: folder,
+    name: 'Read-only folder',
+    mimeType: 'application/vnd.google-apps.folder',
+    trashed: false,
+    capabilities: { canAddChildren: false },
+  };
+  const provider = (response: Response): DriveExportClient =>
+    new DriveExportClient({
+      accessToken: () => Promise.resolve('synthetic-token'),
+      fetch: () => Promise.resolve(response),
+    });
+  await assert.rejects(provider(Response.json(folderRecord)).folder(folder, signal), hasFault('read-only'));
+  for (const [reason, fault] of [
+    ['storageQuotaExceeded', 'quota'],
+    ['teamDriveFileLimitExceeded', 'item-limit'],
+  ] as const) {
+    const failed = Response.json({ error: { errors: [{ reason }] } }, { status: 403 });
+    await assert.rejects(provider(failed).reserve(signal), hasFault(fault));
+  }
+});

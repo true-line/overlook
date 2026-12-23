@@ -6,7 +6,8 @@
       "wiki": "Acceptance-Test-Google-Drive-Export",
       "coverage": [
         { "type": "playwright-e2e", "path": "tests/e2e/drive-export.spec.ts" },
-        { "type": "unit-dom", "paths": ["tests/export/drive-export-client.test.ts"] },
+        { "type": "storybook", "path": "src/renderer/src/export/ExportDialog.stories.tsx" },
+        { "type": "unit-dom", "paths": ["tests/export/drive-export-client.test.ts", "tests/export/drive-export-spool.test.ts"] },
         {
           "type": "manual",
           "reason": "Follow docs/acceptance/Acceptance-Test-Google-Drive-Export.md for the real browser picker, shared-drive capabilities, account consent, and OS keychain custody."

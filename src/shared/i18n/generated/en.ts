@@ -356,7 +356,7 @@ export const en = {
   "export.destination.kind": "Export to",
   "export.destination.label": "Export destination",
   "export.drive.choose": "Choose Drive folder…",
-  "export.drive.collision": "Exports create new files. Some existing files may be hidden from Overlook by Google Drive.",
+  "export.drive.collision": "Overlook adds a numbered suffix when it finds a name collision. Google Drive may hide some existing files.",
   "export.drive.discard": "Discard pending Drive export",
   "export.drive.discardConfirm": "Discard the local retry data? Files already uploaded stay in Google Drive.",
   "export.drive.done": "{count, plural, one {# photo} other {# photos}} exported to Google Drive.",

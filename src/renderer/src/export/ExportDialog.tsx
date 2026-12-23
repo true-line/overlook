@@ -73,7 +73,7 @@ const messages = defineMessages({
   },
   driveCollision: {
     id: 'export.drive.collision',
-    defaultMessage: 'Exports create new files. Some existing files may be hidden from Overlook by Google Drive.',
+    defaultMessage: 'Overlook adds a numbered suffix when it finds a name collision. Google Drive may hide some existing files.',
   },
   drivePicking: { id: 'export.drive.picking', defaultMessage: 'Finish choosing a folder in your browser.' },
 
@@ -467,7 +467,7 @@ export function ExportDialog({ open, photoIds, allPhotos = false, onClose }: Exp
                   clearPassword();
                   setDecrypt(true);
                   setDriveError(null);
-                  setWiden([]);
+                  if (next === 'google-drive' || drive) setWiden([]);
                 }
                 setDestinationKind(next);
               }}
@@ -666,7 +666,7 @@ export function ExportDialog({ open, photoIds, allPhotos = false, onClose }: Exp
       ) : (
         <div className="ovl-export__running">
           <ProgressBar
-            label={progressLabel}
+            label={drive || encrypted ? progressLabel : 'Decrypting & writing files'}
             tone="cyan"
             value={bar.done}
             max={Math.max(bar.total, 1)}

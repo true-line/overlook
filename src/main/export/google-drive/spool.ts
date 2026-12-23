@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
-import { lstat, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readFile, rename, rm, rmdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -75,7 +75,15 @@ export class DriveExportSpool {
     if (live === null) return false;
     if (this.#identity === undefined) {
       const owner = path.join(this.directory, 'owner');
-      const marker = await lstat(owner);
+      const marker = await lstat(owner).catch((error: unknown) => {
+        if ((error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT') return null;
+        throw error;
+      });
+      if (marker === null) {
+        // A crash between mkdir and its ownership record can leave an empty directory.
+        await rmdir(this.directory);
+        return false;
+      }
       if (!marker.isFile() || marker.size > 120 || (await readFile(owner, 'utf8')) !== live)
         throw new Error('The Drive export staging directory changed.');
       this.#identity = live;

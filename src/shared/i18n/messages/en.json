@@ -1050,7 +1050,7 @@
     "defaultMessage": "Choose Drive folder…"
   },
   "export.drive.collision": {
-    "defaultMessage": "Exports create new files. Some existing files may be hidden from Overlook by Google Drive."
+    "defaultMessage": "Overlook adds a numbered suffix when it finds a name collision. Google Drive may hide some existing files."
   },
   "export.drive.discard": {
     "defaultMessage": "Discard pending Drive export"

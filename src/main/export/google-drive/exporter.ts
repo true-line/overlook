@@ -156,7 +156,7 @@ export class DriveExporter {
   async run(destination: DriveDestination, input: DriveExportInput, sourceSignal: AbortSignal): Promise<ExportRunResult> {
     this.admit();
     if (input.photoIds.length > 4096 || new Set(input.photoIds).size !== input.photoIds.length) {
-      return summary(input.photoIds.slice(0, 4096), 0, 'Choose a smaller selection for Google Drive export.');
+      return summary(input.photoIds, 0, 'Choose a smaller selection for Google Drive export.');
     }
     if (input.disclosure.destination !== 'shared') throw new Error('Google Drive export requires shared disclosure review.');
     if (this.picker !== undefined || this.active !== undefined)
