@@ -319,6 +319,6 @@ export const GoogleDriveDestination: Story = {
     await expect(body.getByRole('button', { name: 'Shared photos' })).toBeVisible();
     await expect(body.getByText('export@example.test')).toBeVisible();
     await userEvent.click(body.getByRole('button', { name: 'Export 3 photos' }));
-    await expect(body.getByText('3 photos exported to Google Drive.')).toBeVisible();
+    await expect(await body.findByText('3 photos exported to Google Drive.')).toBeVisible();
   },
 };
