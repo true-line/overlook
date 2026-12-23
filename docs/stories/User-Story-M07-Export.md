@@ -29,6 +29,9 @@ Lane B. The counterpart to encrypted storage: exporting writes real, openable fi
 
 Recorded decisions: v1 ships no encrypted-export format (decrypt-off just disables Export); transcode quality 90; EXIF/GPS stripped on transcode — metadata travels only with Original exports. Renderer-supplied paths never authorize a filesystem export: selected, all, moodboard, and protected-album writes require a one-use native-picker grant; changing the request requires reselection.
 
+Portable encrypted photo exports ([#490](https://github.com/true-line/overlook/issues/490))
+are proposed in [ADR-0039](../adr/ADR-0039-Portable-Encrypted-Photo-Exports.md).
+
 ## Definition of done
 
 Active cancellation and late-completion evidence:
