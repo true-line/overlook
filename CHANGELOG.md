@@ -1,5 +1,11 @@
 # photos
 
+## 0.82.2
+
+### Patch Changes
+
+- a9f4698: Export selected photos as a portable encrypted package with a password or generated key. Verify and extract packages locally, and remember verified package keys in Keyring.
+
 ## 0.82.1
 
 ### Patch Changes
