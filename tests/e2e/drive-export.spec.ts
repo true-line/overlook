@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { createServer, get, type IncomingMessage, type ServerResponse } from 'node:http';
 import { buffer } from 'node:stream/consumers';
 import type { Page } from '@playwright/test';
 import { z } from 'zod';
@@ -43,12 +43,33 @@ class SyntheticDrive {
       expect(authorize.searchParams.get('client_id')).toBe(client);
       expect(authorize.searchParams.get('allow_folder_selection')).toBe('true');
       const callback = new URL(authorize.searchParams.get('redirect_uri') ?? '');
-      callback.searchParams.set('state', authorize.searchParams.get('state') ?? '');
-      callback.searchParams.set('code', 'synthetic-code');
-      callback.searchParams.set('picked_file_ids', this.selection);
-      const returned = await fetch(callback);
-      expect(returned.status).toBe(200);
-      await returned.body?.cancel();
+      const port = Number(callback.port);
+      if (
+        callback.protocol !== 'http:' ||
+        callback.hostname !== '127.0.0.1' ||
+        callback.pathname !== '/' ||
+        callback.username !== '' ||
+        callback.password !== '' ||
+        callback.search !== '' ||
+        callback.hash !== '' ||
+        !Number.isInteger(port) ||
+        port < 1 ||
+        port > 65_535
+      )
+        throw new Error('Expected a loopback OAuth callback');
+      const query = new URLSearchParams({
+        state: authorize.searchParams.get('state') ?? '',
+        code: 'synthetic-code',
+        picked_file_ids: this.selection,
+      });
+      const status = await new Promise<number | undefined>((resolve, reject) => {
+        get({ hostname: '127.0.0.1', port, path: `/?${query.toString()}`, signal: AbortSignal.timeout(10_000) }, (returned) => {
+          returned.resume();
+          returned.once('end', () => resolve(returned.statusCode));
+          returned.once('error', reject);
+        }).once('error', reject);
+      });
+      expect(status).toBe(200);
       response.writeHead(204).end();
       return;
     }

@@ -150,13 +150,9 @@ export class DriveExporter {
     }
   }
 
-  invalidate(): void {
-    this.active?.abort();
-  }
-
   close(): void {
     this.closed = true;
-    this.invalidate();
+    this.active?.abort();
     this.cancelPicker();
     this.options.authority.close();
   }

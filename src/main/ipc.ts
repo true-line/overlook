@@ -38,7 +38,7 @@ import type { ProtectedLibraryService } from './library/protected-library-servic
 import type { ProtectedExportFacade } from './export/protected-export-runtime.js';
 import { ExportDestinationAuthority } from './export/export-destination-authority.js';
 import type { DisclosureConsentAuthority } from './disclosure/disclosure-consent.js';
-import { registerExportHandlersWith } from './export/export-ipc.js';
+import { registerExportHandlersWith, type DriveExportLifecycle } from './export/export-ipc.js';
 import type { PortableExportRunIntent } from './export/portable/service.js';
 import type { ProtectedWorkflowService } from './library/protected-workflow-service.js';
 import type { OffloadPreflight, OffloadSummary, RestoreOriginalsSummary } from './backup/offload.js';
@@ -1024,8 +1024,9 @@ export function registerExportHandlers(
   getActivity?: () => ActivityFacade,
   destinationAuthority = new ExportDestinationAuthority(),
   consent?: DisclosureConsentAuthority,
+  driveLifecycle?: DriveExportLifecycle,
 ): void {
-  registerExportHandlersWith(getFacade, getActivity, destinationAuthority, consent, ipcMain, wrapHandler);
+  registerExportHandlersWith(getFacade, getActivity, destinationAuthority, consent, ipcMain, wrapHandler, driveLifecycle);
 }
 
 export interface BackupFacade {

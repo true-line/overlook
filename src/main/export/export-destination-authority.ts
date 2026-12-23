@@ -4,13 +4,17 @@ import type { PortableDirectory } from './portable/staging.js';
 
 const DEFAULT_LIFETIME_MS = 5 * 60 * 1000;
 
+interface ScopedDriveDestination extends DriveDestination {
+  readonly assertCurrent: () => void;
+}
+
 interface DestinationGrant {
   readonly authorization: string;
   readonly destination: string;
   readonly expiresAt: number;
   readonly request: string;
   readonly portable: PortableDirectory | undefined;
-  readonly drive: DriveDestination | undefined;
+  readonly drive: ScopedDriveDestination | undefined;
 }
 
 interface ConsumedDestination extends Pick<DestinationGrant, 'destination' | 'portable' | 'drive'> {
@@ -37,9 +41,10 @@ export class ExportDestinationAuthority {
     destination: string,
     now = Date.now(),
     portable?: PortableDirectory,
-    drive?: DriveDestination,
+    drive?: ScopedDriveDestination,
   ): string {
     this.#prune(now);
+    drive?.assertCurrent();
     const authorization = randomUUID();
     this.#bySender.set(senderId, {
       authorization,
@@ -65,6 +70,7 @@ export class ExportDestinationAuthority {
       throw new Error('export destination authorization is invalid or expired');
     }
     this.#bySender.delete(senderId);
+    grant.drive?.assertCurrent();
     if (grant.portable === undefined && grant.drive === undefined) return grant;
     const controller = new AbortController();
     this.#active.set(authorization, { senderId, controller });

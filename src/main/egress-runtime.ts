@@ -189,7 +189,6 @@ export class EgressRuntime {
     this.disclosureService ??= createDisclosureService({
       db: parts.db,
       activity: this.options.activity,
-      onChanged: () => this.exportFacade?.invalidateDrive?.(),
       blobStore: parts.blobStore,
       resolveKey: parts.keyStore.resolver(),
     });

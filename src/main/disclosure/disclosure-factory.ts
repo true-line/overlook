@@ -16,7 +16,6 @@ export function createDisclosureService(options: {
   readonly activity: () => ActivityFacade | undefined;
   readonly blobStore: BlobStore;
   readonly resolveKey: KeyResolver;
-  readonly onChanged?: () => void;
 }): DisclosureService {
   const photos = new PhotosRepository(options.db);
   const sidecars = new SidecarRepository(options.db);
@@ -29,10 +28,7 @@ export function createDisclosureService(options: {
       sidecarStream: (ownerId, contentHash) => options.blobStore.getSidecarStream(ownerId, contentHash, options.resolveKey),
     },
     activity: options.activity,
-    changed: () => {
-      options.onChanged?.();
-      applicationEvents.libraryChanged({ photoIds: [], membership: 'none', disclosurePolicyChanged: true });
-    },
+    changed: () => applicationEvents.libraryChanged({ photoIds: [], membership: 'none', disclosurePolicyChanged: true }),
     audit: (line) => console.info(`[overlook] ${line}`),
   });
 }

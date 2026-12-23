@@ -270,3 +270,71 @@ describe('filesystem export consent adapters (#1141)', () => {
     }
   }
 });
+
+test('Drive rejects a picker grant from another library and revokes a no-widening upload after album membership changes', async (t) => {
+  const fixture = consentFixture(t);
+  const handlers: Handlers = new Map();
+  const listeners = new Set<() => void>();
+  const started = Promise.withResolvers<AbortSignal>();
+  fixture.photos.createAlbum('private-collection', 'Private collection');
+  fixture.service.setOverride('collection', 'private-collection', 'captureTime', 'private');
+  let calls = 0;
+  const facade = stubFacade({
+    pickDriveDestination: () =>
+      Promise.resolve({
+        folder: { id: 'drive-folder', name: 'Drive folder' },
+        account: { id: 'test-account', label: 'test@example.test' },
+      }),
+    run: (_ids, _path, _format, _metadata, _edits, _disclosure, _portable, drive) => {
+      calls += 1;
+      assert.ok(drive);
+      started.resolve(drive.signal);
+      return new Promise((resolve) => drive.signal.addEventListener('abort', () => resolve(RESULT), { once: true }));
+    },
+  });
+  registerExportHandlersWith(
+    () => facade,
+    undefined,
+    new ExportDestinationAuthority(),
+    fixture.authority,
+    {
+      handle: (channel, handler) => {
+        handlers.set(channel, handler);
+      },
+    },
+    (channel, handler) => wrapHandler(channel, handler, { reportError: () => undefined }),
+    {
+      context: () => JSON.stringify([fixture.state.library, fixture.state.epoch]),
+      onLibraryChanged: (listener) => {
+        listeners.add(listener);
+        return () => {
+          listeners.delete(listener);
+        };
+      },
+    },
+  );
+  const options = { destinationKind: 'google-drive', photoIds: ['P1'], mode: 'baked', disclosure: fixture.wire() };
+  const pick = async (): Promise<string> => {
+    const picked = channels.exportPickDestination.response.parse(
+      await invokeExport(handlers, channels.exportPickDestination.name, { intent: { operation: 'selected', ...options } }),
+    );
+    assert.ok(picked.authorization);
+    return picked.authorization;
+  };
+  const stale = await pick();
+  fixture.state.library = 'cloned-library-with-the-same-photo-ids';
+  fixture.state.epoch += 1;
+  assert.deepEqual(await invokeExport(handlers, channels.exportRun.name, { ...options, authorization: stale }), FAILED);
+  assert.equal(calls, 0);
+
+  const authorization = await pick();
+  const running = invokeExport(handlers, channels.exportRun.name, { ...options, authorization });
+  const signal = await started.promise;
+  assert.equal(signal.aborted, false);
+  fixture.photos.addToAlbum('private-collection', ['P1']);
+  for (const notify of listeners) notify();
+  assert.equal(signal.aborted, true);
+  assert.deepEqual(await running, RESULT);
+  assert.equal(calls, 1);
+  assert.equal(listeners.size, 0);
+});

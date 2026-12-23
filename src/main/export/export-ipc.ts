@@ -6,9 +6,42 @@ import type { ExportFacade } from '../ipc.js';
 import type { ExportDestinationAuthority } from './export-destination-authority.js';
 import { authorizeDisclosure, type DisclosureConsentAuthority } from '../disclosure/disclosure-consent.js';
 import { identifyPortableDirectory } from './portable/staging.js';
+import { resolvePayloadMode, type ExportDisclosureIntent } from './export-engine.js';
+import type { DisclosurePreviewRequest } from '../../shared/ipc/disclosure-channels.js';
 
 interface ExportIpcRegistrar {
   readonly handle: (channel: string, handler: (event: { readonly sender: { readonly id: number } }, request: unknown) => unknown) => void;
+}
+
+export interface DriveExportLifecycle {
+  readonly context: () => string;
+  readonly onLibraryChanged: (check: () => void) => () => void;
+}
+
+function guardDriveDisclosure(
+  lifecycle: DriveExportLifecycle,
+  authority: DisclosureConsentAuthority,
+  context: () => void,
+  signal: AbortSignal,
+  request: DisclosurePreviewRequest,
+  disclosure: ExportDisclosureIntent,
+) {
+  const assertBinding = authority.bindCurrentDisclosure(request);
+  const invalidated = new AbortController();
+  const assertCurrent = () => {
+    context();
+    invalidated.signal.throwIfAborted();
+    disclosure.assertCurrent?.();
+  };
+  const release = lifecycle.onLibraryChanged(() => {
+    try {
+      assertCurrent();
+      assertBinding();
+    } catch (error) {
+      invalidated.abort(error);
+    }
+  });
+  return { signal: AbortSignal.any([signal, invalidated.signal]), disclosure: { ...disclosure, assertCurrent }, release };
 }
 
 /** ADR-0032 §6: consent at operation scope is recorded by field NAME only. */
@@ -31,6 +64,7 @@ export function registerExportHandlersWith(
   consent: DisclosureConsentAuthority | undefined,
   registrar: ExportIpcRegistrar,
   wrapHandler: typeof validatedHandler,
+  driveLifecycle?: DriveExportLifecycle,
 ): void {
   let drivePickerSender: number | undefined;
   let cancelDrivePicker: (() => void) | undefined;
@@ -64,20 +98,52 @@ export function registerExportHandlersWith(
                 password: portablePassword,
                 destinationSignal: grant.signal,
               };
-        const result = await Promise.resolve()
-          .then(() =>
-            getFacade().run(
-              authorized.photoIds ?? photoIds,
-              grant.destination,
-              format,
-              metadata,
-              { mode, quality },
+        const ids = authorized.photoIds ?? photoIds;
+        let driveGuard: ReturnType<typeof guardDriveDisclosure> | undefined;
+        let result: Awaited<ReturnType<ExportFacade['run']>>;
+        try {
+          if (grant.drive !== undefined) {
+            if (
+              driveLifecycle === undefined ||
+              consent === undefined ||
+              grant.signal === undefined ||
+              authorized.disclosure === undefined
+            ) {
+              throw new Error('Drive export authorization is unavailable');
+            }
+            const effectiveMode = resolvePayloadMode(format ?? 'original', { mode, quality });
+            driveGuard = guardDriveDisclosure(
+              driveLifecycle,
+              consent,
+              grant.drive.assertCurrent,
+              grant.signal,
+              {
+                boundary: 'export',
+                photoIds: [...ids],
+                destination: authorized.disclosure.destination,
+                operation: authorized.disclosure.operation,
+                mode: effectiveMode,
+                payload: effectiveMode === 'baked' ? 'baked' : 'original',
+                metadata: metadata ?? 'original',
+              },
               authorized.disclosure,
-              portable,
-              grant.drive === undefined || grant.signal === undefined ? undefined : { destination: grant.drive, signal: grant.signal },
-            ),
-          )
-          .finally(grant.release);
+            );
+          }
+          grant.drive?.assertCurrent();
+          result = await getFacade().run(
+            ids,
+            grant.destination,
+            format,
+            metadata,
+            { mode, quality },
+            driveGuard?.disclosure ?? authorized.disclosure,
+            portable,
+            grant.drive === undefined || driveGuard === undefined ? undefined : { destination: grant.drive, signal: driveGuard.signal },
+          );
+        } finally {
+          driveGuard?.release();
+          grant.release?.();
+        }
         const {
           failures: _failures,
           packagePath: _packagePath,
@@ -190,19 +256,27 @@ export function registerExportHandlersWith(
     wrapHandler(channels.exportPickDestination, async ({ intent }) => {
       if (intent.operation === 'selected' && intent.destinationKind === 'google-drive') {
         const facade = getFacade();
-        if (facade.pickDriveDestination === undefined)
+        if (facade.pickDriveDestination === undefined || driveLifecycle === undefined)
           return { path: null, authorization: null, driveError: 'Google Drive export is unavailable in this build.' };
         if (drivePickerSender !== undefined)
           return { path: null, authorization: null, driveError: 'A Google Drive folder selection is already active.' };
         drivePickerSender = event.sender.id;
         cancelDrivePicker = () => facade.cancelDrivePicker?.();
         try {
+          const issuedContext = driveLifecycle.context();
+          const assertCurrent = (): void => {
+            if (driveLifecycle.context() !== issuedContext)
+              throw new Error('The active library changed. Choose the Google Drive folder again.');
+          };
           const drive = await facade.pickDriveDestination();
           if (drive === null) return { path: null, authorization: null };
           return {
             path: drive.folder.name,
             driveAccount: drive.account.label,
-            authorization: destinationAuthority.issue(event.sender.id, intent, drive.folder.name, Date.now(), undefined, drive),
+            authorization: destinationAuthority.issue(event.sender.id, intent, drive.folder.name, Date.now(), undefined, {
+              ...drive,
+              assertCurrent,
+            }),
           };
         } catch (error) {
           return {
