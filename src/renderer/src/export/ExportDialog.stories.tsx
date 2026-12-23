@@ -321,6 +321,8 @@ export const GoogleDriveDestination: Story = {
     const exportButton = body.getByRole('button', { name: 'Export 3 photos' });
     await waitFor(() => expect(exportButton).toBeEnabled());
     await userEvent.click(exportButton);
-    await expect(await body.findByText(/^3 photos exported to Google Drive\./u)).toBeVisible();
+    await expect(
+      await body.findByText(/^3 photos exported to Google Drive\. 1 from RAW previews \(preview resolution\)\.$/u),
+    ).toBeVisible();
   },
 };
