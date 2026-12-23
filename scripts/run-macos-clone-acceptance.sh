@@ -7,6 +7,7 @@ if [[ "${GITHUB_ACTIONS:-}" != true || "${RUNNER_ENVIRONMENT:-}" != github-hoste
 fi
 
 fixture_root=$(mktemp -d "$RUNNER_TEMP/overlook-clone.XXXXXXXX")
+fixture_root=$(cd "$fixture_root" && pwd -P)
 keychain="$fixture_root/overlook-fixture.keychain-db"
 image="$fixture_root/overlook-fixture.sparseimage"
 mount="$fixture_root/mount"
@@ -48,7 +49,7 @@ device=$(/usr/libexec/PlistBuddy -c 'Print :system-entities:0:dev-entry' "$fixtu
 /usr/sbin/diskutil info -plist "$device" > "$fixture_root/exfat-device.plist"
 [[ "$(/usr/libexec/PlistBuddy -c 'Print :VirtualOrPhysical' "$fixture_root/exfat-device.plist")" == Virtual ]]
 exfat_device="$device"
-/usr/sbin/diskutil eraseDisk ExFAT OverlookExfatFixture MBRFormat "$exfat_device"
+/usr/sbin/diskutil eraseDisk ExFAT OVLEXFAT MBRFormat "$exfat_device"
 /usr/bin/hdiutil detach "$exfat_device"
 exfat_device=''
 /usr/bin/hdiutil attach "$exfat_image" -mountpoint "$exfat_mount" -nobrowse
