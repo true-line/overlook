@@ -53,7 +53,7 @@ import type { TouchIdEnableResult, TouchIdStatus } from './crypto/touch-id.js';
 import type { DiagnosticEvent } from './diagnostics/event-contract.js';
 import type { ThemeService } from './theme/theme-service.js';
 import { mutateWithActivity } from './activity/activity-publication.js';
-import type { ActivityFacade } from './activity/activity-publication.js';
+import type { ActivityDraft, ActivityFacade } from './activity/activity-publication.js';
 import { moveCompensationCommand, trashCommand } from './history/command-drafts.js';
 import { registerAlbumIpcHandlers } from './library/album-ipc.js';
 import { registerBoardIpcHandlers } from './library/board-ipc.js';
@@ -1002,6 +1002,7 @@ export interface ExportFacade {
   pickDriveDestination?(): Promise<DriveDestination | null>;
   cancelDrivePicker?(): void;
   discardDrive?(): Promise<void>;
+  acknowledgeDrive?(receipt: string): Promise<void>;
 }
 
 export interface ExportRunResult {
@@ -1013,6 +1014,8 @@ export interface ExportRunResult {
   readonly editSidecars: number;
   readonly packagePath?: string;
   readonly drivePending?: boolean;
+  readonly driveReceipt?: string;
+  readonly driveActivity?: NonNullable<ActivityDraft['identity']>;
   readonly failures: { photoId: string; fileName: string; reason: string }[];
 }
 

@@ -341,6 +341,7 @@ const overlook: OverlookApi = {
   export: Object.freeze({
     pickDestination: createInvoker(channels.exportPickDestination, invokeTransport),
     cancelDrivePicker: createInvoker(channels.exportCancelDrivePicker, invokeTransport),
+    acknowledgeDrive: createInvoker(channels.exportAcknowledgeDrive, invokeTransport),
     discardDrive: createInvoker(channels.exportDiscardDrive, invokeTransport),
     revokeDestination: createInvoker(channels.exportRevokeDestination, invokeTransport),
     run: createInvoker(channels.exportRun, invokeTransport),

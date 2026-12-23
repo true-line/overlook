@@ -168,6 +168,7 @@ export function ExportDialog({ open, photoIds, allPhotos = false, onClose }: Exp
       ? intl.formatMessage(messages.portableProgress)
       : 'Decrypting and writing files';
   const [drivePending, setDrivePending] = useState(false);
+  const [driveReceipt, setDriveReceipt] = useState<string | null>(null);
   const [driveError, setDriveError] = useState<string | null>(null);
   const [pickingDrive, setPickingDrive] = useState(false);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
@@ -304,6 +305,7 @@ export function ExportDialog({ open, photoIds, allPhotos = false, onClose }: Exp
 
   const close = (): void => {
     discardDestination();
+    if (driveReceipt !== null) void window.overlook.export.acknowledgeDrive({ receipt: driveReceipt }).catch(() => undefined);
     onClose();
   };
 
@@ -341,6 +343,7 @@ export function ExportDialog({ open, photoIds, allPhotos = false, onClose }: Exp
         if (summary === null) return;
         setExported(summary.exported);
         setDrivePending('drivePending' in summary && summary.drivePending === true);
+        setDriveReceipt('driveReceipt' in summary && typeof summary.driveReceipt === 'string' ? summary.driveReceipt : null);
         setFailed(summary.failed);
         setFailures(summary.failures);
         setCancelled(summary.cancelled);

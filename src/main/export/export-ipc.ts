@@ -34,6 +34,7 @@ export function registerExportHandlersWith(
 ): void {
   let drivePickerSender: number | undefined;
   let cancelDrivePicker: (() => void) | undefined;
+  const driveReceipts = new Map<number, string>();
   registrar.handle(channels.exportRun.name, (event, request: unknown) =>
     wrapHandler(
       channels.exportRun,
@@ -77,11 +78,20 @@ export function registerExportHandlersWith(
             ),
           )
           .finally(grant.release);
-        const { failures: _failures, packagePath: _packagePath, drivePending: _drivePending, ...summary } = result;
+        const {
+          failures: _failures,
+          packagePath: _packagePath,
+          drivePending: _drivePending,
+          driveReceipt,
+          driveActivity,
+          ...summary
+        } = result;
+        if (driveReceipt !== undefined) driveReceipts.set(event.sender.id, driveReceipt);
         if (result.drivePending !== true)
           getActivity?.().record({
             eventType: 'photo.exported',
-            entityIds: photoIds,
+            entityIds: authorized.photoIds ?? photoIds,
+            ...(driveActivity === undefined ? {} : { identity: driveActivity }),
             outcome: result.failed > 0 || result.cancelled > 0 ? 'partial' : 'succeeded',
             payload: {
               format: format ?? 'original',
@@ -120,7 +130,13 @@ export function registerExportHandlersWith(
               { mode, quality },
               authorized.disclosure,
             );
-      const { failures: _failures, ...summary } = result;
+      const {
+        failures: _failures,
+        drivePending: _drivePending,
+        driveReceipt: _driveReceipt,
+        driveActivity: _driveActivity,
+        ...summary
+      } = result;
       getActivity?.().record({
         eventType: 'photo.exported',
         entityIds: [],
@@ -215,6 +231,15 @@ export function registerExportHandlersWith(
   registrar.handle(channels.exportCancelDrivePicker.name, (event, request: unknown) =>
     wrapHandler(channels.exportCancelDrivePicker, () => {
       if (drivePickerSender === event.sender.id) cancelDrivePicker?.();
+      return {};
+    })(request),
+  );
+  registrar.handle(channels.exportAcknowledgeDrive.name, (event, request: unknown) =>
+    wrapHandler(channels.exportAcknowledgeDrive, async ({ receipt }) => {
+      if (driveReceipts.get(event.sender.id) === receipt) {
+        await getFacade().acknowledgeDrive?.(receipt);
+        driveReceipts.delete(event.sender.id);
+      }
       return {};
     })(request),
   );

@@ -27,7 +27,7 @@ import type { PortableExportRunIntent, PortablePackageService } from './portable
 import type { PortableStages } from './portable/staging.js';
 import { DriveExporter, type DriveExportOptions, type DriveRunGrant } from './google-drive/exporter.js';
 
-export type DrainableExportFacade = ExportFacade & { close(): void; drain(): Promise<void> };
+export type DrainableExportFacade = ExportFacade & { close(): void; drain(): Promise<void>; invalidateDrive?(): void };
 
 export interface PortableExportRuntimeOptions {
   readonly service: PortablePackageService;
@@ -260,6 +260,8 @@ export function createExportRuntime(options: ExportRuntimeOptions): DrainableExp
           pickDriveDestination: () => driveExporter.pick(),
           cancelDrivePicker: () => driveExporter.cancelPicker(),
           discardDrive: () => driveExporter.discard(),
+          acknowledgeDrive: (receipt: string) => driveExporter.acknowledge(receipt),
+          invalidateDrive: () => driveExporter.invalidate(),
         }),
     pickDestination: options.pickDestination,
   };

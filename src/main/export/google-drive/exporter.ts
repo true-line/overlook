@@ -102,6 +102,7 @@ export class DriveExporter {
   private picker: AbortController | undefined;
   private picking: Promise<DriveDestination | null> | undefined;
   private closed = false;
+  private completedReceipt: string | undefined;
   private readonly spool: DriveExportSpool;
   private readonly journal: DriveUploadJournal;
 
@@ -131,20 +132,31 @@ export class DriveExporter {
     this.picker?.abort();
   }
 
+  async acknowledge(receipt: string): Promise<void> {
+    this.admit();
+    if (this.completedReceipt !== receipt) return;
+    await this.discard();
+  }
+
   async discard(): Promise<void> {
     this.admit();
     if (this.active !== undefined) throw new Error('Cancel the active Google Drive export first.');
     this.active = new AbortController();
     try {
       await this.spool.discard();
+      this.completedReceipt = undefined;
     } finally {
       this.active = undefined;
     }
   }
 
+  invalidate(): void {
+    this.active?.abort();
+  }
+
   close(): void {
     this.closed = true;
-    this.active?.abort();
+    this.invalidate();
     this.cancelPicker();
     this.options.authority.close();
   }
@@ -348,8 +360,16 @@ export class DriveExporter {
       if (entry.photoId === null) for (const id of plan.photoIds) completed.add(id);
       else if (entry.photoId !== plan.members[index + 1]?.photoId) completed.add(entry.photoId);
     }
-    await this.spool.discard();
+    admit();
+    this.completedReceipt = plan.receipt;
     return {
+      driveReceipt: plan.receipt,
+      driveActivity: {
+        eventId: plan.activityId,
+        operationId: plan.operationId,
+        rootCorrelationId: plan.operationId,
+        occurredAt: plan.startedAt,
+      },
       ...summary(plan.photoIds, completed.size),
       previewTranscodes: plan.previewTranscodes,
       bakedEdits: plan.bakedEdits,

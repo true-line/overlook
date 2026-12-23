@@ -150,7 +150,7 @@ async function selectOne(page: Page, protection = false): Promise<void> {
 }
 
 test('Drive export from selection verifies the persisted file ID after a lost final response and restart', async ({ launchOverlook }) => {
-  test.setTimeout(170_000);
+  test.setTimeout(200_000);
   const drive = new SyntheticDrive();
   const failures: unknown[] = [];
   const server = createServer((request, response) => {
@@ -191,8 +191,15 @@ test('Drive export from selection verifies the persisted file ID after a lost fi
       `window.overlook.library.page({ source: 'all', limit: 10 }).then((result) => result.photos.some((photo) => photo.contentHash === '${sha256(remote)}'))`,
     );
     expect(matches).toBe(true);
-    await second.page.getByRole('button', { name: 'Done' }).click();
     await second.close();
+    const receipt = await launchOverlook({ userData: first.userData, env });
+    await selectOne(receipt.page);
+    await receipt.page.getByRole('button', { name: 'Export 1 photo', exact: true }).click();
+    await expect(receipt.page.getByText('1 photo exported to Google Drive.')).toBeVisible({ timeout: 30_000 });
+    expect(drive.creates).toEqual(['fixture-1', 'fixture-1']);
+    expect(drive.exactReads).toEqual(['fixture-1']);
+    await receipt.page.getByRole('button', { name: 'Done' }).click();
+    await receipt.close();
 
     drive.selection = 'synthetic-private-folder';
     drive.shared = false;

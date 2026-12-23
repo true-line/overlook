@@ -12,6 +12,7 @@ export type ActivityDraft = {
   readonly entityIds?: readonly string[];
   readonly outcome: ActivityOutcome;
   readonly payload?: ActivityAppend['payload'];
+  readonly identity?: Pick<ActivityAppend, 'eventId' | 'operationId' | 'rootCorrelationId' | 'occurredAt'>;
 };
 
 export interface CommandDraft {
@@ -42,9 +43,11 @@ export function mutateWithActivity<T>(
 }
 
 function materialize(event: ActivityDraft, now = new Date()): ActivityAppend {
+  const { identity, ...draft } = event;
+  if (identity !== undefined) return { ...draft, ...identity };
   const operationId = ulid();
   return {
-    ...event,
+    ...draft,
     eventId: ulid(),
     operationId,
     rootCorrelationId: operationId,

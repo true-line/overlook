@@ -29,6 +29,7 @@ function installStub(custodyFailure?: PhotoCustodyStatus, preflight: PreflightSt
       ),
     revokeDestination: () => Promise.resolve({ revoked: true }),
     cancelDrivePicker: () => Promise.resolve({}),
+    acknowledgeDrive: () => Promise.resolve({}),
     discardDrive: () => Promise.resolve({}),
     runAll: async () => {
       for (let done = 1; done <= IDS.length; done += 1) {
@@ -312,7 +313,7 @@ export const BlockedByDisclosure: Story = {
 export const GoogleDriveDestination: Story = {
   play: async ({ canvasElement }) => {
     const body = within(canvasElement.ownerDocument.body);
-    await userEvent.click(body.getByRole('radio', { name: 'Google Drive', exact: true }));
+    await userEvent.click(body.getByRole('radio', { name: 'Google Drive' }));
     await expect(body.getByRole('button', { name: 'Export 3 photos' })).toBeDisabled();
     await userEvent.click(body.getByRole('button', { name: 'Choose Drive folder…' }));
     await expect(body.getByRole('button', { name: 'Shared photos' })).toBeVisible();

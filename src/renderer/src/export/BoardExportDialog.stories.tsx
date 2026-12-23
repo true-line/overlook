@@ -47,6 +47,7 @@ function installStub(): void {
     pickDestination: () => Promise.resolve({ path: '/Users/demo/Exports', authorization: '00000000-0000-4000-8000-000000000001' }),
     revokeDestination: () => Promise.resolve({ revoked: true }),
     cancelDrivePicker: () => Promise.resolve({}),
+    acknowledgeDrive: () => Promise.resolve({}),
     discardDrive: () => Promise.resolve({}),
     preflight: () => Promise.resolve({ edited: 0, losses: [] }),
     run: () =>

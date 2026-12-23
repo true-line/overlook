@@ -4,6 +4,7 @@ import { lstat, mkdir, readFile, rename, rm, rmdir, writeFile } from 'node:fs/pr
 import path from 'node:path';
 import type { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+import { ulid } from '../../import/ulid.js';
 import { z } from 'zod';
 
 import { createDecryptStream, createEncryptStream } from '../../crypto/envelope.js';
@@ -27,6 +28,10 @@ const member = z.object({
 });
 const plan = z.object({
   version: z.literal(1),
+  receipt: z.uuid(),
+  activityId: z.string(),
+  operationId: z.string(),
+  startedAt: z.iso.datetime(),
   library: z.string().min(1).max(256),
   account: z.string().min(1).max(256),
   folder: z.string().min(1).max(256),
@@ -182,9 +187,21 @@ export class DriveExportSpool {
     }
   }
 
-  async commit(metadata: Omit<DriveStagedPlan, 'version' | 'library' | 'bytes' | 'members'>): Promise<DriveStagedPlan> {
+  async commit(
+    metadata: Omit<DriveStagedPlan, 'version' | 'receipt' | 'activityId' | 'operationId' | 'startedAt' | 'library' | 'bytes' | 'members'>,
+  ): Promise<DriveStagedPlan> {
     if (!(await this.checkDirectory())) throw new Error('Drive export staging unavailable.');
-    const pending = plan.parse({ version: 1, library: this.library, ...metadata, members: this.#members, bytes: this.#used });
+    const pending = plan.parse({
+      version: 1,
+      receipt: randomUUID(),
+      activityId: ulid(),
+      operationId: ulid(),
+      startedAt: new Date().toISOString(),
+      library: this.library,
+      ...metadata,
+      members: this.#members,
+      bytes: this.#used,
+    });
     const encrypted = this.storage.encryptString(JSON.stringify(pending));
     if (encrypted.byteLength > MAX_RECORD) throw new Error('Choose a smaller selection for Google Drive export.');
     const temp = path.join(this.directory, 'manifest.tmp');

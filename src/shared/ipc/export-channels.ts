@@ -59,6 +59,7 @@ const result = z.object({
   editSidecars: z.number().int().nonnegative(),
   packagePath: z.string().optional(),
   drivePending: z.boolean().optional(),
+  driveReceipt: z.uuid().optional(),
   failures: z.array(
     z.object({ photoId: z.string(), fileName: z.string(), reason: z.string(), custody: photoCustodyStatusSchema.optional() }),
   ),
@@ -84,6 +85,7 @@ export const exportChannels = {
   exportRunAll: channel('export:run-all', allExportIntent.omit({ operation: true }).extend({ authorization }), result),
   exportRunBoard: channel('export:run-board', boardExportIntentSchema.extend({ authorization }), boardExportResultSchema),
   exportCancelDrivePicker: channel('export:cancel-drive-picker', z.object({}), z.object({})),
+  exportAcknowledgeDrive: channel('export:acknowledge-drive', z.object({ receipt: z.uuid() }), z.object({})),
   exportDiscardDrive: channel('export:discard-drive', z.object({}), z.object({})),
   exportCancel: channel('export:cancel', z.object({}), z.object({})),
   /** §6 loss report: absent photoIds = every exportable photo (Export all). */
