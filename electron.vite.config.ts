@@ -73,6 +73,7 @@ export default defineConfig({
           'histogram-worker': 'src/main/library/histogram-worker.ts',
           'c2pa-worker': 'src/main/provenance/c2pa-worker.ts',
           'c2pa-wasm-worker': 'src/main/provenance/c2pa-wasm-worker.ts',
+          'portable-crypto-worker': 'src/main/export/portable/portable-crypto-worker.ts',
           // Windows keeps blocking named-pipe syscalls off Electron's main
           // thread while the native addon owns the explicit DACL.
           'windows-pipe-worker': 'src/main/interop/windows-pipe-worker.ts',

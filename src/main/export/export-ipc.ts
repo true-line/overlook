@@ -5,6 +5,7 @@ import type { ActivityFacade } from '../activity/activity-publication.js';
 import type { ExportFacade } from '../ipc.js';
 import type { ExportDestinationAuthority } from './export-destination-authority.js';
 import { authorizeDisclosure, type DisclosureConsentAuthority } from '../disclosure/disclosure-consent.js';
+import { identifyPortableDirectory } from './portable/staging.js';
 
 interface ExportIpcRegistrar {
   readonly handle: (channel: string, handler: (event: { readonly sender: { readonly id: number } }, request: unknown) => unknown) => void;
@@ -32,43 +33,60 @@ export function registerExportHandlersWith(
   wrapHandler: typeof validatedHandler,
 ): void {
   registrar.handle(channels.exportRun.name, (event, request: unknown) =>
-    wrapHandler(channels.exportRun, async ({ photoIds, authorization, format, metadata, mode, quality, disclosure }) => {
-      const authorized = await authorizeDisclosure(consent, {
-        photoIds,
-        boundary: 'export',
-        payload: (mode ?? (format === 'jpeg' ? 'baked' : 'original-sidecars')) === 'baked' ? 'baked' : 'original',
-        mode: mode ?? (format === 'jpeg' ? 'baked' : 'original-sidecars'),
-        metadata,
-        disclosure,
-      });
-      const destination = destinationAuthority.consume(
-        event.sender.id,
-        { operation: 'selected', photoIds, format, metadata, mode, quality, disclosure },
-        authorization,
-      );
-      const result = await getFacade().run(
-        authorized.photoIds ?? photoIds,
-        destination,
-        format,
-        metadata,
-        { mode, quality },
-        authorized.disclosure,
-      );
-      const { failures: _failures, ...summary } = result;
-      getActivity?.().record({
-        eventType: 'photo.exported',
-        entityIds: photoIds,
-        outcome: result.failed > 0 || result.cancelled > 0 ? 'partial' : 'succeeded',
-        payload: {
-          format: format ?? 'original',
-          metadata: metadata ?? 'original',
-          mode: mode ?? null,
-          ...disclosurePayload(authorized.disclosure),
-          ...summary,
-        },
-      });
-      return result;
-    })(request),
+    wrapHandler(
+      channels.exportRun,
+      async ({ photoIds, authorization, format, metadata, mode, quality, disclosure, protection, portablePassword }) => {
+        const authorized = await authorizeDisclosure(consent, {
+          photoIds,
+          boundary: 'export',
+          payload: (mode ?? (format === 'jpeg' ? 'baked' : 'original-sidecars')) === 'baked' ? 'baked' : 'original',
+          mode: mode ?? (format === 'jpeg' ? 'baked' : 'original-sidecars'),
+          metadata,
+          disclosure,
+        });
+        const grant = destinationAuthority.consumeGrant(
+          event.sender.id,
+          { operation: 'selected', photoIds, format, metadata, mode, quality, protection, disclosure },
+          authorization,
+        );
+        const portable =
+          protection === undefined
+            ? undefined
+            : {
+                protection,
+                directory: grant.portable,
+                password: portablePassword,
+                destinationSignal: grant.signal,
+              };
+        const result = await Promise.resolve()
+          .then(() =>
+            getFacade().run(
+              authorized.photoIds ?? photoIds,
+              grant.destination,
+              format,
+              metadata,
+              { mode, quality },
+              authorized.disclosure,
+              portable,
+            ),
+          )
+          .finally(grant.release);
+        const { failures: _failures, packagePath: _packagePath, ...summary } = result;
+        getActivity?.().record({
+          eventType: 'photo.exported',
+          entityIds: photoIds,
+          outcome: result.failed > 0 || result.cancelled > 0 ? 'partial' : 'succeeded',
+          payload: {
+            format: format ?? 'original',
+            metadata: metadata ?? 'original',
+            mode: mode ?? null,
+            ...disclosurePayload(authorized.disclosure),
+            ...summary,
+          },
+        });
+        return result;
+      },
+    )(request),
   );
   registrar.handle(channels.exportRunAll.name, (event, request: unknown) =>
     wrapHandler(channels.exportRunAll, async ({ authorization, metadata, mode, quality, disclosure }) => {
@@ -148,9 +166,15 @@ export function registerExportHandlersWith(
   registrar.handle(channels.exportPickDestination.name, (event, request: unknown) =>
     wrapHandler(channels.exportPickDestination, async ({ intent }) => {
       const path = await getFacade().pickDestination();
+      const portable =
+        path !== null && intent.operation === 'selected' && intent.protection !== undefined
+          ? await identifyPortableDirectory(path).catch(() => {
+              throw new Error('Encrypted export destination could not be verified');
+            })
+          : undefined;
       return {
         path,
-        authorization: path === null ? null : destinationAuthority.issue(event.sender.id, intent, path),
+        authorization: path === null ? null : destinationAuthority.issue(event.sender.id, intent, path, Date.now(), portable),
       };
     })(request),
   );

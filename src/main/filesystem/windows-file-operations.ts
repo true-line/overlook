@@ -8,8 +8,10 @@ import { createInterface } from 'node:readline';
 const workerScript = String.raw`
 $ErrorActionPreference = 'Stop'
 Add-Type -TypeDefinition @'
+using Microsoft.Win32.SafeHandles;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
+using System.Security.Principal;
 using System.Text;
 
 public static class OverlookFilesystem {
@@ -22,11 +24,61 @@ public static class OverlookFilesystem {
   [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
   static extern bool GetVolumeInformationW(string root, System.IntPtr name, uint nameCapacity,
     System.IntPtr serial, System.IntPtr maxComponentLength, System.IntPtr flags, StringBuilder format, uint capacity);
+  [DllImport("advapi32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+  static extern bool ConvertStringSecurityDescriptorToSecurityDescriptorW(string sddl, uint revision,
+    out System.IntPtr descriptor, System.IntPtr size);
+  [DllImport("advapi32.dll", ExactSpelling = true, SetLastError = true)]
+  static extern bool GetSecurityDescriptorDacl(System.IntPtr descriptor, out bool present,
+    out System.IntPtr acl, out bool defaulted);
+  [DllImport("advapi32.dll", ExactSpelling = true)]
+  static extern uint SetSecurityInfo(SafeFileHandle handle, uint objectType, uint information,
+    System.IntPtr owner, System.IntPtr group, System.IntPtr dacl, System.IntPtr sacl);
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+  static extern SafeFileHandle CreateFileW(string path, uint access, uint share, System.IntPtr security,
+    uint disposition, uint flags, System.IntPtr template);
+  [DllImport("kernel32.dll", ExactSpelling = true)]
+  static extern System.IntPtr LocalFree(System.IntPtr memory);
 
   public static void Move(string source, string destination) {
     const uint MOVEFILE_WRITE_THROUGH = 8;
     if (!MoveFileExW(source, destination, MOVEFILE_WRITE_THROUGH))
       throw new Win32Exception(Marshal.GetLastWin32Error());
+  }
+
+  public static void MakePrivate(string directory) {
+    const uint DACL_SECURITY_INFORMATION = 0x00000004;
+    const uint PROTECTED_DACL_SECURITY_INFORMATION = 0x80000000;
+    const uint READ_CONTROL = 0x00020000;
+    const uint WRITE_DAC = 0x00040000;
+    const uint FILE_SHARE_READ_WRITE_DELETE = 7;
+    const uint OPEN_EXISTING = 3;
+    const uint FILE_FLAG_BACKUP_SEMANTICS = 0x02000000;
+    const uint FILE_FLAG_OPEN_REPARSE_POINT = 0x00200000;
+    const uint SE_FILE_OBJECT = 1;
+    using (var current = WindowsIdentity.GetCurrent()) {
+      // Protect and replace the DACL, granting inheritable full control to this user.
+      string sddl = "D:P(A;OICI;FA;;;" + current.User.Value + ")";
+      System.IntPtr descriptor;
+      if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, 1, out descriptor, System.IntPtr.Zero))
+        throw new Win32Exception(Marshal.GetLastWin32Error());
+      try {
+        bool present, defaulted;
+        System.IntPtr dacl;
+        if (!GetSecurityDescriptorDacl(descriptor, out present, out dacl, out defaulted))
+          throw new Win32Exception(Marshal.GetLastWin32Error());
+        if (!present || dacl == System.IntPtr.Zero)
+          throw new Win32Exception(1336); // ERROR_INVALID_ACL
+        using (var handle = CreateFileW(directory, READ_CONTROL | WRITE_DAC, FILE_SHARE_READ_WRITE_DELETE,
+          System.IntPtr.Zero, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, System.IntPtr.Zero)) {
+          if (handle.IsInvalid) throw new Win32Exception(Marshal.GetLastWin32Error());
+          uint status = SetSecurityInfo(handle, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+            System.IntPtr.Zero, System.IntPtr.Zero, dacl, System.IntPtr.Zero);
+          if (status != 0) throw new Win32Exception((int)status);
+        }
+      } finally {
+        LocalFree(descriptor);
+      }
+    }
   }
 
   static string VolumeRoot(string path) {
@@ -60,6 +112,7 @@ while ($null -ne ($line = [Console]::ReadLine())) {
     if ($operation -eq 'move') { [OverlookFilesystem]::Move((Decode-Path $source), (Decode-Path $destination)) }
     elseif ($operation -eq 'format') { $result = [OverlookFilesystem]::Format((Decode-Path $source)) }
     elseif ($operation -eq 'identity') { $result = [OverlookFilesystem]::Identity((Decode-Path $source)) }
+    elseif ($operation -eq 'private') { [OverlookFilesystem]::MakePrivate((Decode-Path $source)) }
     else { throw 'Unknown filesystem operation' }
     [Console]::WriteLine("$id OK $result")
   } catch {
@@ -96,7 +149,7 @@ class WindowsFileWorker {
     this.child.once('exit', () => this.fail());
     this.child.stdin.on('error', () => this.fail());
   }
-  run(operation: 'move' | 'format' | 'identity', ...paths: string[]): Promise<string> {
+  run(operation: 'move' | 'format' | 'identity' | 'private', ...paths: string[]): Promise<string> {
     clearTimeout(this.idle);
     const id = ++this.nextId;
     const arguments_ = paths.map((entry) => Buffer.from(path.toNamespacedPath(entry), 'utf8').toString('base64'));
@@ -139,4 +192,7 @@ export function windowsVolumeFormat(directory: string): Promise<string> {
 
 export function windowsVolumeIdentity(directory: string): Promise<string> {
   return (currentWorker ??= new WindowsFileWorker()).run('identity', directory);
+}
+export async function makeWindowsDirectoryPrivate(directory: string): Promise<void> {
+  await (currentWorker ??= new WindowsFileWorker()).run('private', directory);
 }

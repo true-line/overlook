@@ -1,7 +1,9 @@
 import { EditRevisionRepository } from '../db/edit-revision-repository.js';
 import { PhotosRepository } from '../db/photos-repository.js';
 import { SidecarRepository } from '../db/sidecar-repository.js';
-import { createExportRuntime, type DrainableExportFacade } from './export-runtime.js';
+import { ProvenanceRepository } from '../db/provenance-repository.js';
+import { createExportRuntime, type DrainableExportFacade, type PortableExportRuntimeOptions } from './export-runtime.js';
+import { assetOwnerOf } from '../../shared/library/asset-owner.js';
 import type { ExportDisclosurePlanner } from './export-engine.js';
 import { EphemeralOriginalError, type EphemeralOriginalService } from '../backup/ephemeral-originals.js';
 import type { BlobStore } from '../blobs/blob-store.js';
@@ -20,12 +22,14 @@ export interface ExportFacadeFactoryDeps {
   readonly progress: (done: number, total: number) => void;
   /** ADR-0032 §6 planner (#509). */
   readonly disclosure?: ExportDisclosurePlanner | undefined;
+  readonly portable?: PortableExportRuntimeOptions | undefined;
 }
 
 export function createExportFacade(deps: ExportFacadeFactoryDeps): DrainableExportFacade {
   const repo = new PhotosRepository(deps.db);
   const sidecars = new SidecarRepository(deps.db);
   const revisions = new EditRevisionRepository(deps.db);
+  const provenance = new ProvenanceRepository(deps.db);
   return createExportRuntime({
     repo: { get: (id) => repo.get(id), exportableIds: () => repo.exportableIds() },
     blobs: deps.blobStore,
@@ -45,5 +49,20 @@ export function createExportFacade(deps: ExportFacadeFactoryDeps): DrainableExpo
     pickDestination: deps.pickDestination,
     progress: deps.progress,
     ...(deps.disclosure === undefined ? {} : { disclosure: deps.disclosure }),
+    ...(deps.portable === undefined
+      ? {}
+      : {
+          portable: {
+            ...deps.portable,
+            provenance: (photo) => {
+              const evidence = provenance.get(assetOwnerOf(photo))?.evidence;
+              if (evidence === null || evidence === undefined || evidence.subjectHash !== photo.contentHash) return undefined;
+              const credential =
+                evidence.sources.find((source) => source.kind === 'credential' && source.outcome === 'valid') ??
+                evidence.sources.find((source) => source.kind === 'credential');
+              return { tier: evidence.tier, ...(credential?.kind === 'credential' ? { outcome: credential.outcome } : {}) };
+            },
+          },
+        }),
   });
 }

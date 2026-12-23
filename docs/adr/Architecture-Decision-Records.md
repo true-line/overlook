@@ -46,7 +46,7 @@ decision gets a new ADR that links back to the one it replaces.
 | [ADR-0036](./ADR-0036-Conflict-Safe-Cloud-Library-Sync.md)                                   | Conflict-Safe Cloud Library Sync     | Accepted |
 | [ADR-0037](./ADR-0037-Explicit-Held-Key-Custody-Migration.md)                                | Explicit Held-Key Custody Migration  | Accepted |
 | [ADR-0038](./ADR-0038-Independent-Library-Cloning.md)                                        | Independent Library Cloning          | Proposed |
-| [ADR-0039](./ADR-0039-Portable-Encrypted-Photo-Exports.md)                                   | Portable Encrypted Photo Exports     | Proposed |
+| [ADR-0039](./ADR-0039-Portable-Encrypted-Photo-Exports.md)                                   | Portable Encrypted Photo Exports     | Accepted |
 
 ## Template
 

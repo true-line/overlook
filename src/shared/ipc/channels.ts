@@ -66,6 +66,7 @@ import { embeddingChannels, embeddingEvents } from './embedding-channels.js';
 import { favoriteChannels } from './favorite-channels.js';
 import { photoMetadataChannels } from './photo-metadata-channels.js';
 import { exportChannels } from './export-channels.js';
+import { portableChannels } from './portable-channels.js';
 import { nativeDragChannels, nativeDragSessionSchema } from './native-drag-channels.js';
 import { photoKitChannels, photoKitEvents } from './photo-kit-channels.js';
 import { fileProviderChannels } from './file-provider-channels.js';
@@ -770,6 +771,7 @@ export const channels = {
   restoreStatus: defineChannel('restore:status', z.object({}), restoreStatusSchema),
   // Export engine (#97): decrypt-on-export to a chosen folder.
   ...exportChannels,
+  ...portableChannels,
   // Backup engine (#105): the toolbar's manual trigger. 'disconnected'
   // (#114): providerId null blocks manual runs too, not just auto-backup.
   backupRun: defineChannel(

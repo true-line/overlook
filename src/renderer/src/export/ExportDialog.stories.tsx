@@ -139,7 +139,7 @@ export const Options: Story = {
   play: async ({ canvasElement }) => {
     const body = within(canvasElement.ownerDocument.body);
     await expect(body.getByText('3 photos selected')).toBeVisible();
-    await expect(body.getByText('Files are stored encrypted. Turn this on to write plain, openable files to disk.')).toBeVisible();
+    await expect(body.getByText('Turn this off to write one portable encrypted package.')).toBeVisible();
     // Decrypt ON by default; Export disabled only by the missing destination.
     await expect(body.getByRole('button', { name: /Export 3 photos/u })).toBeDisabled();
     await userEvent.click(body.getByRole('button', { name: /Choose folder/u }));
@@ -150,12 +150,13 @@ export const Options: Story = {
     await expect(body.getByText('Write title, description, and effective tags to a new XMP sidecar.')).toBeVisible();
     await userEvent.click(body.getByRole('radio', { name: 'None' }));
     await expect(body.getByText('Write no metadata sidecars.')).toBeVisible();
-    // Switch OFF: the button disables and the verbatim warning appears.
+    // Switching protection invalidates the plain folder grant.
     await userEvent.click(body.getByRole('switch', { name: 'Decrypt originals' }));
     await expect(body.getByRole('button', { name: /Export 3 photos/u })).toBeDisabled();
-    await expect(body.getByRole('alert')).toHaveTextContent("Without decryption, exported files can't be opened outside Overlook.");
+    await expect(body.getByLabelText('Package password')).toBeVisible();
+    await expect(body.getByLabelText('Confirm password')).toBeVisible();
     await userEvent.click(body.getByRole('switch', { name: 'Decrypt originals' }));
-    await expect(body.queryByRole('alert')).toBeNull();
+    await expect(body.queryByLabelText('Package password')).toBeNull();
   },
 };
 

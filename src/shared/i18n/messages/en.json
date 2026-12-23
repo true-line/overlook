@@ -1133,6 +1133,48 @@
   "export.photoKit.metadataHint": {
     "defaultMessage": "The original bytes, embedded metadata, creation date, and location are preserved where PhotoKit supports them."
   },
+  "export.portable.complete": {
+    "defaultMessage": "Encrypted package saved with {count, plural, one {# photo} other {# photos}}."
+  },
+  "export.portable.confirm": {
+    "defaultMessage": "Confirm password"
+  },
+  "export.portable.failure": {
+    "defaultMessage": "The encrypted package could not be written. Check the destination and credential, then try again."
+  },
+  "export.portable.hint": {
+    "defaultMessage": "Turn this off to write one portable encrypted package."
+  },
+  "export.portable.keyMode": {
+    "defaultMessage": "Generated key"
+  },
+  "export.portable.keyPassword": {
+    "defaultMessage": "Key file password"
+  },
+  "export.portable.mismatch": {
+    "defaultMessage": "The passwords do not match."
+  },
+  "export.portable.password": {
+    "defaultMessage": "Package password"
+  },
+  "export.portable.passwordMode": {
+    "defaultMessage": "Password"
+  },
+  "export.portable.path": {
+    "defaultMessage": "encrypted package path"
+  },
+  "export.portable.progress": {
+    "defaultMessage": "Encrypting package"
+  },
+  "export.portable.protection": {
+    "defaultMessage": "Package protection"
+  },
+  "export.portable.share": {
+    "defaultMessage": "Save the key file separately. Anyone with the package, key file, and key file password can open it."
+  },
+  "export.portable.weak": {
+    "defaultMessage": "Choose a stronger password before exporting."
+  },
   "export.reason.blocked": {
     "defaultMessage": "Include the withheld field, or export Baked."
   },
@@ -3169,6 +3211,81 @@
   },
   "photo.repair.unsupported": {
     "defaultMessage": "Repair is not available for this media type."
+  },
+  "portable.keyring.cancel": {
+    "defaultMessage": "Cancel"
+  },
+  "portable.keyring.cancelling": {
+    "defaultMessage": "Cancelling…"
+  },
+  "portable.keyring.close": {
+    "defaultMessage": "Close"
+  },
+  "portable.keyring.credential": {
+    "defaultMessage": "Open with"
+  },
+  "portable.keyring.error": {
+    "defaultMessage": "The package, credential, or destination could not be verified."
+  },
+  "portable.keyring.extract": {
+    "defaultMessage": "Extract files…"
+  },
+  "portable.keyring.extracted": {
+    "defaultMessage": "Verified files were extracted."
+  },
+  "portable.keyring.extractedPath": {
+    "defaultMessage": "extracted files folder"
+  },
+  "portable.keyring.forget": {
+    "defaultMessage": "Forget…"
+  },
+  "portable.keyring.importAction": {
+    "defaultMessage": "Choose key and package…"
+  },
+  "portable.keyring.importHint": {
+    "defaultMessage": "Choose the saved key file and a package it opens to remember this key on this device."
+  },
+  "portable.keyring.imported": {
+    "defaultMessage": "The verified package key was added to Keyring."
+  },
+  "portable.keyring.key": {
+    "defaultMessage": "Portable export key"
+  },
+  "portable.keyring.keyMode": {
+    "defaultMessage": "Key file"
+  },
+  "portable.keyring.keyPassword": {
+    "defaultMessage": "Key file password"
+  },
+  "portable.keyring.open": {
+    "defaultMessage": "Open encrypted export…"
+  },
+  "portable.keyring.openTitle": {
+    "defaultMessage": "Open encrypted export"
+  },
+  "portable.keyring.passwordMode": {
+    "defaultMessage": "Package password"
+  },
+  "portable.keyring.remember": {
+    "defaultMessage": "Import package key…"
+  },
+  "portable.keyring.rememberTitle": {
+    "defaultMessage": "Import package key"
+  },
+  "portable.keyring.space": {
+    "defaultMessage": "There is not enough free space to extract this package. Free up space or choose another folder."
+  },
+  "portable.keyring.title": {
+    "defaultMessage": "Encrypted photo exports"
+  },
+  "portable.keyring.verified": {
+    "defaultMessage": "The encrypted package and its contents verified successfully."
+  },
+  "portable.keyring.verify": {
+    "defaultMessage": "Verify package"
+  },
+  "portable.keyring.work": {
+    "defaultMessage": "Checking encrypted package…"
   },
   "preview.pending.original": {
     "defaultMessage": "Previews pending — original required on this device"

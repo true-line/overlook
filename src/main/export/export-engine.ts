@@ -170,6 +170,16 @@ export class ExportPreflightError extends Error {
   override readonly name = 'ExportPreflightError';
 }
 
+export interface ExportMember {
+  readonly photo: PhotoRecord;
+  readonly revision: EditRevisionView | null;
+  readonly fileName: string;
+  readonly bytes: number;
+  readonly role: 'photo' | 'source-companion' | 'authored-xmp';
+  readonly expectedHash?: string;
+  readonly preview?: boolean;
+}
+
 export interface ExportEngineDeps {
   /** ADR-0032 §6 planner; absent = every field the boundary carries crosses (unit worlds). */
   readonly disclosure?: ExportDisclosurePlanner | undefined;
@@ -204,6 +214,10 @@ export interface ExportEngineDeps {
    * including on failure. A writer owns its failed-open/partial-file decisions
    * (writeFileCleanly), while the scope disposes abandoned successful writes. */
   readonly writeFile: (path: string, plaintext: Readable, signal?: AbortSignal) => Promise<void>;
+  readonly packageOutput?: {
+    readonly fileName: (name: string) => string;
+    readonly write: (entry: ExportMember, plaintext: Readable) => Promise<void>;
+  };
   /** Removes only successful, uncommitted outputs owned by this entry. */
   readonly removeFile?: ((path: string) => Promise<void>) | undefined;
   readonly exists: (path: string, signal?: AbortSignal) => Promise<boolean>;
@@ -372,7 +386,8 @@ export class ExportEngine {
     }
     const projected = (photo: PhotoRecord): PhotoRecord => projectForDisclosure(photo, plans.get(photo.id) ?? permissivePlan('export'));
     const preflight = new ExportFileWork(signal, (error) => this.reportFailure('preflight', error), this.deps.removeFile);
-    let transforms = new Map<string, EditTransform>();
+    const revisions = new Map<string, EditRevisionView | null>();
+    const transforms = new Map<string, EditTransform>();
     try {
       if (mode === 'original-sidecars' && metadata === 'original') {
         for (const photo of photos) {
@@ -394,13 +409,12 @@ export class ExportEngine {
         }
         disclosure.assertCurrent?.();
       }
-      transforms = new Map(
-        photos.flatMap((photo) => {
-          if (photo === undefined) return [];
-          const head = this.deps.editHead?.(photo.id) ?? null;
-          return [[photo.id, head === null || head.unsupported !== null ? IDENTITY_TRANSFORM : head.transform] as const];
-        }),
-      );
+      for (const photo of photos) {
+        if (photo === undefined) continue;
+        const head = this.deps.editHead?.(photo.id) ?? null;
+        revisions.set(photo.id, head);
+        transforms.set(photo.id, head === null || head.unsupported !== null ? IDENTITY_TRANSFORM : head.transform);
+      }
       // Free-space preflight: the sum of plaintext sizes must fit BEFORE any
       // bytes move — a mid-batch ENOSPC helps nobody. Sidecar bytes count too.
       const needed =
@@ -464,7 +478,8 @@ export class ExportEngine {
           throw new Error(`photo ${id} is not in the library`);
         }
         const transform = transforms.get(photo.id) ?? IDENTITY_TRANSFORM;
-        const unsupported = this.deps.editHead?.(photo.id)?.unsupported ?? null;
+        const revision = revisions.get(photo.id) ?? null;
+        const unsupported = revision?.unsupported ?? null;
         if (mode === 'baked' && unsupported !== null) {
           throw new Error(
             `edit stack has an operation this build cannot render (${unsupported}) — export as Original + XMP or Original only`,
@@ -490,6 +505,7 @@ export class ExportEngine {
         const nominalTargetName = mode === 'baked' ? reExtension(photo.fileName, '.jpg') : photo.fileName;
         let targetName = safeSourceName;
         let fromPreview = false;
+        let bytesWritten = photo.bytes;
         if (mode === 'baked') {
           const bytes = await work.wait(() => this.deps.bufferStream(stream, signal));
           const { jpeg, fromPreview: capped } = await work.wait(() =>
@@ -500,12 +516,21 @@ export class ExportEngine {
             }),
           );
           plaintext = Readable.from([jpeg]);
+          bytesWritten = jpeg.length;
           targetName = reExtension(safeSourceName, '.jpg');
           fromPreview = capped;
         }
         const fileName = await this.resolveCollision(destination, targetName, work);
         disclosure.assertCurrent?.();
-        await work.write(this.containedPath(destination, fileName), plaintext, this.deps.writeFile);
+        await this.writeOutput(destination, work, plaintext, {
+          photo,
+          revision,
+          fileName,
+          bytes: bytesWritten,
+          role: 'photo',
+          preview: fromPreview,
+          ...(mode === 'baked' ? {} : { expectedHash: photo.contentHash }),
+        });
         const editsTravel = mode === 'original-sidecars' && !isIdentityTransform(transform);
         // The generated packet owns the canonical stem (`IMG.xmp`): sidecar
         // consumers associate XMP by stem, so it is written first and, under
@@ -518,6 +543,8 @@ export class ExportEngine {
             ? []
             : [
                 ...(await this.exportAuthoredMetadata(
+                  photo,
+                  revision,
                   metadata === 'overlook' ? projected(photo) : null,
                   editsTravel ? transform : IDENTITY_TRANSFORM,
                   destination,
@@ -525,7 +552,7 @@ export class ExportEngine {
                   work,
                 )),
                 ...(mode === 'original-sidecars' && metadata === 'original'
-                  ? await this.exportSidecars(photo, destination, fileName, disclosure, work)
+                  ? await this.exportSidecars(photo, revision, destination, fileName, disclosure, work)
                   : []),
               ];
         work.check();
@@ -547,6 +574,7 @@ export class ExportEngine {
         const reason = error instanceof Error ? error.message : String(error);
         const failure: ExportFailure = { photoId: id, fileName: photo?.fileName ?? id, reason };
         failures.push(failure);
+        if (this.deps.packageOutput !== undefined) return exportSummary([], failures, 0);
         try {
           const custody = photo === undefined ? undefined : await work.wait(() => failureCustody(this.deps.custodyStatus, photo.id, error));
           if (custody !== undefined) failures[failures.length - 1] = { ...failure, custody };
@@ -595,6 +623,7 @@ export class ExportEngine {
    * (`IMG (2).RAF` → `IMG (2).xmp`), with per-file collision fallback. */
   private async exportSidecars(
     photo: PhotoRecord,
+    revision: EditRevisionView | null,
     destination: string,
     resolvedName: string,
     disclosure: ExportDisclosureIntent,
@@ -617,29 +646,51 @@ export class ExportEngine {
       const extension = sanitizeSidecarExtension(sidecar.fileName);
       const target = await this.resolveCollision(destination, `${stem}${extension}`, work);
       disclosure.assertCurrent?.();
-      await work.write(this.containedPath(destination, target), Readable.from([bytes]), this.deps.writeFile);
+      await this.writeOutput(destination, work, Readable.from([bytes]), {
+        photo,
+        revision,
+        fileName: target,
+        bytes: bytes.length,
+        role: 'source-companion',
+        expectedHash: sidecar.contentHash,
+      });
       written.push(target);
     }
     return written;
   }
 
   private async exportAuthoredMetadata(
-    photo: PhotoRecord | null,
+    photo: PhotoRecord,
+    revision: EditRevisionView | null,
+    projected: PhotoRecord | null,
     transform: EditTransform,
     destination: string,
     resolvedName: string,
     work: ExportFileWork,
   ): Promise<readonly string[]> {
-    const xmp = authoredMetadataXmp(photo, transform);
+    const xmp = authoredMetadataXmp(projected, transform);
     if (xmp === null) return [];
     const dot = resolvedName.lastIndexOf('.');
     const stem = dot <= 0 ? resolvedName : resolvedName.slice(0, dot);
     const target = await this.resolveCollision(destination, `${stem}.xmp`, work);
-    await work.write(this.containedPath(destination, target), Readable.from([xmp]), this.deps.writeFile);
+    await this.writeOutput(destination, work, Readable.from([xmp]), {
+      photo,
+      revision,
+      fileName: target,
+      bytes: xmp.length,
+      role: 'authored-xmp',
+    });
     return [target];
   }
 
+  private writeOutput(destination: string, work: ExportFileWork, plaintext: Readable, entry: ExportMember): Promise<void> {
+    const handles = this.deps.packageOutput;
+    const write = handles === undefined ? this.deps.writeFile : (_path: string, stream: Readable) => handles.write(entry, stream);
+    return work.write(this.containedPath(destination, entry.fileName), plaintext, write);
+  }
+
   private async resolveCollision(destination: string, fileName: string, work: ExportFileWork): Promise<string> {
+    fileName = this.deps.packageOutput?.fileName(fileName) ?? fileName;
     if (!(await work.wait(() => this.deps.exists(this.containedPath(destination, fileName), work.signal)))) {
       return fileName;
     }

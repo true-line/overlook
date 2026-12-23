@@ -2,7 +2,9 @@
 
 ## Status
 
-Proposed for [#490](https://github.com/true-line/overlook/issues/490).
+Accepted 2026-12-23 for [#490](https://github.com/true-line/overlook/issues/490)
+in [#1607](https://github.com/true-line/overlook/pull/1607). Direct Google
+Drive delivery and live acceptance are assigned to #491.
 
 ## Context
 
@@ -17,7 +19,7 @@ verify a portable package key against an external package before it can hold
 that key. Portable exports need their own custody policy because backup,
 recovery, and library envelopes give access to different objects.
 
-## Proposed decision
+## Decision
 
 ### Package and identity formats
 
@@ -179,9 +181,8 @@ recovery, and library envelopes give access to different objects.
   picker, authorization, upload lifecycle, and live acceptance. #490 supplies
   the finalized encrypted artifact that those operations can consume. No
   backup or offload authorization can authorize publishing a user export.
-  The proposed scope split assigns #490's direct Drive requirement to #491
-  and requires owner acceptance before treating local export plus the artifact
-  contract as the completion criteria for #490.
+  Local export and the portable artifact contract are the completion criteria
+  for #490. Direct Drive delivery and live Drive acceptance belong to #491.
 - Before accepting a release, independently review the format integration,
   archive parser, filesystem authority and threat model. Use synthetic v1
   compatibility fixtures for both credential types, native-entry tests for all

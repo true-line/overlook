@@ -757,6 +757,7 @@ function getRestoreRuntime(): RestoreRuntime {
 }
 
 void externalOpen.whenReady().then(async () => {
+  egressRuntime.recoverPortableStages();
   if (nativeDragProbe !== undefined) return runNativeDragInitiationProbe(nativeDragProbe);
   if (await productionInterop.runHeadless()) return;
   if (await exitForReleaseSmokeIfRequested(app)) return;
@@ -831,6 +832,7 @@ void externalOpen.whenReady().then(async () => {
     getImport: getImportService,
     getEmbedding: getEmbeddingService,
     getExport: () => egressRuntime.exports(),
+    getPortablePackages: () => egressRuntime.portablePackages(),
     ...{ getNativeDrag: () => egressRuntime.nativeDrag(), getDisclosure: () => egressRuntime.disclosure() },
     ...{ getPhotoKit: () => egressRuntime.photoKit(), getFileProvider: () => egressRuntime.fileProvider() },
     getKeyStore: () => requireParts('key store').keyStore,

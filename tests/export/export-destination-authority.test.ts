@@ -23,6 +23,23 @@ describe('ExportDestinationAuthority', () => {
     assert.equal(authority.consume(7, selected, authorization, 1_002), '/chosen');
   });
 
+  test('revokes an active encrypted export only for its native-picker caller', () => {
+    const authority = new ExportDestinationAuthority();
+    const intent = { ...selected, protection: 'password' };
+    const destination = { path: '/chosen', identity: 'volume-and-directory', device: 'volume' };
+    const authorization = authority.issue(7, intent, destination.path, 1_000, destination);
+
+    assert.throws(() => authority.consumeGrant(7, selected, authorization, 1_001), /invalid or expired/u);
+    const grant = authority.consumeGrant(7, intent, authorization, 1_001);
+    assert.deepEqual(grant.portable, destination);
+    assert.equal(authority.revoke(8, authorization, 1_002), false);
+    assert.equal(grant.signal?.aborted, false);
+    assert.equal(authority.revoke(7, authorization, 1_003), true);
+    assert.equal(grant.signal?.aborted, true);
+    grant.release?.();
+    assert.equal(authority.revoke(7, authorization, 1_004), false);
+  });
+
   test('expires grants, supersedes reselections, and revokes abandonment', () => {
     const authority = new ExportDestinationAuthority(100);
     const expired = authority.issue(7, selected, '/expired', 1_000);

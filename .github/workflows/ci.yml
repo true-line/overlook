@@ -157,11 +157,9 @@ jobs:
     timeout-minutes: 102
     env:
       INTEROP_IMAGE_TRAIL_ROOT: ${{ github.workspace }}/node_modules/.interop-image-trail
-      # The type-aware lint (eslint with recommendedTypeChecked) needs more than
-      # the runner's default ~2 GB Node heap on this codebase; at the default
-      # ceiling the Lint step dies with "JavaScript heap out of memory" and
-      # exit code 134. The runner has 16 GB, so 4 GB is comfortably inside it.
-      NODE_OPTIONS: --max-old-space-size=4096
+      # The complete type-aware lint needs more than 4 GB here. Keep it within
+      # the hosted runner's memory while preserving the same lint rules.
+      NODE_OPTIONS: --max-old-space-size=6144
 
     steps:
       - name: Checkout
@@ -609,6 +607,17 @@ jobs:
       # Idempotent when the postinstall already fetched it.
       - name: Ensure Electron binary
         run: node node_modules/electron/install.js
+
+      - name: Install the reference age client for portable export acceptance
+        run: |
+          set -euo pipefail
+          age_dir="$(mktemp -d "$RUNNER_TEMP/overlook-age.XXXXXX")"
+          curl --fail --silent --show-error --location --proto '=https' --retry 2 \
+            --output "$age_dir/release.tar.gz" \
+            https://github.com/FiloSottile/age/releases/download/v1.4.0/age-v1.4.0-linux-amd64.tar.gz
+          echo "63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd  $age_dir/release.tar.gz" | sha256sum --check
+          tar -xzf "$age_dir/release.tar.gz" -C "$age_dir" age/age
+          echo "OVERLOOK_REFERENCE_AGE=$age_dir/age/age" >> "$GITHUB_ENV"
 
       # Step-level bound, replacing the guard's --timeout-s 1800 (the :inner entrypoint
       # runs unwrapped here). It must stay below the job's timeout-minutes so a hung Playwright run

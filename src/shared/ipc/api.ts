@@ -309,6 +309,13 @@ export interface OverlookApi {
     readonly preflight: (request: Req<typeof channels.exportPreflight>) => Promise<Res<typeof channels.exportPreflight>>;
     readonly onProgress: (listener: (payload: z.output<typeof events.exportProgress.payload>) => void) => () => void;
   };
+  readonly portable: {
+    readonly keys: () => Promise<Res<typeof channels.portableKeys>>;
+    readonly remember: (request: Req<typeof channels.portableRemember>) => Promise<Res<typeof channels.portableRemember>>;
+    readonly forget: (request: Req<typeof channels.portableForget>) => Promise<Res<typeof channels.portableForget>>;
+    readonly open: (request: Req<typeof channels.portableOpen>) => Promise<Res<typeof channels.portableOpen>>;
+    readonly cancel: () => Promise<Res<typeof channels.portableCancel>>;
+  };
   readonly keys: {
     readonly status: () => Promise<Res<typeof channels.keysStatus>>;
     readonly export: (request: Req<typeof channels.keysExport>) => Promise<Res<typeof channels.keysExport>>;
