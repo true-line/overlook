@@ -60,6 +60,16 @@ while ($null -ne ($line = [Console]::ReadLine())) {
     if ($operation -eq 'move') { [OverlookFilesystem]::Move((Decode-Path $source), (Decode-Path $destination)) }
     elseif ($operation -eq 'format') { $result = [OverlookFilesystem]::Format((Decode-Path $source)) }
     elseif ($operation -eq 'identity') { $result = [OverlookFilesystem]::Identity((Decode-Path $source)) }
+    elseif ($operation -eq 'private') {
+      $target = Decode-Path $source
+      $owner = [Security.Principal.WindowsIdentity]::GetCurrent().User
+      $acl = New-Object Security.AccessControl.DirectorySecurity
+      $acl.SetOwner($owner)
+      $acl.SetAccessRuleProtection($true, $false)
+      $rule = [Security.AccessControl.FileSystemAccessRule]::new($owner, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')
+      $acl.AddAccessRule($rule)
+      Set-Acl -LiteralPath $target -AclObject $acl
+    }
     else { throw 'Unknown filesystem operation' }
     [Console]::WriteLine("$id OK $result")
   } catch {
@@ -96,7 +106,7 @@ class WindowsFileWorker {
     this.child.once('exit', () => this.fail());
     this.child.stdin.on('error', () => this.fail());
   }
-  run(operation: 'move' | 'format' | 'identity', ...paths: string[]): Promise<string> {
+  run(operation: 'move' | 'format' | 'identity' | 'private', ...paths: string[]): Promise<string> {
     clearTimeout(this.idle);
     const id = ++this.nextId;
     const arguments_ = paths.map((entry) => Buffer.from(path.toNamespacedPath(entry), 'utf8').toString('base64'));
@@ -139,4 +149,7 @@ export function windowsVolumeFormat(directory: string): Promise<string> {
 
 export function windowsVolumeIdentity(directory: string): Promise<string> {
   return (currentWorker ??= new WindowsFileWorker()).run('identity', directory);
+}
+export async function makeWindowsDirectoryPrivate(directory: string): Promise<void> {
+  await (currentWorker ??= new WindowsFileWorker()).run('private', directory);
 }

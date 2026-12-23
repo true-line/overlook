@@ -7,5 +7,10 @@
     "sourceMap": true
   },
   "exclude": ["tests/dom", "tests/fixtures"],
-  "files": ["src/shared/i18n/formatjs-contracts.d.ts", "src/main/provenance/c2pa-worker.ts", "src/main/provenance/c2pa-wasm-worker.ts"]
+  "files": [
+    "src/shared/i18n/formatjs-contracts.d.ts",
+    "src/main/provenance/c2pa-worker.ts",
+    "src/main/provenance/c2pa-wasm-worker.ts",
+    "src/main/export/portable/portable-crypto-worker.ts"
+  ]
 }
