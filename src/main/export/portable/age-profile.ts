@@ -71,6 +71,7 @@ async function admittedInput(input: ReadableStream<Uint8Array>, credential: AgeC
 
 export async function transformAge(operation: AgeOperation): Promise<ReadableStream<Uint8Array>> {
   const { credential } = operation;
+  if (credential.kind === 'password' && credential.value.length === 0) throw new Error('The portable export password is missing');
   if (operation.direction === 'encrypt') {
     const encrypter = new Encrypter();
     if (credential.kind === 'password') {

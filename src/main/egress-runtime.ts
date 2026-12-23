@@ -197,14 +197,14 @@ export class EgressRuntime {
     this.fileProviderClose = this.fileProviderService?.close() ?? Promise.resolve();
   }
 
-  drain(): Promise<void> {
-    return Promise.all([
-      this.portableService?.drain() ?? Promise.resolve(),
-      this.exportFacade?.drain() ?? Promise.resolve(),
-      this.dragOut?.drain() ?? Promise.resolve(),
-      this.photoKitService?.drain() ?? Promise.resolve(),
+  async drain(): Promise<void> {
+    await Promise.all([
+      this.portableService?.drain(),
+      this.exportFacade?.drain(),
+      this.dragOut?.drain(),
+      this.photoKitService?.drain(),
       this.fileProviderClose,
-    ]).then(() => undefined);
+    ]);
   }
 
   reset(): void {

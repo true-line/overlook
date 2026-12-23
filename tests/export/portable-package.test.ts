@@ -93,6 +93,7 @@ test('password package round-trips the exact original, checks EOF and publishes 
   assert.deepEqual(await readFile(source), ciphertext);
 
   await assert.rejects(verifyPortablePackage(source, { kind: 'password', value: 'other-password' }, SIGNAL));
+  await assert.rejects(verifyPortablePackage(source, { kind: 'password', value: '' }, SIGNAL));
   const truncated = path.join(root, 'truncated.age');
   await writeFile(truncated, ciphertext.subarray(0, -1));
   await assert.rejects(
