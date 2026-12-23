@@ -61,12 +61,13 @@ export interface PortableExtraction {
   readonly blocked: readonly string[];
   readonly credential: AgeCredential;
   readonly stages: PortableStages;
+  readonly requireSpace?: typeof requirePortableSpace;
   readonly signal: AbortSignal;
   readonly admit: () => void;
 }
 
 export async function extractPortablePackage(options: PortableExtraction): Promise<string> {
-  const { source, destination, credential, stages, signal } = options;
+  const { source, destination, credential, stages, signal, requireSpace = requirePortableSpace } = options;
   const scratch = await identifyPortableDirectory(options.scratch);
   await assertPortableDestination(destination, options.blocked);
   const input = await open(source, constants.O_RDONLY | constants.O_NONBLOCK);
@@ -80,8 +81,8 @@ export async function extractPortablePackage(options: PortableExtraction): Promi
     const scratchBudget = size + scratchBlock * 2;
     const maxMembers = Math.min(MAX_MEMBERS, Math.floor(size / BLOCK_BYTES));
     const outputBudget = size + outputBlock * (maxMembers + 2);
-    await requirePortableSpace(scratch.path, scratchBudget);
-    await requirePortableSpace(destination.path, outputBudget + (scratch.device === destination.device ? scratchBudget : 0));
+    await requireSpace(scratch.path, scratchBudget);
+    await requireSpace(destination.path, outputBudget + (scratch.device === destination.device ? scratchBudget : 0));
     snapshot = await stages.open(scratch, true);
     snapshotPath = path.join(snapshot.directory, 'package.age');
     await pipeline(readCiphertext(input, size, signal), createWriteStream(snapshotPath, { flags: 'wx', mode: 0o600 }), { signal });
@@ -100,7 +101,7 @@ export async function extractPortablePackage(options: PortableExtraction): Promi
       );
       options.admit();
       const stats = await statfs(destination.path);
-      await requirePortableSpace(
+      await requireSpace(
         destination.path,
         manifest.members.reduce((sum, member) => sum + Math.ceil(member.bytes / stats.bsize) * stats.bsize, 65_536),
       );
@@ -132,7 +133,10 @@ export async function extractPortablePackage(options: PortableExtraction): Promi
         );
         options.admit();
         const target = path.join(destination.path, `Overlook export ${Date.now()}`);
-        await publishPortableDirectory(stage, destination, target, signal);
+        await publishPortableDirectory(stage, destination, target, () => {
+          signal.throwIfAborted();
+          options.admit();
+        });
         return target;
       } finally {
         await stage.dispose();

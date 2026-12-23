@@ -55,10 +55,16 @@ export async function assertPortableDestination(directory: PortableDirectory, ex
   }
 }
 
+export class PortableSpaceError extends Error {
+  constructor() {
+    super('The portable export destination has insufficient space');
+  }
+}
+
 export async function requirePortableSpace(directory: string, bytes: number): Promise<void> {
   const fs = await statfs(directory, { bigint: true });
   if (!Number.isSafeInteger(bytes) || bytes < 0 || fs.bavail * fs.bsize < BigInt(bytes)) {
-    throw new Error('The portable export destination has insufficient space');
+    throw new PortableSpaceError();
   }
 }
 
@@ -197,12 +203,11 @@ export async function publishPortableDirectory(
   stage: PortableStage,
   parent: PortableDirectory,
   target: string,
-  signal: AbortSignal,
+  admit: () => void,
 ): Promise<void> {
   await stage.assertOwned();
   await syncDirectoryEntry(stage.directory);
   await assertPortableDestination(parent, []);
-  signal.throwIfAborted();
-  await publishStagedDirectory(stage.directory, target);
+  await publishStagedDirectory(stage.directory, target, admit);
   await syncDirectoryEntry(parent.path);
 }

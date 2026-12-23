@@ -1097,6 +1097,7 @@ export const en = {
   "portable.keyring.passwordMode": "Package password",
   "portable.keyring.remember": "Import package key…",
   "portable.keyring.rememberTitle": "Import package key",
+  "portable.keyring.space": "There is not enough free space to extract this package. Free up space or choose another folder.",
   "portable.keyring.title": "Encrypted photo exports",
   "portable.keyring.verified": "The encrypted package and its contents verified successfully.",
   "portable.keyring.verify": "Verify package",

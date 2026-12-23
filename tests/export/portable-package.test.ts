@@ -15,7 +15,8 @@ import { packageMemberHeader, ArchiveInput } from '../../src/main/export/portabl
 import { openIdentityFile, saveIdentityFile } from '../../src/main/export/portable/identity-file.js';
 import { extractPortablePackage, verifyPortablePackage } from '../../src/main/export/portable/open-package.js';
 import { PortableArchiveWriter, readPortableArchive } from '../../src/main/export/portable/package-archive.js';
-import { identifyPortableDirectory, PortableStages } from '../../src/main/export/portable/staging.js';
+import { identifyPortableDirectory, PortableStages, PortableSpaceError } from '../../src/main/export/portable/staging.js';
+import { PortablePackageService } from '../../src/main/export/portable/service.js';
 import type { AgeCredential } from '../../src/main/export/portable/age-profile.js';
 import { PortableKeyring } from '../../src/main/export/portable/keyring.js';
 import { publishStagedDirectory } from '../../src/main/filesystem/exclusive-directory.js';
@@ -184,10 +185,109 @@ test('archive headers carry large POSIX pax sizes and enforce the ending and pat
   const size = 8 * 1024 ** 3;
   const large = packageMemberHeader(PATH, size);
   assert.deepEqual(await new ArchiveInput(Readable.from([large])).member(), { name: PATH, size });
+  const fallbackHeader = large.subarray(large.length - 512);
+  fallbackHeader.write('00000000007\0', 124, 'ascii');
+  fallbackHeader.fill(0x20, 148, 156);
+  const checksum = fallbackHeader.reduce((sum, byte) => sum + byte, 0);
+  fallbackHeader.write(checksum.toString(8).padStart(6, '0') + '\0 ', 148, 'ascii');
+  assert.deepEqual(await new ArchiveInput(Readable.from([large])).member(), { name: PATH, size });
   assert.throws(() => packageMemberHeader('files/../other.jpg', 1));
   assert.throws(() => packageMemberHeader('files/CON.jpg', 1));
   const trailing = Buffer.concat([Buffer.alloc(1024), Buffer.from([1])]);
   await assert.rejects(new ArchiveInput(Readable.from([trailing])).member());
+});
+
+test('capacity is checked before a snapshot and again before plaintext staging', async (t) => {
+  const { root, scratch, target, stages } = await world(t);
+  const source = path.join(root, 'bundle.age');
+  const credential = { kind: 'identity', value: await generateX25519Identity() } as const;
+  await packageFile(source, credential);
+  const destination = await identifyPortableDirectory(target);
+  const openStage = t.mock.method(stages, 'open');
+  for (const blockedCheck of [1, 2, 3]) {
+    let checks = 0;
+    await assert.rejects(
+      extractPortablePackage({
+        source,
+        scratch,
+        destination,
+        blocked: [],
+        stages,
+        credential,
+        signal: SIGNAL,
+        admit() {},
+        requireSpace: () => (++checks === blockedCheck ? Promise.reject(new PortableSpaceError()) : Promise.resolve()),
+      }),
+      PortableSpaceError,
+    );
+    assert.equal(checks, blockedCheck);
+    assert.equal(openStage.mock.callCount(), blockedCheck < 3 ? 0 : 1);
+    assert.deepEqual(await readdir(target), []);
+    assert.deepEqual(await readdir(scratch), []);
+  }
+});
+
+test('shutdown drains an active native picker even if the picker answers after lock', { timeout: 5000 }, async (t) => {
+  const { root, stages } = await world(t);
+  const destination = path.join(root, 'late.age');
+  const keys = new PortableKeyring(path.join(root, 'keys'), {
+    available: () => Promise.resolve(false),
+    encrypt: () => Promise.reject(new Error('No keystore in this fixture')),
+    decrypt: () => Promise.reject(new Error('No keystore in this fixture')),
+  });
+  let signalStarted: () => void = () => undefined;
+  let answerPicker: (file: string) => void = () => undefined;
+  const started = new Promise<void>((resolve) => {
+    signalStarted = resolve;
+  });
+  const picker = new Promise<string>((resolve) => {
+    answerPicker = resolve;
+  });
+  const cancelPicker = () => Promise.resolve(null);
+  const service = new PortablePackageService({
+    allowed: () => true,
+    profile: root,
+    blocked: [],
+    stages,
+    keys,
+    pickPackage() {
+      signalStarted();
+      return picker;
+    },
+    pickKeyFile: cancelPicker,
+    pickExtraction: cancelPicker,
+    saveKeyFile: cancelPicker,
+    confirmForget: () => Promise.resolve(false),
+  });
+  const opening = assert.rejects(service.open({ kind: 'password', password: PASSWORD }, false), { name: 'AbortError' });
+  await started;
+  service.close();
+  await service.drain();
+  await opening;
+  answerPicker(destination);
+  assert.deepEqual(await readdir(path.join(root, 'journal')), []);
+});
+
+test('a cancellation during native binding preparation leaves the extracted directory private', async (t) => {
+  const { target } = await world(t);
+  const stage = path.join(target, 'stage');
+  const published = path.join(target, 'published');
+  await mkdir(stage);
+  await writeFile(path.join(stage, 'synthetic'), 'private test bytes');
+  const controller = new AbortController();
+  await assert.rejects(
+    publishStagedDirectory(
+      stage,
+      published,
+      () => controller.signal.throwIfAborted(),
+      async () => {
+        controller.abort();
+        return (await import('koffi')).default;
+      },
+    ),
+    { name: 'AbortError' },
+  );
+  assert.deepEqual(await readdir(target), ['stage']);
 });
 
 test('restart removes owned staging and atomic directory publication preserves a collision', async (t) => {

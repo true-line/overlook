@@ -3,6 +3,7 @@ import { ipcMain } from 'electron';
 import { channels } from '../../shared/ipc/channels.js';
 import { wrapHandler } from '../../shared/ipc/registry.js';
 import type { PortablePackageService } from './portable/service.js';
+import { PortableSpaceError } from './portable/staging.js';
 
 export function registerPortableHandlers(getService: () => PortablePackageService, admit: () => void): void {
   ipcMain.handle(channels.portableKeys.name, (_event, request: unknown) =>
@@ -26,7 +27,12 @@ export function registerPortableHandlers(getService: () => PortablePackageServic
   ipcMain.handle(channels.portableOpen.name, (_event, request: unknown) =>
     wrapHandler(channels.portableOpen, async ({ credential, extract }) => {
       admit();
-      return getService().open(credential, extract);
+      try {
+        return await getService().open(credential, extract);
+      } catch (error) {
+        if (error instanceof PortableSpaceError) return { verified: false, path: null, problem: 'insufficient-space' as const };
+        throw error;
+      }
     })(request),
   );
   ipcMain.handle(channels.portableCancel.name, (_event, request: unknown) =>

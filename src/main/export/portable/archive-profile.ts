@@ -212,7 +212,6 @@ export class ArchiveInput {
     if (regular.type !== '0') throw new Error('A pax header must precede a regular member');
     const name = archivePath(override.name ?? regular.name);
     if (name === MANIFEST_PATH) throw new Error('The manifest must use a regular header');
-    if (override.size !== undefined && regular.size !== 0) throw new Error('Conflicting portable member sizes');
     return { name, size: override.size ?? regular.size };
   }
 

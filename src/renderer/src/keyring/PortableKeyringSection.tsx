@@ -34,6 +34,10 @@ const messages = defineMessages({
   extracted: { id: 'portable.keyring.extracted', defaultMessage: 'Verified files were extracted.' },
   imported: { id: 'portable.keyring.imported', defaultMessage: 'The verified package key was added to Keyring.' },
   error: { id: 'portable.keyring.error', defaultMessage: 'The package, credential, or destination could not be verified.' },
+  space: {
+    id: 'portable.keyring.space',
+    defaultMessage: 'There is not enough free space to extract this package. Free up space or choose another folder.',
+  },
   extractedPath: { id: 'portable.keyring.extractedPath', defaultMessage: 'extracted files folder' },
 });
 
@@ -110,7 +114,7 @@ function PortablePackageDialog({ mode, onClose }: { readonly mode: DialogMode; r
   const intl = useIntl();
   const [method, setMethod] = useState<CredentialMode>('password');
   const [password, setPassword] = useState('');
-  const [status, setStatus] = useState<'idle' | 'busy' | 'cancelling' | 'verified' | 'extracted' | 'imported' | 'error'>('idle');
+  const [status, setStatus] = useState<'idle' | 'busy' | 'cancelling' | 'verified' | 'extracted' | 'imported' | 'error' | 'space'>('idle');
   const [path, setPath] = useState<string | null>(null);
   const remembered = mode.kind === 'open' ? mode.id : undefined;
   const busy = status === 'busy' || status === 'cancelling';
@@ -129,7 +133,9 @@ function PortablePackageDialog({ mode, onClose }: { readonly mode: DialogMode; r
       const credential = remembered === undefined ? { kind: method, password } : { kind: 'remembered' as const, id: remembered };
       const result = await api.open({ credential, extract });
       setPath(result.path);
-      setStatus(!result.verified ? 'idle' : result.path === null ? 'verified' : 'extracted');
+      setStatus(
+        result.problem === 'insufficient-space' ? 'space' : !result.verified ? 'idle' : result.path === null ? 'verified' : 'extracted',
+      );
     };
     setPassword('');
     void run().catch(() => setStatus((current) => (current === 'cancelling' ? 'idle' : 'error')));
@@ -200,7 +206,7 @@ function PortablePackageDialog({ mode, onClose }: { readonly mode: DialogMode; r
         ) : null}
         {complete ? <p role="status">{intl.formatMessage(messages[status])}</p> : null}
         {path === null ? null : <CopyableValue value={path} label={intl.formatMessage(messages.extractedPath)} />}
-        {status === 'error' ? <p role="alert">{intl.formatMessage(messages.error)}</p> : null}
+        {status === 'error' || status === 'space' ? <p role="alert">{intl.formatMessage(messages[status])}</p> : null}
       </div>
     </Dialog>
   );

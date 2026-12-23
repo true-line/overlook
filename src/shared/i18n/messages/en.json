@@ -3272,6 +3272,9 @@
   "portable.keyring.rememberTitle": {
     "defaultMessage": "Import package key"
   },
+  "portable.keyring.space": {
+    "defaultMessage": "There is not enough free space to extract this package. Free up space or choose another folder."
+  },
   "portable.keyring.title": {
     "defaultMessage": "Encrypted photo exports"
   },

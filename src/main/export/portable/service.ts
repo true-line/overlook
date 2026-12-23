@@ -30,6 +30,20 @@ interface PortablePackageServiceOptions {
   readonly confirmForget: () => Promise<boolean>;
 }
 
+async function waitForPicker<T>(signal: AbortSignal, choose: () => Promise<T>): Promise<T> {
+  signal.throwIfAborted();
+  let onAbort: () => void = () => undefined;
+  try {
+    const aborted = new Promise<never>((_resolve, reject) => {
+      onAbort = () => reject(signal.reason instanceof Error ? signal.reason : new Error('Portable operation was cancelled'));
+      signal.addEventListener('abort', onAbort, { once: true });
+    });
+    return await Promise.race([aborted, choose()]);
+  } finally {
+    signal.removeEventListener('abort', onAbort);
+  }
+}
+
 export class PortablePackageService {
   private active: AbortController | undefined;
   private pending: Promise<unknown> = Promise.resolve();
@@ -47,7 +61,7 @@ export class PortablePackageService {
     assertStrongPassword(input.password);
     return this.perform(async (activeSignal, admit) => {
       if (mode === 'password') return produce({ kind: 'password', value: input.password }, activeSignal, admit);
-      const target = await this.options.saveKeyFile();
+      const target = await waitForPicker(activeSignal, this.options.saveKeyFile);
       admit();
       if (target === null) return null;
       const identity = await generateX25519Identity();
@@ -69,10 +83,10 @@ export class PortablePackageService {
     return this.perform(async (signal, admit) => {
       if (!(await this.options.keys.available())) throw new Error('Remembering keys requires a secure operating system key store');
       admit();
-      const keyFile = await this.options.pickKeyFile();
+      const keyFile = await waitForPicker(signal, this.options.pickKeyFile);
       admit();
       if (keyFile === null) return { remembered: false };
-      const source = await this.options.pickPackage();
+      const source = await waitForPicker(signal, this.options.pickPackage);
       admit();
       if (source === null) return { remembered: false };
       const identity = await openIdentityFile(keyFile, password, signal);
@@ -83,8 +97,8 @@ export class PortablePackageService {
   }
 
   forget(id: string): Promise<{ removed: boolean }> {
-    return this.perform(async (_signal, admit) => {
-      const confirm = await this.options.confirmForget();
+    return this.perform(async (signal, admit) => {
+      const confirm = await waitForPicker(signal, this.options.confirmForget);
       admit();
       if (!confirm) return { removed: false };
       await this.options.keys.remove(id, admit);
@@ -94,7 +108,7 @@ export class PortablePackageService {
 
   open(input: PortableOpenCredential, extract: boolean): Promise<{ verified: boolean; path: string | null }> {
     return this.perform(async (signal, admit) => {
-      const source = await this.options.pickPackage();
+      const source = await waitForPicker(signal, this.options.pickPackage);
       admit();
       if (source === null) return { verified: false, path: null };
       const credential = await this.credential(input, signal, admit);
@@ -104,7 +118,7 @@ export class PortablePackageService {
         admit();
         return { verified: true, path: null };
       }
-      const output = await this.options.pickExtraction();
+      const output = await waitForPicker(signal, this.options.pickExtraction);
       admit();
       if (output === null) return { verified: false, path: null };
       const destination = await identifyPortableDirectory(output);
@@ -145,7 +159,7 @@ export class PortablePackageService {
   private async credential(input: PortableOpenCredential, signal: AbortSignal, admit: () => void): Promise<AgeCredential | null> {
     if (input.kind === 'password') return { kind: 'password', value: input.password };
     if (input.kind === 'remembered') return { kind: 'identity', value: await this.options.keys.release(input.id, admit) };
-    const file = await this.options.pickKeyFile();
+    const file = await waitForPicker(signal, this.options.pickKeyFile);
     admit();
     return file === null ? null : { kind: 'identity', value: await openIdentityFile(file, input.password, signal) };
   }

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, readFileSync, readdirSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
 
@@ -8,6 +8,8 @@ import { test, expect } from './support/app.js';
 import { mkE2eTmpDir } from './support/tmp-dir.js';
 
 const PASSWORD = 'Synthetic-Portable-E2E_2026';
+const SOURCE_XMP =
+  '<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:dc="http://purl.org/dc/elements/1.1/"><rdf:Description><dc:subject><rdf:Bag><rdf:li>Portable export fixture</rdf:li></rdf:Bag></dc:subject></rdf:Description></rdf:RDF></x:xmpmeta>';
 const digest = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
 
 async function exportSelection(page: Page, mode: string, protection?: 'password' | 'key'): Promise<void> {
@@ -64,17 +66,28 @@ test('portable export recovers all three payload modes with standard age and ope
 
   const work = mkE2eTmpDir('overlook-portable-e2e-');
   const source = path.join(work, 'sender');
+  const card = path.join(work, 'card');
   const recipient = path.join(work, 'recipient');
   const extraction = path.join(work, 'extracted');
-  for (const directory of [source, recipient, extraction]) mkdirSync(directory);
+  for (const directory of [source, card, recipient, extraction]) mkdirSync(directory);
+  const input = path.join(card, 'IMG_4028.JPG');
+  copyFileSync(path.join(import.meta.dirname, '../fixtures/exif/exif-stripped.jpg'), input);
+  writeFileSync(path.join(card, 'IMG_4028.xmp'), SOURCE_XMP);
   const keyFile = path.join(source, 'package.key.age');
   const first = await launchOverlook({
     prefix: 'overlook-portable-sender-',
-    env: { OVERLOOK_SEED: '4', OVERLOOK_EXPORT_DESTINATION: source, OVERLOOK_PORTABLE_KEY_OUTPUT: keyFile },
+    readyTestId: null,
+    env: { OVERLOOK_SEED: '0', OVERLOOK_IMPORT_SOURCE: card, OVERLOOK_EXPORT_DESTINATION: source, OVERLOOK_PORTABLE_KEY_OUTPUT: keyFile },
   });
   const { page } = first;
+  await page.getByRole('button', { name: 'Start a new library' }).click();
+  await page.getByRole('button', { name: 'Import', exact: true }).click();
+  await expect(page.getByText(/JPG · 1 sidecar$/u)).toBeVisible();
+  await page.getByRole('button', { name: 'Import 1 photo', exact: true }).click();
+  await expect(page.getByText('All 1 photo imported and encrypted.')).toBeVisible({ timeout: 30_000 });
+  await page.getByRole('button', { name: 'Show in library' }).click();
   await page.locator('.ovl-tile__img').first().waitFor();
-  await page.locator('.ovl-grid__cell').nth(1).click();
+  await page.locator('.ovl-grid__cell').first().click();
   await expect(page.getByTestId('lightbox')).toContainText('IMG_4028.JPG');
   await expect(page.getByTestId('lightbox-viewport')).toHaveAttribute('data-load-state', 'decoded');
   await page.getByRole('button', { name: /^Rotate clockwise/u }).click();
@@ -87,6 +100,8 @@ test('portable export recovers all three payload modes with standard age and ope
   await exportSelection(page, 'Bake');
   const original = readFileSync(path.join(source, 'IMG_4028.JPG'));
   const sidecar = readFileSync(path.join(source, 'IMG_4028.xmp'));
+  expect(original).toEqual(readFileSync(input));
+  expect(readFileSync(path.join(source, 'IMG_4028 (1).xmp'))).toEqual(Buffer.from(SOURCE_XMP));
   const baked = readFileSync(path.join(source, 'IMG_4028.jpg'));
   const emit = async (mode: string, protection: 'password' | 'key'): Promise<string> => {
     const before = new Set(readdirSync(source));
@@ -111,9 +126,16 @@ test('portable export recovers all three payload modes with standard age and ope
   expect(independentOriginal.filenames).toEqual(['files/IMG_4028.JPG', 'manifest.json']);
   expect(digest(independentOriginal.read('files/IMG_4028.JPG'))).toBe(digest(original));
   const independentSidecar = recoverWithReference(age, recipient, path.join(recipient, 'with-sidecar.age'), 'with-sidecar');
-  expect(independentSidecar.filenames).toEqual(['files/IMG_4028.JPG', 'files/IMG_4028.xmp', 'manifest.json']);
+  expect(independentSidecar.filenames).toEqual(['files/IMG_4028.JPG', 'files/IMG_4028.xmp', 'files/IMG_4028 (1).xmp', 'manifest.json']);
   expect(digest(independentSidecar.read('files/IMG_4028.JPG'))).toBe(digest(original));
   expect(independentSidecar.read('files/IMG_4028.xmp')).toEqual(sidecar);
+  expect(independentSidecar.read('files/IMG_4028 (1).xmp')).toEqual(Buffer.from(SOURCE_XMP));
+  const manifest = JSON.parse(independentSidecar.read('manifest.json').toString('utf8')) as { members: { path: string; role: string }[] };
+  expect(manifest.members).toEqual([
+    expect.objectContaining({ path: 'files/IMG_4028.JPG', role: 'photo' }),
+    expect.objectContaining({ path: 'files/IMG_4028.xmp', role: 'authored-xmp' }),
+    expect.objectContaining({ path: 'files/IMG_4028 (1).xmp', role: 'source-companion' }),
+  ]);
   expect(sidecar.toString('utf8')).toContain('tiff:Orientation="6"');
   const independentBaked = recoverWithReference(age, recipient, receivedGenerated, 'baked', receivedKey);
   expect(independentBaked.filenames).toEqual(['files/IMG_4028.jpg', 'manifest.json']);

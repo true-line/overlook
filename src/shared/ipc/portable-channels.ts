@@ -38,7 +38,7 @@ export const portableChannels = {
   portableOpen: channel(
     'portable:open-package',
     z.strictObject({ credential: openCredential, extract: z.boolean() }),
-    z.object({ verified: z.boolean(), path: z.string().nullable() }),
+    z.object({ verified: z.boolean(), path: z.string().nullable(), problem: z.literal('insufficient-space').optional() }),
   ),
   portableCancel: channel('portable:cancel', z.strictObject({}), z.object({})),
 };
