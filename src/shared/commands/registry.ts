@@ -67,6 +67,7 @@ const commandLabels = defineMessages({
   'app.search.focus': { id: 'commands.app.search.focus', defaultMessage: 'Focus search' },
   'library.switch': { id: 'commands.library.switch', defaultMessage: 'Switch Library…' },
   'library.move': { id: 'commands.library.move', defaultMessage: 'Move Library…' },
+  'library.clone': { id: 'commands.library.clone', defaultMessage: 'Clone library…' },
   'library.new': { id: 'commands.library.new', defaultMessage: 'New Library…' },
   'library.import': { id: 'commands.library.import', defaultMessage: 'Import Photos…' },
   'library.exportAll': { id: 'commands.library.exportAll', defaultMessage: 'Export All Unencrypted…' },
@@ -226,6 +227,12 @@ export const COMMANDS: readonly CommandDescriptor[] = [
     primaryModifier: true,
     shift: true,
     native: { menu: 'file', lockSafe: false, queueable: true },
+  },
+  {
+    id: 'library.clone',
+    label: label('library.clone', 'Clone library…'),
+    surfaces: [],
+    target: 'focused-item',
   },
   {
     id: 'library.new',

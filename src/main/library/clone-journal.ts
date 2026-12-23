@@ -25,23 +25,31 @@ const cloneJournalSchema = z
     id: libraryIdSchema,
     sourceId: libraryIdSchema,
     root: z.string().refine((root) => path.isAbsolute(root)),
+    destinationIdentity: z.string().min(1).optional(),
+    destinationId: libraryIdSchema.optional(),
     name: libraryDisplayNameSchema,
     createdAt: z.string().datetime(),
     state: z.enum(['copying', 'verified']),
     protectedCopy: z.boolean().optional(),
     lockedCopy: z.boolean().optional(),
+    restartPending: z.boolean().optional(),
+    anchorWritePending: z.boolean().optional(),
   })
   .strict()
-  .refine(({ id, sourceId }) => id !== sourceId);
+  .refine(({ id, sourceId, destinationId }) => id !== sourceId && destinationId !== sourceId);
 
 export type CloneJournal = z.output<typeof cloneJournalSchema>;
+
+export function cloneDestinationId(journal: CloneJournal): string {
+  return journal.destinationId ?? journal.id;
+}
 
 function missing(error: unknown): boolean {
   return (error as NodeJS.ErrnoException).code === 'ENOENT';
 }
 
 export function clonePackagePath(journal: CloneJournal): string {
-  return ensureLibraryDocumentPath(path.join(journal.root, `Library-${journal.id}`));
+  return ensureLibraryDocumentPath(path.join(journal.root, `Library-${cloneDestinationId(journal)}`));
 }
 
 /** Never infer ownership from the reserved name alone. */

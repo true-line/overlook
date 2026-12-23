@@ -16,6 +16,9 @@ and backup data.
    fixture profile. Confirm **Add Existing** refuses the pending package and
    the source remains registered. Select the interrupted clone and resume. The
    clone becomes visible after successful verification and registry commit.
+   The local fixture uses an inactive source with a bound, offloaded original.
+   Confirm the clone has a local original and the source package and remote
+   backup retain their original bytes.
 4. Open a locked source. Protect a fixture album, relock it, and start a clone.
    Confirm the wizard requires the current app password and each protected
    album password, a new destination app password and protected album passwords,
@@ -24,7 +27,9 @@ and backup data.
    album stays hidden until its new password is used, then switch to the source
    and confirm its existing app and album passwords still work.
 5. Run `tests/library/clone-engine.test.ts` through the Electron Node runner for
-   crash boundaries, unavailable space, corrupt catalogs, and marker ownership.
+   crash boundaries, a capacity refusal followed by successful retry, a changed
+   volume identity, ambiguous credential writes, corrupt catalogs, marker
+   ownership, and upgrade of a private copy of an inactive legacy catalog.
    Run `tests/library/clone-staging.test.ts` for bound remote fixture reads,
    independently readable originals, cancellation, and failed custody checks.
 

@@ -165,7 +165,8 @@ export class CloneRuntime {
   }
 
   private async discardCancelled(journal: CloneJournal): Promise<void> {
-    if ((await this.options.journals.load(journal.id)) !== null) await this.options.engine.discard(journal);
+    const current = await this.options.journals.load(journal.id);
+    if (current !== null) await this.options.engine.discard(current);
   }
 
   private track(sourceId: string): (copied: number, total: number) => void {

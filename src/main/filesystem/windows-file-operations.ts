@@ -18,6 +18,8 @@ public static class OverlookFilesystem {
   [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
   static extern bool GetVolumePathNameW(string path, StringBuilder root, uint capacity);
   [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+  static extern bool GetVolumeNameForVolumeMountPointW(string root, StringBuilder name, uint capacity);
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
   static extern bool GetVolumeInformationW(string root, System.IntPtr name, uint nameCapacity,
     System.IntPtr serial, System.IntPtr maxComponentLength, System.IntPtr flags, StringBuilder format, uint capacity);
 
@@ -27,14 +29,26 @@ public static class OverlookFilesystem {
       throw new Win32Exception(Marshal.GetLastWin32Error());
   }
 
-  public static string Format(string path) {
+  static string VolumeRoot(string path) {
     var root = new StringBuilder(32768);
+    if (!GetVolumePathNameW(path, root, (uint)root.Capacity))
+      throw new Win32Exception(Marshal.GetLastWin32Error());
+    return root.ToString();
+  }
+
+  public static string Format(string path) {
     var format = new StringBuilder(260);
-    if (!GetVolumePathNameW(path, root, (uint)root.Capacity) ||
-        !GetVolumeInformationW(root.ToString(), System.IntPtr.Zero, 0, System.IntPtr.Zero,
+    if (!GetVolumeInformationW(VolumeRoot(path), System.IntPtr.Zero, 0, System.IntPtr.Zero,
           System.IntPtr.Zero, System.IntPtr.Zero, format, (uint)format.Capacity))
       throw new Win32Exception(Marshal.GetLastWin32Error());
     return format.ToString();
+  }
+
+  public static string Identity(string path) {
+    var name = new StringBuilder(260);
+    if (!GetVolumeNameForVolumeMountPointW(VolumeRoot(path), name, (uint)name.Capacity))
+      throw new Win32Exception(Marshal.GetLastWin32Error());
+    return name.ToString();
   }
 }
 '@
@@ -45,6 +59,7 @@ while ($null -ne ($line = [Console]::ReadLine())) {
     $result = ''
     if ($operation -eq 'move') { [OverlookFilesystem]::Move((Decode-Path $source), (Decode-Path $destination)) }
     elseif ($operation -eq 'format') { $result = [OverlookFilesystem]::Format((Decode-Path $source)) }
+    elseif ($operation -eq 'identity') { $result = [OverlookFilesystem]::Identity((Decode-Path $source)) }
     else { throw 'Unknown filesystem operation' }
     [Console]::WriteLine("$id OK $result")
   } catch {
@@ -81,7 +96,7 @@ class WindowsFileWorker {
     this.child.once('exit', () => this.fail());
     this.child.stdin.on('error', () => this.fail());
   }
-  run(operation: 'move' | 'format', ...paths: string[]): Promise<string> {
+  run(operation: 'move' | 'format' | 'identity', ...paths: string[]): Promise<string> {
     clearTimeout(this.idle);
     const id = ++this.nextId;
     const arguments_ = paths.map((entry) => Buffer.from(path.toNamespacedPath(entry), 'utf8').toString('base64'));
@@ -120,4 +135,8 @@ export async function moveWindowsFileExclusive(source: string, destination: stri
 }
 export function windowsVolumeFormat(directory: string): Promise<string> {
   return (currentWorker ??= new WindowsFileWorker()).run('format', directory);
+}
+
+export function windowsVolumeIdentity(directory: string): Promise<string> {
+  return (currentWorker ??= new WindowsFileWorker()).run('identity', directory);
 }

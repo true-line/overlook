@@ -5,7 +5,7 @@ import { libraryRowActions, libraryRowState } from '../../src/renderer/src/shell
 import type { LibraryDescriptor } from '../../src/shared/library/registry.js';
 
 // #1299 (Pass D spec, Actions menu): the switcher row's enablement table for
-// all four row states. Every action is listed; a blocked one carries why.
+// all four row states. An unavailable action carries its reason.
 
 const CURRENT = '01ARZ3NDEKTSV4RRFFQ69G5FAA';
 
@@ -30,6 +30,7 @@ test('the open library can do everything but leave the list', () => {
     displayName: null,
     rename: null,
     move: null,
+    clone: null,
     remove: { reason: 'open' },
   });
 });
@@ -41,16 +42,17 @@ test('the current library counts as open even before the list marks it', () => {
 test('an available library allows every action', () => {
   const available = library();
   assert.equal(libraryRowState(available, CURRENT), 'available');
-  assert.deepEqual(libraryRowActions(available, CURRENT), { displayName: null, rename: null, move: null, remove: null });
+  assert.deepEqual(libraryRowActions(available, CURRENT), { displayName: null, rename: null, move: null, clone: null, remove: null });
 });
 
-test('a missing library can be renamed for display or removed, not renamed on disk or moved', () => {
+test('a missing library allows display name changes and removal from the list', () => {
   const missing = library({ missing: true });
   assert.equal(libraryRowState(missing, CURRENT), 'missing');
   assert.deepEqual(libraryRowActions(missing, CURRENT), {
     displayName: null,
     rename: { reason: 'missing' },
     move: { reason: 'missing' },
+    clone: { reason: 'missing' },
     remove: null,
   });
 });
@@ -62,6 +64,7 @@ test('a library open elsewhere names the host that has to close it', () => {
     displayName: null,
     rename: { reason: 'elsewhere', host: 'CLARAS-MACBOOK' },
     move: { reason: 'elsewhere', host: 'CLARAS-MACBOOK' },
+    clone: { reason: 'elsewhere', host: 'CLARAS-MACBOOK' },
     remove: null,
   });
 });

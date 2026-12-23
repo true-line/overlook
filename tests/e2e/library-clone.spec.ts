@@ -215,14 +215,31 @@ function testCrashRecovery(mounted: boolean): void {
       },
     });
     const { page } = launched;
+    const sourceName = mounted ? 'Inactive source' : 'My Library';
+    if (!mounted) {
+      expect(await backup(page)).toMatchObject({ failed: 0, skipped: null });
+      const offload = await page.evaluate(() =>
+        (globalThis as unknown as { overlook: OverlookApi }).overlook.backup.offload({ photoIds: ['01J8SEEDPHOTO0000'] }),
+      );
+      expect(offload.offloaded).toBe(1);
+    }
     await page.evaluate(() =>
       (globalThis as unknown as { overlook: OverlookApi }).overlook.libraries.create({ name: 'Inactive source', path: null }),
     );
-    const source = (await listLibraries(page)).libraries.find(({ name }) => name === 'Inactive source');
+    if (!mounted) {
+      await expectRendererReload(launched, async () => {
+        await page.getByTestId('library-trigger').click();
+        await page.getByTestId('library-row-Inactive source').click();
+      });
+    }
+    const source = (await listLibraries(page)).libraries.find(({ name }) => name === sourceName);
     if (source === undefined) throw new Error('Cannot locate the inactive fixture source');
+    expect(source.open).toBe(false);
     if (mounted) expect((await stat(destination)).dev).not.toBe((await stat(source.path)).dev);
+    const sourceRemote = join(launched.userData, 'mock-remote', source.id);
+    const remoteBefore = mounted ? null : await snapshotBackup(sourceRemote);
     const before = await snapshotPackage(source.path);
-    await chooseClone(page, 'Inactive source');
+    await chooseClone(page, sourceName);
     await page.getByRole('button', { name: 'Choose destination…' }).click();
     await page.getByRole('button', { name: 'Clone', exact: true }).click();
     await appExited(launched);
@@ -236,7 +253,7 @@ function testCrashRecovery(mounted: boolean): void {
     const restarted = await launchOverlook({ userData: launched.userData, env: fixtureEnvironment });
     expect((await listLibraries(restarted.page)).libraries).toHaveLength(2);
     await restarted.page.getByTestId('library-trigger').click();
-    await restarted.page.getByRole('button', { name: 'Interrupted clone: Copy of Inactive source' }).click();
+    await restarted.page.getByRole('button', { name: `Interrupted clone: Copy of ${sourceName}` }).click();
     const resume = restarted.page.getByRole('button', { name: 'Resume clone' });
     if (mounted && diskImage !== undefined && diskMount !== undefined) {
       await resume.click();
@@ -251,9 +268,18 @@ function testCrashRecovery(mounted: boolean): void {
     );
     expect(directAdd).toEqual({ ok: false, reason: 'not-a-library' });
     await resume.click();
-    await expect(restarted.page.getByText('Created Copy of Inactive source.')).toBeVisible();
-    expect((await listLibraries(restarted.page)).libraries).toHaveLength(3);
+    await expect(restarted.page.getByText(`Created Copy of ${sourceName}.`)).toBeVisible();
+    const { libraries } = await listLibraries(restarted.page);
+    expect(libraries).toHaveLength(3);
     expect(await snapshotPackage(source.path)).toEqual(before);
+    if (remoteBefore !== null) {
+      expect(await snapshotBackup(sourceRemote)).toEqual(remoteBefore);
+      const clone = libraries.find(({ name }) => name === `Copy of ${sourceName}`);
+      if (clone === undefined) throw new Error('Cannot locate the fixture clone');
+      expect(existsSync(join(launched.userData, 'mock-remote', clone.id))).toBe(false);
+      const originals = await readdir(join(clone.path, 'blobs'), { recursive: true, withFileTypes: true });
+      expect(originals.filter((entry) => entry.isFile())).toHaveLength(1);
+    }
   });
 }
 testCrashRecovery(false);

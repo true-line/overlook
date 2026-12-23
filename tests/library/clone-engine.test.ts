@@ -4,6 +4,7 @@ import { mkdir, readFile, readdir, rename, rmdir, writeFile } from 'node:fs/prom
 import { basename, join } from 'node:path';
 import { buffer } from 'node:stream/consumers';
 import { test, type TestContext } from 'node:test';
+import Database from 'better-sqlite3-multiple-ciphers';
 
 import { BlobStore } from '../../src/main/blobs/blob-store.js';
 import { KeyStore } from '../../src/main/crypto/keystore.js';
@@ -12,10 +13,15 @@ import { TestFileCredentialAnchorStore } from '../../src/main/crypto/test-creden
 import { readRecoveryKeyFile } from '../../src/main/crypto/recovery-key-facade.js';
 import { openRecoveryKey } from '../../src/main/crypto/recovery.js';
 import { run } from '../../src/main/db/sql.js';
+import { openLibraryDatabaseReadOnly } from '../../src/main/db/database.js';
+import { MIGRATIONS, migrate } from '../../src/main/db/migrations.js';
+import { ulid } from '../../src/main/import/ulid.js';
+import { createCloneApplication } from '../../src/main/library/clone-application.js';
 import { CloneEngine, CloneTransferError } from '../../src/main/library/clone-engine.js';
 import { CLONE_PENDING_MARKER, CloneJournalStore, clonePackagePath } from '../../src/main/library/clone-journal.js';
 import { readLibraryDocumentIdentity } from '../../src/main/library/library-document-router.js';
 import { LibraryRegistryRuntime } from '../../src/main/library/library-registry-runtime.js';
+import { writeLibraryId } from '../../src/main/library/library-id.js';
 import { AT, fixture, safeStorage } from './clone-fixture.js';
 
 async function setup(t: TestContext) {
@@ -82,6 +88,60 @@ test('registers a fully verified package with a separate identity and copies lib
   }
 });
 
+test('the inactive application path upgrades only the private encrypted catalog snapshot', async (t) => {
+  const w = await setup(t);
+  const sourceId = ulid();
+  const sourcePath = join(w.root, 'previous-schema');
+  await mkdir(sourcePath);
+  writeLibraryId(sourcePath, sourceId);
+  w.registry.register({ id: sourceId, name: 'Previous schema', path: sourcePath, createdAt: AT, lastOpenedAt: AT });
+  const keys = KeyStore.open({ dataDir: sourcePath, safeStorage, recordMasterBackup: false });
+  const catalogPath = join(sourcePath, 'library.db');
+  const catalog = new Database(catalogPath);
+  try {
+    catalog.pragma("cipher='sqlcipher'");
+    catalog.pragma(`key="x'${keys.currentKey().key.toString('hex')}'"`);
+    migrate(
+      catalog,
+      MIGRATIONS.filter(({ version }) => version <= 57),
+    );
+    assert.ok(catalog.prepare("SELECT name FROM sqlite_master WHERE name = 'albums'").get());
+  } finally {
+    catalog.close();
+    keys.close();
+  }
+  const before = await readFile(catalogPath);
+  const app = createCloneApplication({
+    fixture: false,
+    registryRuntime: w.registryRuntime,
+    safeStorage,
+    current: () => ({ id: w.libraryId, parts: undefined, ordinary: true }),
+    authorize: () => undefined,
+    authorizeSource: () => Promise.resolve(undefined),
+    provider: () => undefined,
+    setBusy: () => undefined,
+  });
+  assert.deepEqual(await app.requirements(sourceId), { ok: true, appLock: 'ordinary', albums: [] });
+  const clone = await app.start(sourceId, w.destinationParent, 'Current schema');
+  assert.ok(clone.ok);
+  const entry = w.registry.get(clone.id);
+  assert.ok(entry);
+  const cloneKeys = KeyStore.open({ dataDir: entry.path, safeStorage, readonly: true });
+  try {
+    const dbKey = cloneKeys.resolver()(1);
+    assert.ok(dbKey);
+    const cloned = openLibraryDatabaseReadOnly({ path: join(entry.path, 'library.db'), dbKey });
+    try {
+      assert.ok(cloned.prepare("SELECT name FROM sqlite_master WHERE name = 'collections'").get());
+    } finally {
+      cloned.close();
+    }
+  } finally {
+    cloneKeys.close();
+  }
+  assert.deepEqual(await readFile(catalogPath), before);
+});
+
 for (const phase of ['reserved', 'verified', 'published', 'registered'] as const) {
   test(`reconciles interruption at ${phase} without exposing an uncommitted clone`, async (t) => {
     const w = await setup(t);
@@ -122,6 +182,52 @@ test('insufficient space refuses before journaling or reserving a destination', 
   assert.deepEqual(await readdir(w.destinationParent), []);
   assert.deepEqual(w.registry.list(), [w.sourceEntry]);
 });
+
+test('a capacity refusal after reclaiming staging can be retried', async (t) => {
+  const w = await setup(t);
+  const interrupted = w.makeEngine({
+    checkpoint: () => {
+      throw new Error('simulated interruption');
+    },
+  });
+  await assert.rejects(interrupted.start(w.source, w.destinationParent, 'Retry clone'), /simulated interruption/u);
+  const [journal] = (await w.journals.list()).entries;
+  assert.ok(journal);
+  await assert.rejects(w.makeEngine({ freeBytes: () => Promise.resolve(0) }).resume(journal, w.source), {
+    name: 'CloneTransferError',
+    reason: 'insufficient-space',
+  });
+  assert.deepEqual(await readdir(w.destinationParent), []);
+  const retry = await w.journals.load(journal.id);
+  assert.equal(retry?.restartPending, true);
+  assert.ok(retry);
+  const clone = await w.makeEngine().resume(retry, w.source);
+  assert.equal(clone.id, journal.id);
+  assert.deepEqual(w.registry.list(), [w.sourceEntry, clone]);
+});
+
+for (const phase of ['verified', 'registered'] as const) {
+  test(`a different volume identity leaves the ${phase} journal and its marker untouched`, async (t) => {
+    const w = await setup(t);
+    const interrupted = w.makeEngine({
+      recoveryIdentity: () => Promise.resolve('original-volume'),
+      checkpoint: (observed) => {
+        if (observed === phase) throw new Error('simulated interruption');
+      },
+    });
+    await assert.rejects(interrupted.start(w.source, w.destinationParent, 'Bound clone'), /simulated interruption/u);
+    const [journal] = (await w.journals.list()).entries;
+    assert.ok(journal);
+    const marker = join(clonePackagePath(journal), CLONE_PENDING_MARKER);
+    const before = await readFile(marker);
+    const changed = w.makeEngine({ recoveryIdentity: () => Promise.resolve('different-volume') });
+    const refusal = { name: 'CloneTransferError', reason: 'destination-changed' };
+    await assert.rejects(changed.resume(journal, w.source), refusal);
+    if (phase === 'registered') await assert.rejects(changed.finishCommitted(journal), refusal);
+    assert.deepEqual(await readFile(marker), before);
+    assert.deepEqual(await w.journals.load(journal.id), journal);
+  });
+}
 
 test('discard only removes an owned package and never removes a committed library', async (t) => {
   const w = await setup(t);
@@ -284,10 +390,18 @@ test('hardened enrollment precedes staging and a sensitive resume uses a fresh i
   pendingUnlock.masterKey.fill(0);
   pendingMaster.fill(0);
 
-  const resumed = await w.makeEngine({ anchorStore }).resume(journal, source, undefined, undefined, {
+  const retryCredentials = {
     albums: [],
     appLock: { ...appLock, recoveryPath: join(w.root, 'committed.key') },
-  });
+  };
+  await assert.rejects(
+    w.makeEngine({ anchorStore, freeBytes: () => Promise.resolve(0) }).resume(journal, source, undefined, undefined, retryCredentials),
+    { name: 'CloneTransferError', reason: 'insufficient-space' },
+  );
+  const retry = await w.journals.load(journal.id);
+  assert.equal(retry?.restartPending, true);
+  assert.ok(retry);
+  const resumed = await w.makeEngine({ anchorStore }).resume(retry, source, undefined, undefined, retryCredentials);
   assert.notEqual(resumed.id, journal.id);
   assert.equal(existsSync(pending), false);
   assert.equal(anchorStore(pending).read(), null);
@@ -299,3 +413,66 @@ test('hardened enrollment precedes staging and a sensitive resume uses a fresh i
   assert.deepEqual(await readFile(join(w.dataDir, 'master.key')), before);
   assert.deepEqual(w.registry.list(), [w.sourceEntry, resumed]);
 });
+
+for (const ambiguous of [false, true]) {
+  test(`discard tracks whether native enrollment could have written an anchor (${ambiguous ? 'ambiguous write' : 'unavailable store'})`, async (t) => {
+    const w = await setup(t);
+    const sourcePassword = 'Fixture source app password 16!';
+    const master = w.keys.masterKeyBytes();
+    const sourceAnchor = new TestFileCredentialAnchorStore(join(w.root, 'source-anchor'));
+    try {
+      await new AppLockCredentialStore({ dataDir: w.dataDir, safeStorage, anchorStore: sourceAnchor }).configure({
+        libraryId: w.libraryId,
+        password: sourcePassword,
+        masterKey: master,
+      });
+    } finally {
+      master.fill(0);
+    }
+    let available = ambiguous;
+    let clears = 0;
+    const native = new TestFileCredentialAnchorStore(join(w.root, 'destination-anchor'));
+    const engine = w.makeEngine({
+      anchorStore: () => ({
+        isAvailable: () => available,
+        read: () => native.read(),
+        write: (anchor) => {
+          native.write(anchor);
+          available = false;
+          throw new Error('fixture ambiguous native write');
+        },
+        clear: () => {
+          clears += 1;
+          if (!available) throw new Error('fixture store unavailable');
+          native.clear();
+        },
+      }),
+    });
+    const grant = { ...w.source, lockPolicy: 'usability' as const, ownerAuthorized: () => true };
+    await assert.rejects(
+      engine.start(grant, w.destinationParent, 'Failed enrollment', undefined, undefined, {
+        albums: [],
+        appLock: {
+          sourcePassword,
+          destinationPassword: 'Fixture destination app password 29!',
+          recoveryPassword: 'Fixture recovery passphrase 37!',
+          recoveryPath: join(w.root, 'failed-enrollment.key'),
+        },
+      }),
+      ambiguous ? /ambiguous native write/u : /credential store is unavailable/u,
+    );
+    const [journal] = (await w.journals.list()).entries;
+    assert.ok(journal);
+    assert.equal(journal.anchorWritePending === true, ambiguous);
+    if (ambiguous) {
+      await assert.rejects(engine.discard(journal), { name: 'CloneTransferError', reason: 'destination-custody' });
+      assert.deepEqual(await w.journals.load(journal.id), journal);
+      assert.ok(native.read());
+      available = true;
+    }
+    await engine.discard(journal);
+    assert.equal(clears, ambiguous ? 2 : 0);
+    assert.equal(native.read(), null);
+    assert.deepEqual(await w.journals.list(), { entries: [], unreadable: 0 });
+  });
+}

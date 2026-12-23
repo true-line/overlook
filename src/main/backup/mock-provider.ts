@@ -5,6 +5,7 @@ import { dirname, join, relative, sep } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import type { Readable } from 'node:stream';
 
+import { libraryIdSchema } from '../../shared/library/registry.js';
 import {
   assertSafeRemotePath,
   ProviderError,
@@ -29,6 +30,8 @@ export interface MockProviderOptions {
   readonly libraryId?: string | undefined;
   /** Test-overridable account subject; null exercises identity-unavailable. */
   readonly accountIdentity?: ProviderAccountIdentity | null | undefined;
+  /** Only the clone E2E fixture models multiple library homes in one account. */
+  readonly fixtureLibraryRoot?: string | undefined;
 }
 
 const DEFAULT_TOTAL = 10 * 1024 * 1024 * 1024;
@@ -41,7 +44,9 @@ export function createFixtureMockProvider(
   scopeByLibrary: boolean,
 ): StorageProvider {
   const rootDir = scopeByLibrary ? join(root, libraryId) : root;
-  const provider = new FaultInjectingProvider(new MockProvider({ rootDir, libraryId }));
+  const provider = new FaultInjectingProvider(
+    new MockProvider({ rootDir, libraryId, fixtureLibraryRoot: scopeByLibrary ? root : undefined }),
+  );
   if (
     fault === 'put' ||
     fault === 'verify-mismatch' ||
@@ -68,6 +73,7 @@ export class MockProvider implements StorageProvider {
   } as const;
   private readonly rootDir: string;
   private readonly totalBytes: number;
+  private readonly fixtureLibraryRoot: string | undefined;
   readonly libraryId: string;
   private account: ProviderAccountIdentity | null;
   private connected = true;
@@ -75,6 +81,7 @@ export class MockProvider implements StorageProvider {
   constructor(options: MockProviderOptions) {
     this.rootDir = options.rootDir;
     this.totalBytes = options.totalBytes ?? DEFAULT_TOTAL;
+    this.fixtureLibraryRoot = options.fixtureLibraryRoot;
     this.libraryId = options.libraryId ?? 'mock-library';
     this.account =
       options.accountIdentity === undefined ? { accountId: 'mock-account', accountLabel: 'Mock account' } : options.accountIdentity;
@@ -92,10 +99,19 @@ export class MockProvider implements StorageProvider {
   }
 
   forLibrary(libraryId: string): StorageProvider {
-    if (libraryId !== this.libraryId) {
-      throw new ProviderError(`no mock library ${libraryId}`, 'not-found');
+    if (libraryId === this.libraryId) return this;
+    if (this.fixtureLibraryRoot !== undefined && libraryIdSchema.safeParse(libraryId).success) {
+      const scoped = new MockProvider({
+        rootDir: join(this.fixtureLibraryRoot, libraryId),
+        libraryId,
+        fixtureLibraryRoot: this.fixtureLibraryRoot,
+        accountIdentity: this.account,
+        totalBytes: this.totalBytes,
+      });
+      scoped.setConnected(this.connected);
+      return scoped;
     }
-    return this;
+    throw new ProviderError(`no mock library ${libraryId}`, 'not-found');
   }
 
   /** Test hook: simulate the user disconnecting/reconnecting the provider. */

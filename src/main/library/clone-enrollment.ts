@@ -85,6 +85,7 @@ export async function enrollCloneLock(options: {
   credentials: CloneAppLockCredentials;
   safeStorage: SafeStorageLike;
   anchorStore: CloneAnchorStore;
+  beforeAnchorWrite: () => Promise<void>;
 }): Promise<void> {
   const { directory, libraryId, sourceDir, policy, master, credentials, safeStorage } = options;
   if (hasAppLockDiskEvidence(directory) || readStoredLibraryId(directory) !== null)
@@ -102,7 +103,7 @@ export async function enrollCloneLock(options: {
   await syncDirectoryEntry(directory);
   const anchorStore = options.anchorStore(directory);
   const lock = new AppLockCredentialStore({ dataDir: directory, safeStorage, anchorStore });
-  await lock.configure({ libraryId, password: credentials.destinationPassword, masterKey: master }, policy);
+  await lock.configure({ libraryId, password: credentials.destinationPassword, masterKey: master }, policy, options.beforeAnchorWrite);
   const anchor = lock.recordAnchor();
   if (anchor === null || !sameCredentialAnchor(anchorStore.read(), anchor) || lock.anchorPolicy() !== policy) {
     throw new CloneEnrollmentError('The destination credential anchor could not be verified.');

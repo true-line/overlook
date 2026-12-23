@@ -389,6 +389,9 @@
   "commands.history.undo": {
     "defaultMessage": "Undo"
   },
+  "commands.library.clone": {
+    "defaultMessage": "Clone library…"
+  },
   "commands.library.duplicates": {
     "defaultMessage": "Review Duplicates…"
   },
@@ -2635,9 +2638,6 @@
   },
   "libswitch.displayName.title": {
     "defaultMessage": "Edit display name"
-  },
-  "libswitch.menu.clone": {
-    "defaultMessage": "Clone library…"
   },
   "libswitch.menu.displayName": {
     "defaultMessage": "Edit display name…"

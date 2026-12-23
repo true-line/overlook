@@ -306,9 +306,13 @@ export class AppLockCredentialStore {
     return { state: 'locked', libraryId: record.libraryId };
   }
 
-  async configure(input: ConfigureAppLockInput, policy: AnchorPolicy = 'usability'): Promise<void> {
+  async configure(
+    input: ConfigureAppLockInput,
+    policy: AnchorPolicy = 'usability',
+    beforeAnchorWrite?: () => Promise<void>,
+  ): Promise<void> {
     if (this.status().state !== 'unconfigured') throw new Error('app lock is already configured');
-    await this.replaceRecord(input, policy);
+    await this.replaceRecord(input, policy, beforeAnchorWrite);
   }
 
   async unlock(password: string): Promise<UnlockResult> {
@@ -460,7 +464,11 @@ export class AppLockCredentialStore {
       : { libraryId: record.libraryId, generation: record.generation, recordHash: recordHash(raw) };
   }
 
-  private async replaceRecord(input: ConfigureAppLockInput, anchorPolicy: AnchorPolicy = 'usability'): Promise<void> {
+  private async replaceRecord(
+    input: ConfigureAppLockInput,
+    anchorPolicy: AnchorPolicy = 'usability',
+    beforeAnchorWrite?: () => Promise<void>,
+  ): Promise<void> {
     if (!this.matchesLibrary(input.libraryId)) throw new Error('App-lock custody does not match the library identity');
     if (!this.options.anchorStore.isAvailable()) throw new Error('OS credential store is unavailable');
     const current = parseRecord(existsSync(this.masterPath) ? readFileSync(this.masterPath) : Buffer.alloc(0));
@@ -470,6 +478,7 @@ export class AppLockCredentialStore {
     this.deleteMasterBackup(record.libraryId);
     mkdirSync(this.options.dataDir, { recursive: true });
     writeFileAtomic(this.pendingPath, raw);
+    if (beforeAnchorWrite !== undefined) await beforeAnchorWrite();
     this.options.anchorStore.write({ libraryId: record.libraryId, generation: record.generation, recordHash: recordHash(raw) });
     this.writeConfiguredMarker();
     renameSync(this.pendingPath, this.masterPath);

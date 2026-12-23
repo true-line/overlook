@@ -61,6 +61,7 @@ export function useCommandDispatcher(
         case 'app.lock.now':
         case 'library.switch':
         case 'library.move':
+        case 'library.clone':
         case 'library.new':
         case 'library.import':
         case 'library.exportAll':

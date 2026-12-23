@@ -7,7 +7,9 @@ import { BlobStore } from '../blobs/blob-store.js';
 import type { StorageProvider } from '../backup/provider.js';
 import { hasAppLockDiskEvidence, type AnchorPolicy } from '../crypto/app-lock-credentials.js';
 import { KeyStore, type SafeStorageLike } from '../crypto/keystore.js';
-import { openLibraryDatabaseReadOnly } from '../db/database.js';
+import { openLibraryDatabase, openLibraryDatabaseReadOnly, type OpenLibraryOptions } from '../db/database.js';
+import { MIGRATIONS } from '../db/migrations.js';
+import { queryGet } from '../db/sql.js';
 import { syncDirectoryEntry, syncFileData } from '../filesystem/durability.js';
 import { CloneEngine, type CloneSource } from './clone-engine.js';
 import { CloneJournalStore, isClonePending } from './clone-journal.js';
@@ -61,6 +63,25 @@ async function copyInactiveCatalog(catalog: string, target: string): Promise<voi
   if (walFile !== undefined && !walFile.isFile()) throw new CloneSourceCustodyError('The source WAL is not a regular file.');
   await copyFile(catalog, target, constants.COPYFILE_FICLONE);
   if (walFile !== undefined && walFile.size > 0) await copyFile(wal, `${target}-wal`, constants.COPYFILE_FICLONE);
+}
+
+function openInactiveCloneCatalog(options: OpenLibraryOptions) {
+  const readOnly = openLibraryDatabaseReadOnly(options);
+  try {
+    const version = queryGet<{ version: number | null }>(readOnly, 'SELECT max(version) AS version FROM schema_migrations')?.version;
+    const current = MIGRATIONS.at(-1)?.version ?? 0;
+    if (version == null || version < 1 || version > current) {
+      throw new CloneSourceCustodyError('The source catalog version cannot be cloned.');
+    }
+    if (version === current) return readOnly;
+  } catch (error) {
+    readOnly.close();
+    throw error;
+  }
+  readOnly.close();
+  // Only an authenticated catalog with a migration history can be upgraded.
+  // This path refers to the encrypted scratch copy, including its private WAL.
+  return openLibraryDatabase(options);
 }
 
 export function createCloneApplication(options: CloneApplicationOptions): CloneRuntime {
@@ -124,7 +145,7 @@ export function createCloneApplication(options: CloneApplicationOptions): CloneR
         try {
           const snapshot = path.join(scratch, 'library.db');
           await copyInactiveCatalog(catalogPath, snapshot);
-          const db = openLibraryDatabaseReadOnly({ path: snapshot, dbKey });
+          const db = openInactiveCloneCatalog({ path: snapshot, dbKey });
           try {
             return await use({ dataDir, catalogPath, db, blobs: new BlobStore({ dataDir }), resolveKey, provider: options.provider });
           } finally {

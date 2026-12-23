@@ -3,6 +3,7 @@ import { defineMessages, useIntl } from 'react-intl';
 
 import type { LibraryDescriptor } from '../../../shared/library/registry.js';
 import { destructiveActions } from '../../../shared/destructive-actions.js';
+import { commandById } from '../../../shared/commands/registry.js';
 import { ContextMenu, type ContextMenuItem } from '../components/ContextMenu';
 import { libraryRowActions, type LibraryActionBlock } from './library-row-actions';
 
@@ -14,7 +15,6 @@ const messages = defineMessages({
   displayName: { id: 'libswitch.menu.displayName', defaultMessage: 'Edit display name…' },
   rename: { id: 'libswitch.menu.rename', defaultMessage: 'Rename folder…' },
   move: { id: 'libswitch.menu.move', defaultMessage: 'Move…' },
-  clone: { id: 'libswitch.menu.clone', defaultMessage: 'Clone library…' },
   open: { id: 'libswitch.reason.open', defaultMessage: 'This library is open. Switch to another library first.' },
   missing: { id: 'libswitch.reason.missing', defaultMessage: 'Reconnect the volume first.' },
   elsewhere: { id: 'libswitch.reason.elsewhere', defaultMessage: 'Close it on {host} first.' },
@@ -50,6 +50,7 @@ export function LibraryRowMenu({
 }: LibraryRowMenuProps): ReactElement {
   const intl = useIntl();
   const actions = libraryRowActions(library, currentId);
+  const clone = commandById('library.clone');
   const reason = (block: LibraryActionBlock | null): string | undefined => {
     if (block === null) return undefined;
     if (block.reason === 'elsewhere') return intl.formatMessage(messages.elsewhere, { host: block.host });
@@ -81,11 +82,11 @@ export function LibraryRowMenu({
       ? []
       : [
           {
-            id: 'library.clone',
-            label: intl.formatMessage(messages.clone),
+            id: clone.id,
+            label: intl.formatMessage(clone.label),
             icon: 'folder' as const,
             action: onClone,
-            disabledReason: reason(actions.move),
+            disabledReason: reason(actions.clone),
           },
         ]),
     {

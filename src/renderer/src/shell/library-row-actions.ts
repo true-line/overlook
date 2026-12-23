@@ -13,6 +13,7 @@ export interface LibraryRowActions {
   readonly displayName: LibraryActionBlock | null;
   readonly rename: LibraryActionBlock | null;
   readonly move: LibraryActionBlock | null;
+  readonly clone: LibraryActionBlock | null;
   readonly remove: LibraryActionBlock | null;
 }
 
@@ -37,6 +38,7 @@ export function libraryRowActions(library: LibraryDescriptor, currentId: string 
     displayName: null,
     rename: relocation,
     move: relocation,
+    clone: relocation,
     remove: state === 'open' ? { reason: 'open' } : null,
   };
 }
