@@ -5,6 +5,7 @@ import path from 'node:path';
 import type { Readable } from 'node:stream';
 
 import type { SafeStorageLike } from '../../crypto/keystore.js';
+import { embeddedFieldsOf } from '../../disclosure/disclosure-service.js';
 import type { ExportRunResult } from '../../ipc.js';
 import { exportMediaType, exportPortablePackage, MAX_BAKED_INPUT, MAX_BAKED_PIXELS } from '../portable/package-export.js';
 import { identifyPortableDirectory, requirePortableSpace } from '../portable/staging.js';
@@ -64,6 +65,7 @@ function summary(photoIds: readonly string[], exported: number, error?: string, 
 
 function hashIntent(input: DriveExportInput): string {
   const { photoIds, format, metadata, edits, disclosure, portable, deps } = input;
+  const carriesOriginal = resolvePayloadMode(format, edits) !== 'baked';
   const photos = photoIds.map((id) => {
     const photo = deps.repo.get(id);
     const payload =
@@ -73,6 +75,7 @@ function hashIntent(input: DriveExportInput): string {
             name: photo.fileName,
             kind: photo.fileKind,
             contentHash: photo.contentHash,
+            embedded: carriesOriginal ? embeddedFieldsOf(photo) : [],
             deletedAt: photo.deletedAt,
             locked: photo.locked,
             title: photo.title,

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -8,6 +9,8 @@ import { describe, test } from 'node:test';
 import sharp from 'sharp';
 
 import { createExportRuntime } from '../../src/main/export/export-runtime.js';
+import { DriveExportClient } from '../../src/main/export/google-drive/client.js';
+import { compileDisclosurePlan, DEFAULT_DISCLOSURE_POLICY } from '../../src/shared/disclosure/policy.js';
 import type { PhotoRecord } from '../../src/shared/library/types.js';
 import type { BoardExportRequest } from '../../src/shared/moodboard/export-contract.js';
 
@@ -147,4 +150,82 @@ describe('export runtime serialization (#311 review)', () => {
     await runtime.drain();
     assert.equal(opens, 1);
   });
+});
+
+test('Drive refuses the staged original when a metadata repair reveals newly withheld embedded GPS', async (t) => {
+  const profile = mkdtempSync(join(tmpdir(), 'overlook-drive-metadata-repair-'));
+  t.after(() => rmSync(profile, { recursive: true, force: true }));
+  const plain = Buffer.from('same original');
+  let photo: PhotoRecord = {
+    ...PHOTO,
+    fileKind: 'raw',
+    bytes: plain.byteLength,
+    contentHash: createHash('sha256').update(plain).digest('hex'),
+    camera: null,
+    lens: null,
+    takenAt: null,
+    gpsLat: null,
+    gpsLon: null,
+  };
+  const target = { folder: { id: 'folder', name: 'Destination' }, account: { id: 'account', label: 'test@example.test' } };
+  let calls = 0;
+  const client = new DriveExportClient({
+    accessToken: () => Promise.resolve('synthetic'),
+    fetch: (input) => {
+      calls += 1;
+      const url = new URL(input instanceof Request ? input.url : input);
+      if (url.pathname === '/drive/v3/files') return Promise.resolve(Response.json({ files: [] }));
+      if (url.pathname === '/drive/v3/about') return Promise.resolve(Response.json({ storageQuota: { usage: '0', limit: '1000' } }));
+      if (url.pathname === '/drive/v3/files/generateIds') return Promise.resolve(Response.json({ ids: ['drive-id'] }));
+      return Promise.reject(new TypeError('simulated disconnect'));
+    },
+  });
+  const runtime = createExportRuntime({
+    repo: { get: () => photo, exportableIds: () => [photo.id] },
+    blobs: { getStream: () => Readable.from([plain]) },
+    resolveKey: () => undefined,
+    openOriginal: () => Promise.resolve({ stream: Readable.from([plain]) }),
+    progress: () => undefined,
+    pickDestination: () => Promise.resolve(null),
+    disclosure: (_id, intent) =>
+      compileDisclosurePlan({
+        boundary: 'export',
+        destination: intent.destination,
+        operation: intent.operation,
+        chain: { library: DEFAULT_DISCLOSURE_POLICY, collections: [], photo: [] },
+      }),
+    drive: {
+      profile,
+      library: 'library',
+      allowed: () => true,
+      authority: { client, pick: () => Promise.resolve(target), revalidate: () => Promise.resolve(target), close: () => undefined },
+      storage: {
+        isEncryptionAvailable: () => true,
+        encryptString: (value) => Buffer.from(value),
+        decryptString: (value) => value.toString(),
+      },
+    },
+  });
+  const run = () =>
+    runtime.run(
+      [photo.id],
+      '',
+      'original',
+      'none',
+      { mode: 'original' },
+      { destination: 'shared', operation: { narrow: [], widen: [] } },
+      undefined,
+      { destination: target, signal: new AbortController().signal },
+    );
+  const original = await run();
+  assert.equal(original.drivePending, true);
+  assert.equal(calls, 4);
+  photo = { ...photo, gpsLat: 42.0, gpsLon: 3.0 };
+  const repaired = await run();
+  assert.equal(repaired.exported, 0);
+  assert.equal(repaired.drivePending, true);
+  assert.match(repaired.failures[0]?.reason ?? '', /different Google Drive export is pending/u);
+  assert.equal(calls, 4);
+  runtime.close();
+  await runtime.drain();
 });
