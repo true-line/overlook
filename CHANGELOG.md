@@ -1,5 +1,14 @@
 # photos
 
+## 0.82.1
+
+### Patch Changes
+
+- a285e1c: Add independent library cloning with verified registration, restart recovery, and fresh custody for authorized app-locked libraries and protected albums. Use APFS on macOS. On Windows, the clone destination can use NTFS, exFAT, or FAT32 when its files fit.
+- 2de9ffd: Migrate an existing library’s app-lock anchor to its library ID after a successful unlock. Verify the new anchor in the OS credential store before retiring the old path-keyed record.
+- 9f49ef9: Preserve disclosure classifications and collection/photo overrides through encrypted backup, restore, and cloud sync. Recover older backups conservatively when their source policy is unknown.
+- 24650e8: Database schema 58 names the collection tables `collections`, `collection_photos`, `collection_tags`, and `collection_tag_links`.
+
 ## 0.82.0
 
 ### Minor Changes
