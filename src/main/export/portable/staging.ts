@@ -97,6 +97,7 @@ export class PortableStages {
       record = { ...record, stageIdentity: await directoryIdentity(directory) };
       await this.persist(record);
       if (privateContents) await makeDirectoryPrivate(directory);
+      await this.assertOwned(record);
       await syncDirectoryEntry(parent.path);
       return {
         directory,
