@@ -227,10 +227,14 @@ function testCrashRecovery(mounted: boolean): void {
       (globalThis as unknown as { overlook: OverlookApi }).overlook.libraries.create({ name: 'Inactive source', path: null }),
     );
     if (!mounted) {
-      await expectRendererReload(launched, async () => {
-        await page.getByTestId('library-trigger').click();
-        await page.getByTestId('library-row-Inactive source').click();
-      });
+      await expectRendererReload(
+        launched,
+        async () => {
+          await page.getByTestId('library-trigger').click();
+          await page.getByTestId('library-row-Inactive source').click();
+        },
+        { readyTestId: 'empty-state' },
+      );
     }
     const source = (await listLibraries(page)).libraries.find(({ name }) => name === sourceName);
     if (source === undefined) throw new Error('Cannot locate the inactive fixture source');
@@ -250,7 +254,11 @@ function testCrashRecovery(mounted: boolean): void {
       await changeFixtureMount('Detach', diskImage, diskMount);
       expect(existsSync(destination)).toBe(false);
     }
-    const restarted = await launchOverlook({ userData: launched.userData, env: fixtureEnvironment });
+    const restarted = await launchOverlook({
+      userData: launched.userData,
+      env: fixtureEnvironment,
+      readyTestId: mounted ? 'virtual-grid' : 'library-trigger',
+    });
     expect((await listLibraries(restarted.page)).libraries).toHaveLength(2);
     await restarted.page.getByTestId('library-trigger').click();
     await restarted.page.getByRole('button', { name: `Interrupted clone: Copy of ${sourceName}` }).click();
