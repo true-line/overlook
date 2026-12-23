@@ -136,6 +136,7 @@ export const en = {
   "commands.help.title": "Keyboard shortcuts",
   "commands.history.redo": "Redo",
   "commands.history.undo": "Undo",
+  "commands.library.clone": "Clone library…",
   "commands.library.duplicates": "Review Duplicates…",
   "commands.library.exportAll": "Export All Unencrypted…",
   "commands.library.import": "Import Photos…",
@@ -797,6 +798,52 @@ export const en = {
   "librename.title": "Rename library folder",
   "libswitch.actions": "Actions for {name}",
   "libswitch.actions.duplicate": "Actions for {name} ({hint})",
+  "libswitch.clone.album": "Protected album {number}",
+  "libswitch.clone.albumHelp": "Authorize each protected album by its position in the library’s protected album list. Choose a different new password for each.",
+  "libswitch.clone.busy": "A clone operation is already running.",
+  "libswitch.clone.cancel": "Cancel clone",
+  "libswitch.clone.cancelled": "Cloning was cancelled.",
+  "libswitch.clone.choose": "Choose destination…",
+  "libswitch.clone.chooseRecovery": "Choose where to save the recovery key…",
+  "libswitch.clone.close": "Close",
+  "libswitch.clone.completed": "Created {name}.",
+  "libswitch.clone.confirmPassword": "Confirm new password",
+  "libswitch.clone.confirmRecovery": "Confirm recovery key password",
+  "libswitch.clone.conflict": "Resolve the existing clone operation before trying again.",
+  "libswitch.clone.copiedOriginals": "{copied} of {total} originals verified",
+  "libswitch.clone.copying": "Copying library…",
+  "libswitch.clone.custody": "This library’s content or custody cannot be transferred safely.",
+  "libswitch.clone.defaultName": "Copy of {name}",
+  "libswitch.clone.destinationChanged": "Reconnect or choose the destination again.",
+  "libswitch.clone.destinationCustody": "Use distinct new passwords and choose a new recovery file outside both libraries.",
+  "libswitch.clone.destinationFileTooLarge": "A file is too large for the destination’s filesystem. Choose a different destination.",
+  "libswitch.clone.destinationFilesystem": "Overlook could not safely use this filesystem for cloning. Choose a different destination.",
+  "libswitch.clone.destinationMacosFilesystem": "This filesystem cannot safely store a clone on macOS. Choose a folder on an APFS volume.",
+  "libswitch.clone.destinationPassword": "New clone password",
+  "libswitch.clone.disabled": "Library cloning is unavailable.",
+  "libswitch.clone.discard": "Discard staging",
+  "libswitch.clone.failed": "Cloning could not finish. Check the destination, then resume or discard any remaining staging.",
+  "libswitch.clone.interrupted": "Interrupted clone of {name}",
+  "libswitch.clone.lock": "Library lock",
+  "libswitch.clone.lockHelp": "The clone keeps the source’s lock policy. Save its own recovery key before it opens. Set up Touch ID for the clone after unlocking it.",
+  "libswitch.clone.name": "Display name",
+  "libswitch.clone.noSpace": "The destination needs more free space.",
+  "libswitch.clone.open": "Open clone",
+  "libswitch.clone.openFailed": "The clone was created. It could not be opened now.",
+  "libswitch.clone.openLockedSource": "Open and unlock the source library before cloning it.",
+  "libswitch.clone.openSource": "Open source library",
+  "libswitch.clone.pending": "Interrupted clone: {name}",
+  "libswitch.clone.protectedSpace": "Protected storage is checked after album authorization.",
+  "libswitch.clone.recoveryPassword": "Recovery key password",
+  "libswitch.clone.resume": "Resume clone",
+  "libswitch.clone.sourceAuthorization": "Authorize the source with its current app-lock password.",
+  "libswitch.clone.sourceChanged": "The original library is missing or has changed.",
+  "libswitch.clone.sourcePassword": "Source password",
+  "libswitch.clone.space": "{required} required · {available} available",
+  "libswitch.clone.start": "Clone",
+  "libswitch.clone.title": "Clone library",
+  "libswitch.clone.unreadable": "Some clone operations could not be read.",
+  "libswitch.clone.verifying": "Verifying and registering the clone…",
   "libswitch.cloud.activating": "Preparing local library…",
   "libswitch.cloud.back": "Back to libraries",
   "libswitch.cloud.busy": "Wait for the active backup or restore to finish, then try again.",
@@ -1601,6 +1648,13 @@ interface InterpolatedMessageArguments {
   "librename.pathArrow": { "from": MessageValue; "to": MessageValue };
   "libswitch.actions": { "name": MessageValue };
   "libswitch.actions.duplicate": { "hint": MessageValue; "name": MessageValue };
+  "libswitch.clone.album": { "number": MessageValue };
+  "libswitch.clone.completed": { "name": MessageValue };
+  "libswitch.clone.copiedOriginals": { "copied": MessageValue; "total": MessageValue };
+  "libswitch.clone.defaultName": { "name": MessageValue };
+  "libswitch.clone.interrupted": { "name": MessageValue };
+  "libswitch.clone.pending": { "name": MessageValue };
+  "libswitch.clone.space": { "available": MessageValue; "required": MessageValue };
   "libswitch.cloud.count": { "done": number | bigint; "total": number | bigint };
   "libswitch.cloud.hint": { "provider": MessageValue };
   "libswitch.cloud.name": { "id": MessageValue };

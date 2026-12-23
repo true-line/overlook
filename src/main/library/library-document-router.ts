@@ -10,6 +10,7 @@ import {
 import { truncateLibraryDisplayName } from '../../shared/library/registry.js';
 import type { SwitchOutcome } from './switch-runtime.js';
 import { LibraryRegistryError, type LibraryRegistry } from './library-registry.js';
+import { isClonePending } from './clone-journal.js';
 
 const LIBRARY_ID = /^[0-9A-HJKMNP-TV-Z]{26}$/u;
 
@@ -22,6 +23,7 @@ export interface LibraryDocumentRouterOptions {
 
 export function readLibraryDocumentIdentity(directory: string): string | null {
   try {
+    if (isClonePending(directory)) return null;
     const identityPath = path.join(directory, 'library-id');
     if (!statSync(directory).isDirectory() || !lstatSync(path.join(directory, 'library.db')).isFile() || !lstatSync(identityPath).isFile())
       return null;

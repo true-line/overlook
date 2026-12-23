@@ -113,6 +113,7 @@ export function commandEnabled(id: CommandId, context: CommandMenuContext): bool
     case 'album.reorder.top':
     case 'album.reorder.bottom':
     case 'board.layout':
+    case 'library.clone':
     case 'photo.open':
     case 'photo.repair':
     case 'photo.offload':

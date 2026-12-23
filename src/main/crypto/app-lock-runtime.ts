@@ -3,7 +3,7 @@ import { app } from 'electron';
 import { AppLockCredentialStore, type CredentialAnchorStore } from './app-lock-credentials.js';
 import { AppLockController } from './app-lock-controller.js';
 import { createAppLockFacade, type AppLockFacadeOptions } from './app-lock-facade.js';
-import { OsCredentialAnchorStore } from './credential-anchor.js';
+import { LibraryCredentialAnchorStore } from './library-credential-anchor.js';
 import type { SafeStorageLike } from './keystore.js';
 import { UnlockThrottle } from './unlock-throttle.js';
 import { openHeldKeyLibrary } from './held-key-authorized-open.js';
@@ -21,7 +21,11 @@ import { registerInspectorWindowHandlers } from '../inspector-window-runtime.js'
 import { LibraryLockError } from '../library/library-lock.js';
 
 export interface AppLockRuntimeOptions {
-  readonly library?: { readonly id: string; readonly claim: () => void };
+  readonly library?: {
+    readonly id: string;
+    readonly claim: () => void;
+    readonly withCredentialMigration: (work: () => boolean) => boolean;
+  };
   readonly dataDir: string;
   readonly safeStorage: SafeStorageLike;
   readonly openAuthorized: (masterKey?: Buffer) => void | Promise<void>;
@@ -33,7 +37,9 @@ export interface AppLockRuntimeOptions {
 export function createAppLockRuntime(options: AppLockRuntimeOptions): AppLockController {
   const credentials = new AppLockCredentialStore({
     dataDir: options.dataDir,
-    anchorStore: options.anchorStore ?? new OsCredentialAnchorStore({ dataDir: options.dataDir }),
+    anchorStore:
+      options.anchorStore ??
+      new LibraryCredentialAnchorStore({ dataDir: options.dataDir, withMigrationLock: options.library?.withCredentialMigration }),
     safeStorage: options.safeStorage,
   });
   const touchIdAdapter =

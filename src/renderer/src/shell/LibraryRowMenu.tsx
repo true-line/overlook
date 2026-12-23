@@ -3,6 +3,7 @@ import { defineMessages, useIntl } from 'react-intl';
 
 import type { LibraryDescriptor } from '../../../shared/library/registry.js';
 import { destructiveActions } from '../../../shared/destructive-actions.js';
+import { commandById } from '../../../shared/commands/registry.js';
 import { ContextMenu, type ContextMenuItem } from '../components/ContextMenu';
 import { libraryRowActions, type LibraryActionBlock } from './library-row-actions';
 
@@ -30,6 +31,7 @@ export interface LibraryRowMenuProps {
   readonly onEditDisplayName: () => void;
   readonly onRename: () => void;
   readonly onMove: () => void;
+  readonly onClone?: (() => void) | undefined;
   readonly onRemove: () => void;
 }
 
@@ -43,10 +45,12 @@ export function LibraryRowMenu({
   onEditDisplayName,
   onRename,
   onMove,
+  onClone,
   onRemove,
 }: LibraryRowMenuProps): ReactElement {
   const intl = useIntl();
   const actions = libraryRowActions(library, currentId);
+  const clone = commandById('library.clone');
   const reason = (block: LibraryActionBlock | null): string | undefined => {
     if (block === null) return undefined;
     if (block.reason === 'elsewhere') return intl.formatMessage(messages.elsewhere, { host: block.host });
@@ -74,6 +78,17 @@ export function LibraryRowMenu({
       action: onMove,
       disabledReason: reason(actions.move),
     },
+    ...(onClone === undefined
+      ? []
+      : [
+          {
+            id: clone.id,
+            label: intl.formatMessage(clone.label),
+            icon: 'folder' as const,
+            action: onClone,
+            disabledReason: reason(actions.clone),
+          },
+        ]),
     {
       id: 'library.remove',
       label: `${destructiveActions.removeLibraryFromList.label}…`,

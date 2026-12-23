@@ -367,14 +367,66 @@ jobs:
             --test-reporter=spec --test-reporter-destination=stdout
             --test-reporter=node-test-github-reporter --test-reporter-destination=stdout
         run: npm run test:inner
-      - name: Real copy-import E2E
+      - name: Real copy-import and independent clone E2E
         timeout-minutes: 15
-        run: npm run test:e2e:windows-import:inner
+        run: |
+          npm run test:e2e:windows-import:inner
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:PLAYWRIGHT_HTML_OUTPUT_DIR = 'playwright-report-clone'
+          $env:OVERLOOK_CLONE_HOSTED_NATIVE = '1'
+          & ./scripts/run-windows-clone-acceptance.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & ./scripts/run-windows-clone-acceptance.ps1 -FileSystem exFAT
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & ./scripts/run-windows-clone-acceptance.ps1 -FileSystem FAT32
       - name: Upload Windows Playwright report
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: playwright-report-windows-x64
+          path: |
+            playwright-report/
+            playwright-report-clone/
+          retention-days: 14
+
+  macos-clone:
+    name: macOS library clone
+    needs: [policy, preflight-evidence]
+    if: >-
+      !cancelled() && needs.policy.result == 'success' &&
+      needs.policy.outputs.run_full == 'true' &&
+      needs.preflight-evidence.outputs.validated != 'true'
+    runs-on: macos-latest
+    timeout-minutes: 46
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - name: Install dependencies
+        uses: true-line/trueline-agent-ci/.github/actions/bounded-command@8ec38da39c9b43af2181d1f5e5b7e09226c0bfad
+        with:
+          task: Install locked macOS clone test dependencies
+          executable: npm
+          arguments-json: '["ci"]'
+          timeout-seconds: '900'
+          attempts: '2'
+          retry-delay-seconds: '5'
+      - name: Clone with native Keychain and a mounted APFS image
+        timeout-minutes: 12
+        env:
+          OVERLOOK_CLONE_HOSTED_NATIVE: '1'
+        run: bash scripts/run-macos-clone-acceptance.sh
+      - name: Upload macOS Playwright report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-report-macos-clone
           path: playwright-report/
           retention-days: 14
 
@@ -718,6 +770,7 @@ jobs:
         preflight-evidence,
         ci,
         windows-tests,
+        macos-clone,
         windows-main-smoke,
         dml-arm64-qualification,
         e2e-gate,
@@ -740,6 +793,7 @@ jobs:
           POLICY: ${{ needs.policy.result }}
           COMPLETE: ${{ needs.ci.result }}
           WINDOWS_TESTS: ${{ needs.windows-tests.result }}
+          MACOS_CLONE: ${{ needs.macos-clone.result }}
           WINDOWS_MAIN: ${{ needs.windows-main-smoke.result }}
           DML_ARM64: ${{ needs.dml-arm64-qualification.result }}
           DML_ARM64_ENABLED: ${{ vars.OVERLOOK_DML_ARM64_RUNNER == 'true' }}
@@ -768,6 +822,7 @@ jobs:
               else
                 test "$COMPLETE" = success
                 test "$WINDOWS_TESTS" = success
+                test "$MACOS_CLONE" = success
                 test "$E2E_GATE" = success
                 test "$CODEQL" = success
               fi
@@ -776,6 +831,7 @@ jobs:
               test "$DML_ARM64" = "$DML_EXPECTED"
               test "$COMPLETE" = success
               test "$WINDOWS_TESTS" = success
+              test "$MACOS_CLONE" = success
               test "$E2E_GATE" = success
               test "$DOCS_GOV" = success
               test "$CODEQL" = success

@@ -18,6 +18,7 @@ import { LibraryDocumentRouter } from './library-document-router.js';
 import { sameLibraryLocation } from './library-location.js';
 import { updateLibraryDocumentSummaryName, writeLibraryDocumentSummary } from './library-document-summary.js';
 import type { SwitchOutcome } from './switch-runtime.js';
+import { isClonePending } from './clone-journal.js';
 
 // Active-library resolution (ADR-0017 §1/§7, #384), extracted from the
 // composition root: the registry replaces the hardcoded userData/library.
@@ -286,7 +287,7 @@ export class LibraryRegistryRuntime {
     dir: string,
     openId: string | null,
   ): { ok: true; library: LibraryDescriptor } | { ok: false; reason: 'not-a-library' | 'already-registered' } {
-    if (!existsSync(path.join(dir, 'library.db'))) {
+    if (isClonePending(dir) || !existsSync(path.join(dir, 'library.db'))) {
       return { ok: false, reason: 'not-a-library' };
     }
     const id = readOrMintLibraryId(dir);
@@ -312,7 +313,7 @@ export class LibraryRegistryRuntime {
   probeSwitchTarget(id: string): { reason: 'missing' | 'locked-elsewhere'; host: string | null } | null {
     const entry = this.getRegistry().get(id);
     if (entry === undefined) return null;
-    if (!existsSync(entry.path)) return { reason: 'missing', host: null };
+    if (isClonePending(entry.path) || !existsSync(entry.path)) return { reason: 'missing', host: null };
     const host = this.options.lockHolder?.(entry.path) ?? null;
     return host === null ? null : { reason: 'locked-elsewhere', host };
   }

@@ -1,5 +1,6 @@
 import { mediaKindCountsSchema } from '../library/media-counts.js';
 import { photoRepairChannels } from './photo-repair-channels.js';
+import { cloneChannels } from './clone-channels.js';
 /* eslint-disable max-lines -- central channel registry is intentionally large */
 import { z } from 'zod';
 import { originalRecoveryChannels } from './original-recovery-channels.js';
@@ -304,6 +305,7 @@ const protectedPhotoRecordSchema = photoRecordSchema.omit({
 const protectedPageCursorSchema = z.object({ position: z.number().int().nonnegative(), id: z.string().min(1) });
 
 export const channels = {
+  ...cloneChannels,
   ping: defineChannel('demo:ping', z.object({ message: z.string() }), z.object({ echoed: z.string() })),
   getPlatform: defineChannel('app:get-platform', z.object({}), z.object({ platform: z.string() })),
   getLocale: defineChannel('app:get-locale', z.object({}), z.object({ locale: z.string() })),

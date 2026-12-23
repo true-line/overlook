@@ -3,10 +3,11 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 
 import { AppLockCredentialStore, type CredentialAnchorStore } from '../crypto/app-lock-credentials.js';
-import { OsCredentialAnchorStore } from '../crypto/credential-anchor.js';
+import { LibraryCredentialAnchorStore } from '../crypto/library-credential-anchor.js';
 import { KeyStore, probeMasterUnwrap, type SafeStorageLike } from '../crypto/keystore.js';
 import { verifyLibraryDatabaseReadOnly } from '../db/database.js';
 import { acquireLibraryLock } from './library-lock.js';
+import { isClonePending } from './clone-journal.js';
 
 /** No selection is persisted until existing custody opens the catalog, or the
  * normal app-lock/key-custody boundary can present its legitimate recovery UI. */
@@ -15,13 +16,14 @@ export function verifyStartupLibrary(
   safeStorage: SafeStorageLike,
   options: { anchorStore?: CredentialAnchorStore } = {},
 ): void {
+  if (isClonePending(directory)) throw new Error('This clone has not finished registration.');
   const release = acquireLibraryLock(directory, `startup-probe:${randomUUID()}`);
   let keyStore: KeyStore | undefined;
   try {
     const credentials = new AppLockCredentialStore({
       dataDir: directory,
       safeStorage,
-      anchorStore: options.anchorStore ?? new OsCredentialAnchorStore({ dataDir: directory }),
+      anchorStore: options.anchorStore ?? new LibraryCredentialAnchorStore({ dataDir: directory }),
     });
     if (credentials.status().state !== 'unconfigured') return;
     const masterPath = path.join(directory, 'master.key');

@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { closeSync, createReadStream, createWriteStream, existsSync, openSync, readSync } from 'node:fs';
-import { link, mkdir, open, readdir, rename, rm, stat } from 'node:fs/promises';
+import { closeSync, constants, createReadStream, createWriteStream, existsSync, openSync, readSync } from 'node:fs';
+import { copyFile, link, mkdir, open, readdir, rename, rm, stat } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join } from 'node:path';
 import type { Readable } from 'node:stream';
 import { addAbortSignal, pipeline as composeStreams } from 'node:stream';
@@ -8,7 +8,8 @@ import { pipeline } from 'node:stream/promises';
 
 import { createDecryptStream, createEncryptStream } from '../crypto/envelope.js';
 import { MAX_ENVELOPE_HEADER_BYTES, parseEnvelopeHeader, type EnvelopeReference } from '../crypto/envelope-header.js';
-import { syncDirectoryEntry, syncFileData } from '../filesystem/durability.js';
+import { publishStagedFile, syncDirectoryEntry, syncFileData, windowsHardLinksUnavailable } from '../filesystem/durability.js';
+import { moveWindowsFileExclusive } from '../filesystem/windows-file-operations.js';
 import type { EnvelopeKey, KeyResolver } from '../crypto/envelope.js';
 import { inspectLocalOriginal, type LocalOriginalInspection } from './local-original-inspection.js';
 import { ScopedOriginalStore } from './scoped-original-store.js';
@@ -16,8 +17,8 @@ import { storedEnvelopeSchema, type StoredEnvelope } from './stored-envelope.js'
 
 // Content-addressed encrypted blob store per ADR-0005 (#70). Plaintext never
 // touches disk: bytes stream through the #67 envelope into tmp/, are fsynced,
-// then atomically renamed to their hash-derived home. fsync policy: fsync the
-// staged file before rename; fsync the destination directory after rename so
+// then atomically published at their hash-derived home. fsync policy: fsync the
+// staged file before publication; fsync the destination directory where supported so
 // the entry itself is durable (recorded per the issue).
 
 export interface BlobRef {
@@ -261,7 +262,7 @@ export class BlobStore {
     return this.verifyEnvelopePath(path, contentHash, resolveKey, BlobStore.sidecarContext(photoId));
   }
 
-  /** Restore a companion from provider ciphertext: stage → fsync → link →
+  /** Restore a companion from provider ciphertext: stage → fsync → publish →
    * verify-before-count, mirroring restoreOriginal. */
   async restoreSidecar(photoId: string, contentHash: string, ciphertext: Readable, resolveKey: KeyResolver): Promise<void> {
     assertHash(contentHash);
@@ -276,7 +277,7 @@ export class BlobStore {
       await mkdir(dirname(finalPath), { recursive: true });
       let existed = false;
       try {
-        await link(stagePath, finalPath);
+        await publishStagedFile(stagePath, finalPath);
       } catch (error) {
         if (!isErrno(error, 'EEXIST')) throw error;
         existed = true;
@@ -322,14 +323,27 @@ export class BlobStore {
   /** Streams plaintext into an encrypted, content-addressed original.
    * Recovery supplies the recorded hash: verify the same bytes we encrypted
    * before publishing, without a second file read or a plaintext buffer. */
-  async putOriginal(plaintext: Readable, key: EnvelopeKey, photoId: string, expectedContentHash?: string): Promise<BlobRef> {
+  async putOriginal(
+    plaintext: Readable,
+    key: EnvelopeKey,
+    photoId: string,
+    expectedContentHash?: string,
+    signal?: AbortSignal,
+  ): Promise<BlobRef> {
     if (expectedContentHash !== undefined) assertHash(expectedContentHash);
-    return this.put(plaintext, key, photoId, (hash) => {
-      if (expectedContentHash !== undefined && hash !== expectedContentHash) {
-        throw new BlobStoreError('recovery bytes do not match the recorded original');
-      }
-      return this.originalPath(hash);
-    });
+    return this.put(
+      plaintext,
+      key,
+      photoId,
+      (hash) => {
+        if (expectedContentHash !== undefined && hash !== expectedContentHash) {
+          throw new BlobStoreError('recovery bytes do not match the recorded original');
+        }
+        return this.originalPath(hash);
+      },
+      false,
+      signal,
+    );
   }
 
   /** Item-owned originals use opaque addresses even when plaintext matches another domain. */
@@ -392,13 +406,13 @@ export class BlobStore {
         await syncDirectoryEntry(dirname(finalPath));
         return { contentHash, keyId: key.id, bytes: plainBytes };
       }
-      // Atomic no-replace publish: link() fails with EEXIST instead of
+      // Atomic no-replace publish fails with EEXIST instead of
       // clobbering. A collision means these bytes are already stored under
       // an envelope whose AAD binds the ORIGINAL photo id — replacing it
       // would orphan that row's decrypts (PR #150 review). Keep the existing
       // envelope and report its true key id.
       try {
-        await link(stagePath, finalPath);
+        await publishStagedFile(stagePath, finalPath);
       } catch (error) {
         if (isErrno(error, 'EEXIST')) {
           await rm(stagePath, { force: true });
@@ -435,7 +449,7 @@ export class BlobStore {
     return inspectLocalOriginal(this.originalPathForPhoto(contentHash, photoId));
   }
 
-  /** Rehydrate restore (#107): RAW ciphertext lands staged, links into the
+  /** Rehydrate restore (#107): RAW ciphertext lands staged, publishes into the
    * store (no-replace), and MUST verify (decrypt + re-hash against the
    * content address) before it counts — a bad download never publishes. */
   async restoreOriginal(
@@ -465,7 +479,7 @@ export class BlobStore {
       if (!current()) throw new BlobStoreError('original custody changed during restoration');
       let existed = false;
       try {
-        await link(stagePath, finalPath);
+        await publishStagedFile(stagePath, finalPath);
       } catch (error) {
         if (!isErrno(error, 'EEXIST')) {
           throw error;
@@ -508,7 +522,7 @@ export class BlobStore {
         throw new BlobStoreError(`ephemeral blob ${contentHash} failed verification`);
       }
       try {
-        await link(stagePath, finalPath);
+        await publishStagedFile(stagePath, finalPath);
       } catch (error) {
         if (!isErrno(error, 'EEXIST')) throw error;
       }
@@ -534,7 +548,7 @@ export class BlobStore {
   }
 
   /** Atomically adds an already verified ephemeral envelope to durable
-   * custody. The cache link remains until its viewer releases it. */
+   * custody. The cache file remains until its viewer releases it. */
   async promoteEphemeralOriginal(contentHash: string, cacheKey = contentHash, photoId?: string): Promise<void> {
     assertHash(contentHash);
     assertHash(cacheKey);
@@ -545,7 +559,22 @@ export class BlobStore {
     try {
       await link(source, destination);
     } catch (error) {
-      if (!isErrno(error, 'EEXIST')) throw error;
+      if (windowsHardLinksUnavailable(error)) {
+        // Preserve the reader's cache entry. Only the independently staged
+        // and flushed ciphertext moves to the durable name.
+        const stage = join(this.tmpDir, 'promote-' + randomBytes(8).toString('hex'));
+        await copyFile(source, stage, constants.COPYFILE_EXCL);
+        try {
+          await syncFileData(stage);
+          await moveWindowsFileExclusive(stage, destination);
+        } catch (publishError) {
+          if (!isErrno(publishError, 'EEXIST')) throw publishError;
+        } finally {
+          await rm(stage, { force: true });
+        }
+      } else if (!isErrno(error, 'EEXIST')) {
+        throw error;
+      }
     }
     await syncDirectoryEntry(dirname(destination));
   }

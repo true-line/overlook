@@ -6,8 +6,10 @@ import { RestoreRuntime } from './restore-runtime.js';
 import { activationOperationsForHarness } from './restore-fault.js';
 import { AppLockCredentialStore, type CredentialAnchorStore } from '../crypto/app-lock-credentials.js';
 import { OsCredentialAnchorStore } from '../crypto/credential-anchor.js';
+import { LibraryCredentialAnchorStore } from '../crypto/library-credential-anchor.js';
 import { TestFileCredentialAnchorStore } from '../crypto/test-credential-anchor.js';
 import type { SafeStorageLike } from '../crypto/keystore.js';
+import { readStoredLibraryId } from '../library/library-id.js';
 
 // RestoreRuntime wiring (#291), extracted from the composition root.
 // Activation does not quit the process (#994): the complete screen is the
@@ -33,10 +35,11 @@ export interface RestoreRuntimeFactoryOptions {
 function lockAnchorStore(options: RestoreRuntimeFactoryOptions): CredentialAnchorStore {
   return options.harnessEnv('OVERLOOK_APP_LOCK_TEST_ANCHOR') === '1'
     ? new TestFileCredentialAnchorStore(path.join(app.getPath('userData'), 'app-lock-test-anchor.json'))
-    : new OsCredentialAnchorStore({ dataDir: options.targetDir });
+    : new LibraryCredentialAnchorStore({ dataDir: options.targetDir });
 }
 
 export function createRestoreRuntime(options: RestoreRuntimeFactoryOptions): RestoreRuntime {
+  let replacedLibraryId: string | null = null;
   return new RestoreRuntime({
     targetDir: options.targetDir,
     workerUrl: new URL('./thumbnail-worker.js', import.meta.url),
@@ -55,12 +58,22 @@ export function createRestoreRuntime(options: RestoreRuntimeFactoryOptions): Res
     sessionId: options.sessionId,
     progress: options.progress,
     statusChanged: options.statusChanged,
-    beforeActivate: options.beforeActivate,
+    beforeActivate: async () => {
+      await options.beforeActivate();
+      replacedLibraryId = readStoredLibraryId(options.targetDir);
+    },
     activationOperations: activationOperationsForHarness(options.harnessEnv('OVERLOOK_RESTORE_FAULT')),
     // Mirrors buildAppLockController's store selection (#753): the anchor the
     // lock will consult on relaunch is the one activation must reconcile.
     resetLockAnchor: () => {
-      const store = lockAnchorStore(options);
+      // A changed identity may already have an anchor for another local
+      // directory. Reset the old path slot as before and clear a ULID slot
+      // only for an in-place restore of the same identity.
+      const store =
+        options.harnessEnv('OVERLOOK_APP_LOCK_TEST_ANCHOR') !== '1' &&
+        (replacedLibraryId === null || replacedLibraryId !== readStoredLibraryId(options.targetDir))
+          ? new OsCredentialAnchorStore({ dataDir: options.targetDir })
+          : lockAnchorStore(options);
       store.clear();
       // clear() discards the credential-tool exit status (PR #756 review):
       // verify the anchor is actually gone so a refused delete surfaces as a

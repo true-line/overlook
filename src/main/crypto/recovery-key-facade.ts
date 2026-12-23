@@ -1,4 +1,7 @@
-import { readFile, rename, stat, writeFile } from 'node:fs/promises';
+import { readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { dirname, join } from 'node:path';
+import { syncDirectoryEntry, syncFileData } from '../filesystem/durability.js';
 
 import type { KeyStore, SafeStorageLike } from './keystore.js';
 import {
@@ -14,6 +17,28 @@ export async function readRecoveryKeyFile(importPath: string): Promise<Buffer> {
   const stats = await stat(importPath);
   if (!stats.isFile() || stats.size !== RECOVERY_FILE_LENGTH) throw new RecoveryError('invalid');
   return readFile(importPath);
+}
+
+/** Shares ADR-0008 export. A clone insists on exclusive publication so an
+ * interrupted or repeated operation cannot replace an existing recovery key. */
+export async function writeRecoveryKeyFile(destination: string, master: Buffer, password: string, exclusive = false): Promise<void> {
+  const parent = dirname(destination);
+  const sealed = sealRecoveryKey(master, password);
+  if (exclusive) {
+    await writeFile(destination, sealed, { flag: 'wx', mode: 0o600 });
+    await syncFileData(destination);
+    await syncDirectoryEntry(parent);
+    return;
+  }
+  const temporary = join(parent, `.overlook-recovery-${randomUUID()}.tmp`);
+  try {
+    await writeFile(temporary, sealed, { flag: 'wx', mode: 0o600 });
+    await syncFileData(temporary);
+    await rename(temporary, destination);
+    await syncDirectoryEntry(parent);
+  } finally {
+    await rm(temporary, { force: true });
+  }
 }
 
 export interface RecoveryKeyFacadeOptions {
@@ -34,9 +59,12 @@ export function createRecoveryKeyFacade(options: RecoveryKeyFacadeOptions) {
     exportKey: async (password: string) => {
       const destination = await options.pickExportDestination();
       if (destination === null) return null;
-      const temporary = `${destination}.tmp`;
-      await writeFile(temporary, sealRecoveryKey(options.keyStore().masterKeyBytes(), password));
-      await rename(temporary, destination);
+      const master = options.keyStore().masterKeyBytes();
+      try {
+        await writeRecoveryKeyFile(destination, master, password);
+      } finally {
+        master.fill(0);
+      }
       options.onExported?.();
       return destination;
     },

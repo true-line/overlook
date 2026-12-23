@@ -28,7 +28,7 @@ describe('destination volume classification (#483, ADR-0022 §5)', () => {
     assert.deepEqual(parseMountOutput('garbage\n\n'), []);
   });
 
-  test('APFS and exFAT destinations pass', () => {
+  test('relocation preflight does not reject APFS or exFAT by type', () => {
     assert.deepEqual(classifyForMounts(mounts, '/Volumes/External/Overlook'), { fstype: 'apfs', blocked: null, network: false });
     assert.equal(classifyForMounts(mounts, '/Volumes/Stick/Photos').blocked, null);
   });
@@ -36,7 +36,7 @@ describe('destination volume classification (#483, ADR-0022 §5)', () => {
   test('FAT32 blocks with an actionable objection (4 GB cap)', () => {
     const result = classifyForMounts(mounts, '/Volumes/OldCard/Overlook');
     assert.equal(result.fstype, 'msdos');
-    assert.match(result.blocked ?? '', /4 GB|APFS|exFAT/u);
+    assert.match(result.blocked ?? '', /4 GB.*APFS/u);
   });
 
   test('network mounts warn, never block (ADR-0017 §5)', () => {

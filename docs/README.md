@@ -28,6 +28,7 @@ existing links resolve — never add content there.
 - [Held-key custody migration acceptance](./acceptance/Acceptance-Test-Held-Key-Rotation.md) — #1132 explicit re-sealing, interruption, shared owners, and retained recovery
 - [Library Management](./Library-Management.md) — multi-library registry, relocation, and disk-missing / interrupted-move repair
 - [Startup library recovery acceptance](./acceptance/Acceptance-Test-Startup-Library-Recovery.md) — Open/Create/Retry when the selected library is unavailable
+- [Library cloning acceptance](./acceptance/Acceptance-Test-Library-Cloning.md) — #687 fixture registration, restart recovery, backup isolation, and release prerequisites
 - [Original Preservation Policy](./Original-Preservation-Policy.md) — protected marker, deletion override, duplicate boundary, and custody invariants
 - [Testing Strategy](./Testing-Strategy.md) — test lanes, coverage floors, when each lane must grow
 - [Performance Qualification](./Performance-Qualification.md) — fixtures, ratchets, measurement boundaries and retained evidence

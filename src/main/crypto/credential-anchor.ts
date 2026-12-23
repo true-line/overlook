@@ -9,7 +9,12 @@ import {
   OVERLOOK_APP_LOCK_ANCHOR_SERVICE,
   OVERLOOK_LEGACY_APP_LOCK_ANCHOR_SERVICE,
 } from '../../shared/app-identity.js';
-import type { CredentialAnchor, CredentialAnchorStore } from './app-lock-credentials.js';
+import {
+  sameCredentialAnchor,
+  type CredentialAnchor,
+  type CredentialAnchorLookup,
+  type CredentialAnchorStore,
+} from './app-lock-credentials.js';
 
 const WINDOWS_SCRIPT = String.raw`
 $ErrorActionPreference = 'Stop'
@@ -125,9 +130,13 @@ const anchorSchema = z
 
 export interface OsCredentialAnchorStoreOptions {
   readonly dataDir: string;
+  /** The legacy adapter defaults to the path-derived account. */
+  readonly account?: string | undefined;
   readonly platform?: NodeJS.Platform;
   readonly spawn?: typeof spawnSync;
 }
+
+type OsAnchorLookup = CredentialAnchorLookup | { readonly state: 'retired' };
 
 function parseAnchor(value: string): CredentialAnchor | null {
   try {
@@ -148,7 +157,7 @@ export class OsCredentialAnchorStore implements CredentialAnchorStore {
   private readonly run: typeof spawnSync;
 
   constructor(options: OsCredentialAnchorStoreOptions) {
-    this.account = createHash('sha256').update(options.dataDir).digest('hex');
+    this.account = options.account ?? createHash('sha256').update(options.dataDir).digest('hex');
     this.platform = options.platform ?? process.platform;
     this.run = options.spawn ?? spawnSync;
   }
@@ -174,22 +183,51 @@ export class OsCredentialAnchorStore implements CredentialAnchorStore {
   }
 
   read(): CredentialAnchor | null {
+    const result = this.lookup();
+    return result.state === 'found' ? result.anchor : null;
+  }
+
+  /** A retained service marker is evidence the earlier record must stay retired. */
+  lookup(): OsAnchorLookup {
     const current = this.readService(OVERLOOK_APP_LOCK_ANCHOR_SERVICE);
     if (current.found) {
-      if (current.anchor === null || !this.ensureMigrationMarker()) return null;
-      return current.anchor;
+      if (current.anchor === null || !this.ensureMigrationMarker()) return { state: 'unavailable' };
+      return { state: 'found', anchor: current.anchor };
     }
-    if (this.migrationMarkerState() !== 'missing') return null;
+    const marker = this.migrationMarkerState();
+    if (marker !== 'missing') return { state: marker === 'present' ? 'retired' : 'unavailable' };
     const legacy = this.readService(OVERLOOK_LEGACY_APP_LOCK_ANCHOR_SERVICE);
-    if (!legacy.found || legacy.anchor === null) return null;
+    if (!legacy.found) return { state: 'missing' };
+    if (legacy.anchor === null) return { state: 'unavailable' };
     try {
       this.write(legacy.anchor);
     } catch {
       // The legacy record remains recoverable, but it is not authoritative
       // until the bounded canonical migration commits in full.
-      return null;
+      return { state: 'unavailable' };
     }
-    return legacy.anchor;
+    return { state: 'found', anchor: legacy.anchor };
+  }
+
+  /** Read back both items before allowing a different account to be retired. */
+  confirms(anchor: CredentialAnchor): boolean {
+    return (
+      sameCredentialAnchor(this.readService(OVERLOOK_APP_LOCK_ANCHOR_SERVICE).anchor, anchor) && this.migrationMarkerState() === 'present'
+    );
+  }
+
+  /** Remove only records the caller has authenticated or explicitly cleared.
+   * The service marker stays so a stale product-identity item cannot reappear. */
+  retireMatching(matches: (anchor: CredentialAnchor) => boolean): boolean {
+    for (const service of [OVERLOOK_APP_LOCK_ANCHOR_SERVICE, OVERLOOK_LEGACY_APP_LOCK_ANCHOR_SERVICE]) {
+      const before = this.readService(service);
+      if (!before.found) continue;
+      if (before.anchor === null) return false;
+      if (!matches(before.anchor)) continue;
+      this.clearService(service);
+      if (this.readService(service).found) return false;
+    }
+    return true;
   }
 
   private readService(service: string): { readonly found: boolean; readonly anchor: CredentialAnchor | null } {
@@ -268,13 +306,17 @@ export class OsCredentialAnchorStore implements CredentialAnchorStore {
       OVERLOOK_APP_LOCK_ANCHOR_MIGRATION_SERVICE,
       OVERLOOK_LEGACY_APP_LOCK_ANCHOR_SERVICE,
     ]) {
-      if (this.platform === 'darwin') {
-        this.run('/usr/bin/security', ['delete-generic-password', '-a', this.account, '-s', service], { stdio: 'ignore' });
-      } else if (this.platform === 'linux') {
-        this.run('secret-tool', ['clear', 'service', service, 'account', this.account], { stdio: 'ignore' });
-      } else if (this.platform === 'win32') {
-        this.windows('clear', service);
-      }
+      this.clearService(service);
+    }
+  }
+
+  private clearService(service: string): void {
+    if (this.platform === 'darwin') {
+      this.run('/usr/bin/security', ['delete-generic-password', '-a', this.account, '-s', service], { stdio: 'ignore' });
+    } else if (this.platform === 'linux') {
+      this.run('secret-tool', ['clear', 'service', service, 'account', this.account], { stdio: 'ignore' });
+    } else if (this.platform === 'win32') {
+      this.windows('clear', service);
     }
   }
 

@@ -22,14 +22,21 @@ export class LibraryDatabaseError extends Error {
 /** Authenticate an existing catalog without migrations, nonce reservations,
  * schema changes or accidentally creating a missing database. */
 export function verifyLibraryDatabaseReadOnly(options: OpenLibraryOptions): void {
+  openLibraryDatabaseReadOnly(options).close();
+}
+
+/** Attach to authorized existing custody without migrations or write pragmas. */
+export function openLibraryDatabaseReadOnly(options: OpenLibraryOptions): BetterSqlite3.Database {
   if (options.dbKey.length !== 32) throw new LibraryDatabaseError('DB key must be 32 bytes');
   const db = new Database(options.path, { readonly: true, fileMustExist: true });
   try {
     db.pragma(`cipher='sqlcipher'`);
     db.pragma(`key="x'${options.dbKey.toString('hex')}'"`);
     db.prepare('SELECT count(*) FROM sqlite_master').get();
-  } finally {
+    return db;
+  } catch (error) {
     db.close();
+    throw error;
   }
 }
 

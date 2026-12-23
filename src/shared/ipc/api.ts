@@ -10,6 +10,19 @@ type Res<C extends { response: z.ZodType }> = z.output<C['response']>;
 // The complete surface preload exposes as `window.overlook`. The renderer
 // consumes this as a type only — the implementation lives in src/preload.
 export interface OverlookApi {
+  readonly libraryClone: {
+    readonly status: () => Promise<Res<typeof channels.libraryCloneStatus>>;
+    readonly requirements: (
+      request: Req<typeof channels.libraryCloneRequirements>,
+    ) => Promise<Res<typeof channels.libraryCloneRequirements>>;
+    readonly pickRecovery: () => Promise<Res<typeof channels.libraryClonePickRecovery>>;
+    readonly pick: () => Promise<Res<typeof channels.libraryClonePick>>;
+    readonly probe: (request: Req<typeof channels.libraryCloneProbe>) => Promise<Res<typeof channels.libraryCloneProbe>>;
+    readonly start: (request: Req<typeof channels.libraryCloneStart>) => Promise<Res<typeof channels.libraryCloneStart>>;
+    readonly cancel: (request: Req<typeof channels.libraryCloneCancel>) => Promise<Res<typeof channels.libraryCloneCancel>>;
+    readonly resume: (request: Req<typeof channels.libraryCloneResume>) => Promise<Res<typeof channels.libraryCloneResume>>;
+    readonly discard: (request: Req<typeof channels.libraryCloneDiscard>) => Promise<Res<typeof channels.libraryCloneDiscard>>;
+  };
   readonly ping: (request: PingRequest) => Promise<PingResponse>;
   readonly onFocusChanged: (listener: (payload: FocusChangedPayload) => void) => () => void;
   readonly commands: {

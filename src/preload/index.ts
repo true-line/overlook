@@ -430,6 +430,17 @@ const overlook: OverlookApi = {
     connect: createInvoker(llmChannels.llmConnect, invokeTransport),
     disconnect: createInvoker(llmChannels.llmDisconnect, invokeTransport),
   }),
+  libraryClone: Object.freeze({
+    status: async () => createInvoker(channels.libraryCloneStatus, invokeTransport)({}),
+    requirements: createInvoker(channels.libraryCloneRequirements, invokeTransport),
+    pickRecovery: async () => createInvoker(channels.libraryClonePickRecovery, invokeTransport)({}),
+    pick: async () => createInvoker(channels.libraryClonePick, invokeTransport)({}),
+    probe: createInvoker(channels.libraryCloneProbe, invokeTransport),
+    start: createInvoker(channels.libraryCloneStart, invokeTransport),
+    cancel: createInvoker(channels.libraryCloneCancel, invokeTransport),
+    resume: createInvoker(channels.libraryCloneResume, invokeTransport),
+    discard: createInvoker(channels.libraryCloneDiscard, invokeTransport),
+  }),
   libraries: Object.freeze({
     list: async () => libraryRegistryList({}),
     listRemote: async () => createInvoker(channels.cloudLibraryList, invokeTransport)({}),
