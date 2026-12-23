@@ -10,7 +10,7 @@ import path from 'node:path';
 
 const NETWORK_FSTYPES = new Set(['smbfs', 'nfs', 'afpfs', 'webdav', 'cifs']);
 const BLOCKED_FSTYPES: Record<string, string> = {
-  msdos: 'FAT32 cannot hold files over 4 GB — format the disk as APFS or exFAT',
+  msdos: 'FAT32 cannot hold files over 4 GB. Choose an APFS destination on macOS.',
 };
 
 export interface VolumeClassification {

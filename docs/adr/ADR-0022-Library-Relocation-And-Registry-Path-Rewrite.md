@@ -180,6 +180,12 @@ always copy.
   envelope, within the filesystem limit. FAT32 permits 4 GiB minus one byte
   per file. Report a known oversize file or verification failure through a
   user-readable refusal.
+- APFS is the supported macOS clone destination. macOS FAT-family support is
+  outside the clone contract. Probe the selected macOS volume with the same
+  atomic publication operation used by the clone store. If that operation is
+  unsupported, refuse before staging and direct the user to APFS. Relocation
+  retains its separate copy-and-verify preflight. When it refuses a Mac FAT32
+  destination, recommend APFS.
 - Flush ciphertext staging before publishing a blob. Where hard links are
   unavailable on Windows, use a same-volume atomic move that refuses an
   existing destination and refuses a cross-volume copy. Resolve an existing

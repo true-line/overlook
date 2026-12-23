@@ -44,15 +44,20 @@ Hosted macOS and Windows x64 also clone a locked library to a disk image using
 the OS credential store, restart it, and recover it through the lock screen.
 The images cover APFS on macOS and NTFS, exFAT, and FAT32 on Windows. They detach
 the image after a crash, refuse registration while it is absent, and resume
-after remount. The Windows FAT-family fixtures also check that two concurrent
+after remount. On macOS, a separate writable exFAT image exercises the
+unsupported-destination check. Choosing that volume must direct the user to
+APFS, keep **Clone** disabled, and leave no package or pending journal. The
+Windows FAT-family fixtures also check that two concurrent
 publications preserve exactly one complete ciphertext and that a protected
 original, both preview derivatives, and its imported XMP companion survive
 cloning and open under the destination’s independent custody. FAT32 limits each file
 to 4 GiB minus one byte, including its encryption envelope. Confirm the dialog
 refuses an oversized file before copying when the size is known. Physical USB
 disconnects and device-specific biometric enrollment need a separate check on
-authorized disposable hardware. The unit fixture simulates a missing or
-replaced destination by moving its directory.
+authorized disposable hardware. The physical macOS qualification uses APFS.
+For Touch ID, use a privately provisioned build containing the clone feature
+in a disposable macOS login with Touch ID enrolled. The unit fixture
+simulates a missing or replaced destination by moving its directory.
 
 The hosted Electron fixtures record total clone time and sampled IPC round-trip
 latency while a synthetic copy runs. The timing artifact is informational.

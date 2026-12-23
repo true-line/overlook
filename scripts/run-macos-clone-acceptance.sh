@@ -10,10 +10,15 @@ fixture_root=$(mktemp -d "$RUNNER_TEMP/overlook-clone.XXXXXXXX")
 keychain="$fixture_root/overlook-fixture.keychain-db"
 image="$fixture_root/overlook-fixture.sparseimage"
 mount="$fixture_root/mount"
+exfat_image="$fixture_root/overlook-exfat.sparseimage"
+exfat_mount="$fixture_root/exfat-mount"
 
 cleanup() {
   if /sbin/mount | grep -Fq " on $mount ("; then
     /usr/bin/hdiutil detach "$mount" || return
+  fi
+  if /sbin/mount | grep -Fq " on $exfat_mount ("; then
+    /usr/bin/hdiutil detach "$exfat_mount" || return
   fi
   /usr/bin/security delete-keychain "$keychain" 2>/dev/null || true
   rm -rf "$fixture_root"
@@ -28,8 +33,11 @@ keychain_password=$(node -e 'process.stdout.write(require("node:crypto").randomB
 /usr/bin/security default-keychain -d user -s "$keychain"
 unset keychain_password
 
-mkdir "$mount"
+mkdir "$mount" "$exfat_mount"
 /usr/bin/hdiutil create -size 256m -type SPARSE -fs APFS -volname OverlookCloneFixture "$image"
 /usr/bin/hdiutil attach "$image" -mountpoint "$mount" -nobrowse
+/usr/bin/hdiutil create -size 256m -type SPARSE -fs ExFAT -volname OverlookExfatFixture "$exfat_image"
+/usr/bin/hdiutil attach "$exfat_image" -mountpoint "$exfat_mount" -nobrowse
 export OVERLOOK_CLONE_DISK_IMAGE="$image" OVERLOOK_CLONE_DISK_MOUNT="$mount"
+export OVERLOOK_CLONE_UNSUPPORTED_MOUNT="$exfat_mount"
 npm run test:e2e:inner -- tests/e2e/library-clone.spec.ts

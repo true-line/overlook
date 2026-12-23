@@ -817,6 +817,7 @@ export const en = {
   "libswitch.clone.destinationCustody": "Use distinct new passwords and choose a new recovery file outside both libraries.",
   "libswitch.clone.destinationFileTooLarge": "A file is too large for the destination’s filesystem. Choose a different destination.",
   "libswitch.clone.destinationFilesystem": "Overlook could not safely use this filesystem for cloning. Choose a different destination.",
+  "libswitch.clone.destinationMacosFilesystem": "This filesystem cannot safely store a clone on macOS. Choose a folder on an APFS volume.",
   "libswitch.clone.destinationPassword": "New clone password",
   "libswitch.clone.disabled": "Library cloning is unavailable.",
   "libswitch.clone.discard": "Discard staging",

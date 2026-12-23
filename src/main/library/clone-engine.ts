@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { mkdir, realpath, rename, rm, stat, statfs, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rename, rm, stat, statfs, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import type { SafeStorageLike } from '../crypto/keystore.js';
@@ -7,7 +7,7 @@ import { ProtectedBlobStore } from '../blobs/protected-blob-store.js';
 import { CHUNK_SIZE } from '../crypto/envelope.js';
 import { ENVELOPE_CHUNK_PREFIX_BYTES, MAX_ENVELOPE_HEADER_BYTES } from '../crypto/envelope-header.js';
 import { queryGet } from '../db/sql.js';
-import { syncDirectoryEntry, syncFileData } from '../filesystem/durability.js';
+import { publishStagedFile, syncDirectoryEntry, syncFileData } from '../filesystem/durability.js';
 import { windowsVolumeFormat } from '../filesystem/windows-file-operations.js';
 import { ulid } from '../import/ulid.js';
 import { hasAppLockDiskEvidence } from '../crypto/app-lock-credentials.js';
@@ -51,6 +51,7 @@ type CloneFailure =
   | 'insufficient-space'
   | 'destination-file-too-large'
   | 'destination-filesystem'
+  | 'destination-macos-filesystem'
   | 'conflict'
   | 'source-changed'
   | 'destination-changed'
@@ -100,6 +101,32 @@ async function assertDestinationIdentity(root: string, expected: string): Promis
   if ((await destinationIdentity(root)) !== expected) throw new CloneTransferError('destination-changed');
 }
 
+async function assertMacClonePublication(root: string, expected?: string): Promise<void> {
+  if (process.platform !== 'darwin') return;
+
+  const identity = await destinationIdentity(root);
+  if (expected !== undefined && identity !== expected) throw new CloneTransferError('destination-changed');
+  // Probe the mounted volume using the same publication operation as the blob
+  // store. A filesystem name alone cannot prove support for this operation.
+  const directory = await mkdtemp(path.join(root, '.overlook-clone-probe-'));
+  try {
+    const stage = path.join(directory, 'stage');
+    await writeFile(stage, '', { flag: 'wx', mode: 0o600 });
+    try {
+      await publishStagedFile(stage, path.join(directory, 'published'));
+    } catch (error) {
+      const { code } = error as NodeJS.ErrnoException;
+      if (code === 'ENOTSUP' || code === 'EOPNOTSUPP' || code === 'ENOSYS') {
+        throw new CloneTransferError('destination-macos-filesystem');
+      }
+      throw error;
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+  await assertDestinationIdentity(root, identity);
+}
+
 export class CloneEngine {
   constructor(private readonly options: CloneEngineOptions) {}
 
@@ -111,7 +138,9 @@ export class CloneEngine {
   private async fileLimit(root: string): Promise<number> {
     const windowsFormat = this.options.windowsFormat ?? (process.platform === 'win32' ? windowsVolumeFormat : undefined);
     if (windowsFormat === undefined) {
-      if (classifyVolume(root).blocked) throw new CloneTransferError('destination-filesystem');
+      if (classifyVolume(root).blocked) {
+        throw new CloneTransferError(process.platform === 'darwin' ? 'destination-macos-filesystem' : 'destination-filesystem');
+      }
       return Infinity;
     }
     let format: string;
@@ -127,7 +156,9 @@ export class CloneEngine {
 
   async probe(source: CloneSource, requestedRoot: string): Promise<{ requiredBytes: number; availableBytes: number }> {
     const root = await realpath(requestedRoot);
-    return this.capacity(source, root, await this.fileLimit(root));
+    const space = await this.capacity(source, root, await this.fileLimit(root));
+    await assertMacClonePublication(root);
+    return space;
   }
 
   private async capacity(source: CloneSource, root: string, fileLimit: number): Promise<{ requiredBytes: number; availableBytes: number }> {
@@ -168,6 +199,8 @@ export class CloneEngine {
     const fileLimit = await this.fileLimit(root);
     const { id, protectedBytes } = await this.authorizeTransfer(source, root, credentials, fileLimit, signal);
     await this.assertTransferCapacity(source, root, fileLimit, protectedBytes);
+    signal?.throwIfAborted();
+    await assertMacClonePublication(root, destination);
     signal?.throwIfAborted();
     return this.begin(source, root, destination, id, name, credentials, signal, progress);
   }
@@ -242,6 +275,7 @@ export class CloneEngine {
     // Its spelling never authorizes restarting a copy onto that directory.
     if (!(await ownsClonePackage(journal))) throw new CloneTransferError('destination-changed');
     const fileLimit = await this.fileLimit(journal.root);
+    await assertMacClonePublication(journal.root, destination);
     if (journal.protectedCopy === true || journal.lockedCopy === true || credentials.albums.length > 0 || source.lockPolicy !== undefined) {
       const { protectedBytes } = await this.authorizeTransfer(source, journal.root, credentials, fileLimit, signal);
       // Protected resumes require fresh authorizations and a fresh identity.

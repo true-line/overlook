@@ -18,10 +18,11 @@ const useNativeStores = process.env['OVERLOOK_CLONE_HOSTED_NATIVE'] === '1';
 const diskImage = process.env['OVERLOOK_CLONE_DISK_IMAGE'];
 const diskMount = process.env['OVERLOOK_CLONE_DISK_MOUNT'];
 const diskFormat = process.env['OVERLOOK_CLONE_DISK_FORMAT'];
+const unsupportedMount = process.env['OVERLOOK_CLONE_UNSUPPORTED_MOUNT'];
 const run = promisify(execFile);
 
 if (
-  (useNativeStores || diskImage !== undefined || diskMount !== undefined || diskFormat !== undefined) &&
+  (useNativeStores || diskImage !== undefined || diskMount !== undefined || diskFormat !== undefined || unsupportedMount !== undefined) &&
   (process.env['GITHUB_ACTIONS'] !== 'true' || process.env['RUNNER_ENVIRONMENT'] !== 'github-hosted')
 ) {
   throw new Error('Native clone acceptance requires a disposable GitHub-hosted runner');
@@ -295,7 +296,9 @@ if (process.platform !== 'win32' && process.getuid?.() !== 0) {
     try {
       await chooseClone(page, 'My Library');
       await page.getByRole('button', { name: 'Choose destination…' }).click();
-      await page.getByRole('button', { name: 'Clone', exact: true }).click();
+      const clone = page.getByRole('button', { name: 'Clone', exact: true });
+      if (process.platform === 'darwin') await expect(clone).toBeDisabled();
+      else await clone.click();
       await expect(page.getByRole('alert')).toContainText('Cloning could not finish');
       expect(await readdir(destination)).toEqual([]);
       expect(await listLibraries(page)).toEqual(before);
@@ -303,6 +306,38 @@ if (process.platform !== 'win32' && process.getuid?.() !== 0) {
     } finally {
       await chmod(destination, 0o700);
     }
+  });
+}
+
+if (process.platform === 'darwin' && unsupportedMount !== undefined) {
+  test('ACCEPTANCE: macOS exFAT refuses cloning before leaving any staging (#687)', async ({ launchOverlook }) => {
+    const destination = join(unsupportedMount, 'refused-clone');
+    await mkdir(destination);
+    const { page } = await launchOverlook({
+      prefix: 'overlook-e2e-clone-exfat-refusal-',
+      env: { ...fixtureEnvironment, OVERLOOK_SEED: '1', OVERLOOK_PICK_LIBRARY_CLONE_DIR: destination },
+    });
+    const before = await listLibraries(page);
+    await chooseClone(page, 'My Library');
+    await page.getByRole('button', { name: 'Choose destination…' }).click();
+    await expect(page.getByRole('alert')).toContainText('Choose a folder on an APFS volume.');
+    await expect(page.getByRole('button', { name: 'Clone', exact: true })).toBeDisabled();
+    const [source] = before.libraries;
+    if (source === undefined) throw new Error('Expected the seeded source library.');
+    expect(
+      await page.evaluate(async (id) => {
+        const { libraryClone } = (globalThis as unknown as { overlook: OverlookApi }).overlook;
+        const picked = await libraryClone.pick();
+        if (picked === null) throw new Error('Expected the authorized destination.');
+        return libraryClone.start({ id, ...picked, name: 'Refused clone' });
+      }, source.id),
+    ).toEqual({ ok: false, reason: 'destination-macos-filesystem' });
+    expect(await readdir(destination)).toEqual([]);
+    expect(await page.evaluate(() => (globalThis as unknown as { overlook: OverlookApi }).overlook.libraryClone.status())).toMatchObject({
+      pending: [],
+    });
+    expect(await listLibraries(page)).toEqual(before);
+    await expect(page.getByTestId('virtual-grid').locator('.ovl-grid__cell')).toHaveCount(1);
   });
 }
 

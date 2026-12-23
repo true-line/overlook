@@ -38,6 +38,10 @@ const messages = defineMessages({
     id: 'libswitch.clone.destinationFilesystem',
     defaultMessage: 'Overlook could not safely use this filesystem for cloning. Choose a different destination.',
   },
+  'destination-macos-filesystem': {
+    id: 'libswitch.clone.destinationMacosFilesystem',
+    defaultMessage: 'This filesystem cannot safely store a clone on macOS. Choose a folder on an APFS volume.',
+  },
   cancelled: { id: 'libswitch.clone.cancelled', defaultMessage: 'Cloning was cancelled.' },
   failed: {
     id: 'libswitch.clone.failed',

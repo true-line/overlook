@@ -9,6 +9,7 @@ export const cloneFailureSchema = z.enum([
   'destination-changed',
   'destination-file-too-large',
   'destination-filesystem',
+  'destination-macos-filesystem',
   'disabled',
   'failed',
   'insufficient-space',

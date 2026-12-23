@@ -2432,6 +2432,9 @@
   "libswitch.clone.destinationFilesystem": {
     "defaultMessage": "Overlook could not safely use this filesystem for cloning. Choose a different destination."
   },
+  "libswitch.clone.destinationMacosFilesystem": {
+    "defaultMessage": "This filesystem cannot safely store a clone on macOS. Choose a folder on an APFS volume."
+  },
   "libswitch.clone.destinationPassword": {
     "defaultMessage": "New clone password"
   },
