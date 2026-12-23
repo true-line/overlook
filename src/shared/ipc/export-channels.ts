@@ -4,6 +4,7 @@ import type { ChannelDefinition } from './channels.js';
 import { boardExportIntentSchema, boardExportResultSchema } from '../moodboard/export-contract.js';
 import { photoCustodyStatusSchema } from '../backup/custody-status.js';
 import { disclosureDestinationSchema, disclosureOperationSchema } from '../disclosure/policy.js';
+import { portablePasswordConfirmation, portableProtection } from './portable-channels.js';
 
 function channel<TRequest extends z.ZodType, TResponse extends z.ZodType>(
   name: string,
@@ -36,6 +37,7 @@ const selectedExportIntent = z.object({
   metadata: metadataMode.optional(),
   mode: payloadMode.optional(),
   quality: jpegQuality.optional(),
+  protection: portableProtection.optional(),
   disclosure: exportDisclosureIntentSchema.optional(),
 });
 const allExportIntent = z.object({
@@ -54,6 +56,7 @@ const result = z.object({
   previewTranscodes: z.number().int().nonnegative(),
   bakedEdits: z.number().int().nonnegative(),
   editSidecars: z.number().int().nonnegative(),
+  packagePath: z.string().optional(),
   failures: z.array(
     z.object({ photoId: z.string(), fileName: z.string(), reason: z.string(), custody: photoCustodyStatusSchema.optional() }),
   ),
@@ -66,7 +69,11 @@ export const exportChannels = {
     z.object({ path: z.string().nullable(), authorization: authorization.nullable() }),
   ),
   exportRevokeDestination: channel('export:revoke-destination', z.object({ authorization }), z.object({ revoked: z.boolean() })),
-  exportRun: channel('export:run', selectedExportIntent.omit({ operation: true }).extend({ authorization }), result),
+  exportRun: channel(
+    'export:run',
+    selectedExportIntent.omit({ operation: true }).extend({ authorization, portablePassword: portablePasswordConfirmation.optional() }),
+    result,
+  ),
   exportRunAll: channel('export:run-all', allExportIntent.omit({ operation: true }).extend({ authorization }), result),
   exportRunBoard: channel('export:run-board', boardExportIntentSchema.extend({ authorization }), boardExportResultSchema),
   exportCancel: channel('export:cancel', z.object({}), z.object({})),

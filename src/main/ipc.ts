@@ -37,6 +37,7 @@ import type { ProtectedExportFacade } from './export/protected-export-runtime.js
 import { ExportDestinationAuthority } from './export/export-destination-authority.js';
 import type { DisclosureConsentAuthority } from './disclosure/disclosure-consent.js';
 import { registerExportHandlersWith } from './export/export-ipc.js';
+import type { PortableExportRunIntent } from './export/portable/service.js';
 import type { ProtectedWorkflowService } from './library/protected-workflow-service.js';
 import type { OffloadPreflight, OffloadSummary, RestoreOriginalsSummary } from './backup/offload.js';
 import type {
@@ -979,6 +980,7 @@ export interface ExportFacade {
     metadata?: 'original' | 'overlook' | 'none',
     edits?: ExportEditsIntent,
     disclosure?: ExportDisclosureIntentWire,
+    portable?: PortableExportRunIntent,
   ): Promise<ExportRunResult>;
   runAll(
     destination: string,
@@ -1003,6 +1005,7 @@ export interface ExportRunResult {
   readonly previewTranscodes: number;
   readonly bakedEdits: number;
   readonly editSidecars: number;
+  readonly packagePath?: string;
   readonly failures: { photoId: string; fileName: string; reason: string }[];
 }
 

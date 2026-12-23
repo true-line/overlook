@@ -20,6 +20,9 @@ import { DisclosurePreview } from '../disclosure/DisclosurePreview';
 import { useDisclosurePreview } from '../disclosure/use-disclosure-preview.js';
 import type { DisclosureDestination, DisclosureField } from '../../../shared/disclosure/policy.js';
 import { requiresSourceOmission } from '../../../shared/disclosure/source-sidecars.js';
+import { strengthOf } from '../../../shared/crypto/password-strength.js';
+import type { PortableProtection } from '../../../shared/ipc/portable-channels.js';
+import { PortableExportCredentials } from './PortableExportCredentials';
 
 import './export.css';
 
@@ -76,15 +79,24 @@ const messages = defineMessages({
     defaultMessage: 'Confirm the edits that won’t be exported, or choose another mode.',
   },
   exportReasonBlocked: { id: 'export.reason.blocked', defaultMessage: 'Include the withheld field, or export Baked.' },
+  portableHint: { id: 'export.portable.hint', defaultMessage: 'Turn this off to write one portable encrypted package.' },
+  portableProgress: { id: 'export.portable.progress', defaultMessage: 'Encrypting package' },
+  portableDone: {
+    id: 'export.portable.complete',
+    defaultMessage: 'Encrypted package saved with {count, plural, one {# photo} other {# photos}}.',
+  },
+  portablePath: { id: 'export.portable.path', defaultMessage: 'encrypted package path' },
+  portableFailure: {
+    id: 'export.portable.failure',
+    defaultMessage: 'The encrypted package could not be written. Check the destination and credential, then try again.',
+  },
 });
 
 // ExportDialog (#99): the design's 420px export flow, safety copy verbatim
 // (#497 adds the declared payload mode — Bake / Original + XMP / Original
 // only — and the ADR-0031 §6 loss report that gates Export).
-// (README §6 + Content voice). The decrypt switch is ON by default; OFF
-// disables Export and shows the amber warning — v1 ships no encrypted-export
-// format (decision recorded on #97/#98). The host mounts a fresh instance
-// per invocation, so state needs no reset.
+// The decrypt switch keeps the existing plain folder default. Selected-photo
+// folder exports can opt into ADR-0039's portable package.
 
 export interface ExportDialogProps {
   readonly open: boolean;
@@ -123,6 +135,12 @@ export function ExportDialog({ open, photoIds, allPhotos = false, onClose }: Exp
   const [metadata, setMetadata] = useState<'original' | 'overlook' | 'none'>('original');
   const [destinationKind, setDestinationKind] = useState<'folder' | 'apple-photos'>('folder');
   const [decrypt, setDecrypt] = useState(true);
+  const [protection, setProtection] = useState<PortableProtection>('password');
+  const [password, setPassword] = useState('');
+  const [confirmation, setConfirmation] = useState('');
+  const [packagePath, setPackagePath] = useState<string | null>(null);
+  const encrypted = !decrypt && !allPhotos && destinationKind === 'folder';
+  const encryptedProgress = intl.formatMessage(messages.portableProgress);
   const [destination, setDestination] = useState<DestinationSelection | null>(null);
   const [bar, setBar] = useState<Bar>({ done: 0, total: allPhotos ? 0 : photoIds.length });
   const [exported, setExported] = useState(0);
@@ -167,16 +185,16 @@ export function ExportDialog({ open, photoIds, allPhotos = false, onClose }: Exp
   }, [destinationKind, phase]);
 
   const progressQuarter = bar.total === 0 ? -1 : Math.floor((bar.done / bar.total) * 4);
-  const announcedProgressQuarter = useRef(-2);
+  const announcedProgressQuarterRef = useRef(-2);
   useEffect(() => {
-    if (phase !== 'running' || progressQuarter < 0 || announcedProgressQuarter.current === progressQuarter) return;
-    announcedProgressQuarter.current = progressQuarter;
+    if (phase !== 'running' || progressQuarter < 0 || announcedProgressQuarterRef.current === progressQuarter) return;
+    announcedProgressQuarterRef.current = progressQuarter;
     announce(
-      `${decrypt ? 'Decrypting and writing files' : 'Writing files'}: ${formatCount(bar.done)} of ${formatCount(bar.total)}`,
+      `${encrypted ? encryptedProgress : 'Decrypting and writing files'}: ${formatCount(bar.done)} of ${formatCount(bar.total)}`,
       'polite',
       'export-progress',
     );
-  }, [announce, bar.done, bar.total, decrypt, formatCount, phase, progressQuarter]);
+  }, [announce, bar.done, bar.total, encrypted, encryptedProgress, formatCount, phase, progressQuarter]);
 
   if (!open) {
     return null;
@@ -202,7 +220,22 @@ export function ExportDialog({ open, photoIds, allPhotos = false, onClose }: Exp
         : undefined;
   const intent: ExportDestinationIntent = allPhotos
     ? { operation: 'all', metadata, ...edits, disclosure: disclosureIntent }
-    : { operation: 'selected', photoIds: [...photoIds], format, metadata, ...edits, disclosure: disclosureIntent };
+    : {
+        operation: 'selected',
+        photoIds: [...photoIds],
+        format,
+        metadata,
+        ...edits,
+        disclosure: disclosureIntent,
+        ...(encrypted ? { protection } : {}),
+      };
+  const passwordReady =
+    !encrypted || (password.length >= 8 && password.length <= 1024 && password === confirmation && strengthOf(password).score >= 3);
+
+  const clearPassword = (): void => {
+    setPassword('');
+    setConfirmation('');
+  };
 
   const discardDestination = (): void => {
     if (destination !== null) {
@@ -224,6 +257,7 @@ export function ExportDialog({ open, photoIds, allPhotos = false, onClose }: Exp
         return null;
       }
       const disclosure = { ...disclosureIntent, ...(preview?.consent === undefined ? {} : { consent: preview.consent }) };
+      if (encrypted) clearPassword();
       return destinationKind === 'apple-photos'
         ? window.overlook.photoKit.export({ photoIds: [...photoIds], disclosure })
         : destination === null
@@ -237,6 +271,7 @@ export function ExportDialog({ open, photoIds, allPhotos = false, onClose }: Exp
                 metadata,
                 ...edits,
                 disclosure,
+                ...(encrypted ? { protection, portablePassword: { password, confirmation } } : {}),
               });
     };
     setRunError(false);
@@ -248,6 +283,8 @@ export function ExportDialog({ open, photoIds, allPhotos = false, onClose }: Exp
         setFailed(summary.failed);
         setFailures(summary.failures);
         setCancelled(summary.cancelled);
+        const path = 'packagePath' in summary && typeof summary.packagePath === 'string' ? summary.packagePath : null;
+        setPackagePath(path);
         setPreviewTranscodes(
           'previewTranscodes' in summary && typeof summary.previewTranscodes === 'number' ? summary.previewTranscodes : 0,
         );
@@ -266,6 +303,8 @@ export function ExportDialog({ open, photoIds, allPhotos = false, onClose }: Exp
           );
         } else if (summary.cancelled > 0) {
           announce(`Export cancelled after ${formatCount(summary.exported)} ${summary.exported === 1 ? 'photo' : 'photos'}`);
+        } else if (path !== null) {
+          announce(intl.formatMessage(messages.portableDone, { count: summary.exported }));
         } else {
           announce(
             `Export complete: ${formatCount(summary.exported)} ${summary.exported === 1 ? 'photo' : 'photos'} exported and decrypted`,
@@ -301,7 +340,8 @@ export function ExportDialog({ open, photoIds, allPhotos = false, onClose }: Exp
               variant="primary"
               icon="share"
               disabled={
-                exportReason === undefined && (!decrypt || disclosureBlocked || (destinationKind === 'folder' && destination === null))
+                exportReason === undefined &&
+                (!passwordReady || disclosureBlocked || (destinationKind === 'folder' && destination === null))
               }
               aria-disabled={exportReason === undefined ? undefined : true}
               aria-describedby={exportReason === undefined ? undefined : exportReasonId}
@@ -346,7 +386,11 @@ export function ExportDialog({ open, photoIds, allPhotos = false, onClose }: Exp
               label={intl.formatMessage(messages.exportDestination)}
               value={destinationKind}
               onChange={(next) => {
-                if (next !== destinationKind) discardDestination();
+                if (next !== destinationKind) {
+                  discardDestination();
+                  clearPassword();
+                  setDecrypt(true);
+                }
                 setDestinationKind(next);
               }}
               options={[
@@ -423,16 +467,36 @@ export function ExportDialog({ open, photoIds, allPhotos = false, onClose }: Exp
                   ? intl.formatMessage(messages.photoKitDecryptHint)
                   : allPhotos
                     ? intl.formatMessage(messages.allPhotosHint)
-                    : 'Files are stored encrypted. Turn this on to write plain, openable files to disk.'}
+                    : intl.formatMessage(messages.portableHint)}
               </div>
             </div>
-            {allPhotos ? null : <Switch checked={decrypt} onChange={setDecrypt} label="Decrypt originals" />}
+            {allPhotos || destinationKind === 'apple-photos' ? null : (
+              <Switch
+                checked={decrypt}
+                onChange={(value) => {
+                  discardDestination();
+                  clearPassword();
+                  setDecrypt(value);
+                }}
+                label="Decrypt originals"
+              />
+            )}
           </div>
-          {!decrypt ? (
-            <div className="ovl-export__warning prose-note" role="alert">
-              <Icon name="triangle-alert" size={12} />
-              Without decryption, exported files can&apos;t be opened outside Overlook.
-            </div>
+          {encrypted ? (
+            <PortableExportCredentials
+              protection={protection}
+              changeProtection={(value) => {
+                if (value !== protection) {
+                  discardDestination();
+                  clearPassword();
+                  setProtection(value);
+                }
+              }}
+              password={password}
+              changePassword={setPassword}
+              confirmation={confirmation}
+              changeConfirmation={setConfirmation}
+            />
           ) : null}
           {destinationKind === 'folder' ? (
             <div className="ovl-export__row" role="group" aria-labelledby={destinationLabelId}>
@@ -469,14 +533,14 @@ export function ExportDialog({ open, photoIds, allPhotos = false, onClose }: Exp
           {runError ? (
             <div className="ovl-export__failed" role="alert">
               <Icon name="triangle-alert" size={15} />
-              Export failed — check the destination and try again.
+              {encrypted ? intl.formatMessage(messages.portableFailure) : 'Export failed — check the destination and try again.'}
             </div>
           ) : null}
         </div>
       ) : (
         <div className="ovl-export__running">
           <ProgressBar
-            label={decrypt ? 'Decrypting & writing files' : 'Writing files'}
+            label={encrypted ? encryptedProgress : 'Decrypting & writing files'}
             tone="cyan"
             value={bar.done}
             max={Math.max(bar.total, 1)}
@@ -519,12 +583,17 @@ export function ExportDialog({ open, photoIds, allPhotos = false, onClose }: Exp
                 <Icon name="circle-check" size={15} />
                 {destinationKind === 'apple-photos'
                   ? intl.formatMessage(messages.photoKitDone, { count: exported })
-                  : `${formatCount(exported)} ${exported === 1 ? 'photo' : 'photos'} exported and decrypted.`}
+                  : packagePath === null
+                    ? `${formatCount(exported)} ${exported === 1 ? 'photo' : 'photos'} exported and decrypted.`
+                    : intl.formatMessage(messages.portableDone, { count: exported })}
                 {previewTranscodes > 0 ? ` ${formatCount(previewTranscodes)} from RAW previews (preview resolution).` : ''}
                 {bakedEdits > 0 ? ` ${formatCount(bakedEdits)} with edits baked.` : ''}
                 {editSidecars > 0 ? ` ${formatCount(editSidecars)} edit ${editSidecars === 1 ? 'sidecar' : 'sidecars'} written.` : ''}
               </div>
             )
+          ) : null}
+          {phase === 'done' && packagePath !== null ? (
+            <CopyableValue value={packagePath} label={intl.formatMessage(messages.portablePath)} className="ovl-export__destinationPath" />
           ) : null}
         </div>
       )}

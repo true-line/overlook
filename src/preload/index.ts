@@ -348,6 +348,13 @@ const overlook: OverlookApi = {
     preflight: createInvoker(channels.exportPreflight, invokeTransport),
     onProgress: createSubscriber(events.exportProgress, subscribeTransport),
   }),
+  portable: Object.freeze({
+    keys: async () => createInvoker(channels.portableKeys, invokeTransport)({}),
+    remember: createInvoker(channels.portableRemember, invokeTransport),
+    forget: createInvoker(channels.portableForget, invokeTransport),
+    open: createInvoker(channels.portableOpen, invokeTransport),
+    cancel: async () => createInvoker(channels.portableCancel, invokeTransport)({}),
+  }),
   keys: Object.freeze({
     status: async () => keysStatus({}),
     export: createInvoker(channels.keysExport, invokeTransport),

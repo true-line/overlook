@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import type { PortableDirectory } from './portable/staging.js';
 
 const DEFAULT_LIFETIME_MS = 5 * 60 * 1000;
 
@@ -7,6 +8,12 @@ interface DestinationGrant {
   readonly destination: string;
   readonly expiresAt: number;
   readonly request: string;
+  readonly portable: PortableDirectory | undefined;
+}
+
+interface ConsumedDestination extends Pick<DestinationGrant, 'destination' | 'portable'> {
+  readonly signal?: AbortSignal;
+  readonly release?: () => void;
 }
 
 function requestFingerprint(request: unknown): string {
@@ -18,10 +25,11 @@ function requestFingerprint(request: unknown): string {
 /** One-use proof that a renderer chose a destination through main's native picker. */
 export class ExportDestinationAuthority {
   readonly #bySender = new Map<number, DestinationGrant>();
+  readonly #active = new Map<string, { senderId: number; controller: AbortController }>();
 
   constructor(private readonly lifetimeMs = DEFAULT_LIFETIME_MS) {}
 
-  issue(senderId: number, request: unknown, destination: string, now = Date.now()): string {
+  issue(senderId: number, request: unknown, destination: string, now = Date.now(), portable?: PortableDirectory): string {
     this.#prune(now);
     const authorization = randomUUID();
     this.#bySender.set(senderId, {
@@ -29,22 +37,45 @@ export class ExportDestinationAuthority {
       destination,
       expiresAt: now + this.lifetimeMs,
       request: requestFingerprint(request),
+      portable,
     });
     return authorization;
   }
 
   consume(senderId: number, request: unknown, authorization: string, now = Date.now()): string {
+    const grant = this.consumeGrant(senderId, request, authorization, now);
+    grant.release?.();
+    return grant.destination;
+  }
+
+  consumeGrant(senderId: number, request: unknown, authorization: string, now = Date.now()): ConsumedDestination {
     this.#prune(now);
     const grant = this.#bySender.get(senderId);
     if (grant?.authorization !== authorization || grant.request !== requestFingerprint(request)) {
       throw new Error('export destination authorization is invalid or expired');
     }
     this.#bySender.delete(senderId);
-    return grant.destination;
+    if (grant.portable === undefined) return grant;
+    const controller = new AbortController();
+    this.#active.set(authorization, { senderId, controller });
+    return {
+      destination: grant.destination,
+      portable: grant.portable,
+      signal: controller.signal,
+      release: () => {
+        this.#active.delete(authorization);
+      },
+    };
   }
 
   revoke(senderId: number, authorization: string, now = Date.now()): boolean {
     this.#prune(now);
+    const active = this.#active.get(authorization);
+    if (active?.senderId === senderId) {
+      active.controller.abort();
+      this.#active.delete(authorization);
+      return true;
+    }
     const grant = this.#bySender.get(senderId);
     if (grant?.authorization !== authorization) return false;
     this.#bySender.delete(senderId);

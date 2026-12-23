@@ -26,6 +26,7 @@ export function decodable(input: DecodableInput): Sharp {
 interface BakeExecution {
   readonly signal?: AbortSignal | undefined;
   readonly timeoutSeconds?: number | undefined;
+  readonly maxInputPixels?: number | undefined;
 }
 
 function executing(pipeline: Sharp, execution: BakeExecution): Sharp {
@@ -43,7 +44,7 @@ export async function bakeTransform(
   height: number,
   execution: BakeExecution = {},
 ): Promise<DecodableInput> {
-  const oriented = await executing(sharp(bytes, { failOn: 'error' }), execution)
+  const oriented = await executing(sharp(bytes, inputOptions(execution)), execution)
     .rotate()
     .raw()
     .toBuffer({ resolveWithObject: true });
@@ -69,8 +70,15 @@ export async function bakeTransform(
 
 /** Bakes against the image's own display dimensions (EXIF orientation applied). */
 export async function bakeDecoded(bytes: Uint8Array, transform: EditTransform, execution: BakeExecution = {}): Promise<DecodableInput> {
-  const meta = await executing(sharp(bytes, { failOn: 'error' }), execution).metadata();
+  const meta = await executing(sharp(bytes, inputOptions(execution)), execution).metadata();
   const dimensions = displayDimensions(meta.width, meta.height, meta.orientation);
   if (dimensions === null) throw new Error('decoded image has invalid dimensions');
   return bakeTransform(bytes, transform, dimensions.width, dimensions.height, execution);
+}
+
+function inputOptions(execution: BakeExecution): NonNullable<Parameters<typeof sharp>[1]> {
+  return {
+    failOn: 'error',
+    ...(execution.maxInputPixels === undefined ? {} : { limitInputPixels: execution.maxInputPixels }),
+  };
 }

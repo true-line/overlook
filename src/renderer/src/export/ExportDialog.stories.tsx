@@ -150,12 +150,13 @@ export const Options: Story = {
     await expect(body.getByText('Write title, description, and effective tags to a new XMP sidecar.')).toBeVisible();
     await userEvent.click(body.getByRole('radio', { name: 'None' }));
     await expect(body.getByText('Write no metadata sidecars.')).toBeVisible();
-    // Switch OFF: the button disables and the verbatim warning appears.
+    // Switching protection invalidates the plain folder grant.
     await userEvent.click(body.getByRole('switch', { name: 'Decrypt originals' }));
     await expect(body.getByRole('button', { name: /Export 3 photos/u })).toBeDisabled();
-    await expect(body.getByRole('alert')).toHaveTextContent("Without decryption, exported files can't be opened outside Overlook.");
+    await expect(body.getByLabelText('Package password')).toBeVisible();
+    await expect(body.getByLabelText('Confirm password')).toBeVisible();
     await userEvent.click(body.getByRole('switch', { name: 'Decrypt originals' }));
-    await expect(body.queryByRole('alert')).toBeNull();
+    await expect(body.queryByLabelText('Package password')).toBeNull();
   },
 };
 

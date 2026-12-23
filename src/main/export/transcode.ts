@@ -25,6 +25,7 @@ export interface TranscodeOptions {
   readonly transform?: EditTransform | undefined;
   /** JPEG quality 1–100; defaults to EXPORT_JPEG_QUALITY. */
   readonly quality?: number | undefined;
+  readonly maxInputPixels?: number | undefined;
 }
 
 export interface TranscodeResult {
@@ -52,7 +53,10 @@ export async function transcodeToJpeg(bytes: Buffer, fileKind: FileKind, options
   const transform = options.transform ?? IDENTITY_TRANSFORM;
   const quality = options.quality ?? EXPORT_JPEG_QUALITY;
   if (isIdentityTransform(transform)) {
-    const jpeg = await sharp(source, { failOn: 'error' })
+    const jpeg = await sharp(source, {
+      failOn: 'error',
+      ...(options.maxInputPixels === undefined ? {} : { limitInputPixels: options.maxInputPixels }),
+    })
       .timeout({ seconds: EXPORT_PROCESSING_TIMEOUT_SECONDS })
       .rotate()
       .jpeg({ quality })
@@ -60,7 +64,11 @@ export async function transcodeToJpeg(bytes: Buffer, fileKind: FileKind, options
     options.signal?.throwIfAborted();
     return { jpeg, fromPreview };
   }
-  const baked = await bakeDecoded(source, transform, { signal: options.signal, timeoutSeconds: EXPORT_PROCESSING_TIMEOUT_SECONDS });
+  const baked = await bakeDecoded(source, transform, {
+    signal: options.signal,
+    timeoutSeconds: EXPORT_PROCESSING_TIMEOUT_SECONDS,
+    maxInputPixels: options.maxInputPixels,
+  });
   options.signal?.throwIfAborted();
   const jpeg = await decodable(baked).timeout({ seconds: EXPORT_PROCESSING_TIMEOUT_SECONDS }).jpeg({ quality }).toBuffer();
   options.signal?.throwIfAborted();

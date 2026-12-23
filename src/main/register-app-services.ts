@@ -98,6 +98,8 @@ import type { LibraryParts } from './library/library-parts.js';
 import { HeldKeyRuntime } from './crypto/held-key-runtime.js';
 import { heldKeyAdmission } from './crypto/held-key-admission.js';
 import { registerHeldKeyHandlers } from './crypto/held-key-ipc.js';
+import { registerPortableHandlers } from './export/portable-ipc.js';
+import type { PortablePackageService } from './export/portable/service.js';
 
 export interface AppServicesOptions {
   readonly getHeldKeyParts: () => LibraryParts;
@@ -131,6 +133,7 @@ export interface AppServicesOptions {
   readonly getImport: () => ImportService;
   readonly getEmbedding: () => EmbeddingService;
   readonly getExport: () => DrainableExportFacade;
+  readonly getPortablePackages: () => PortablePackageService;
   readonly getNativeDrag: () => NativeDragOutService;
   readonly getPhotoKit: () => PhotoKitService;
   readonly getFileProvider: () => FileProviderService;
@@ -328,6 +331,7 @@ export function registerAppServices(input: AppServicesOptions): () => void {
     confirm: confirmDisclosureWidening,
   });
   registerExportHandlers(options.getExport, options.getActivity, exportDestinationAuthority, disclosureConsent);
+  registerPortableHandlers(options.getPortablePackages, options.requireContentAccess);
   registerNativeDragHandlers(options.getNativeDrag, options.requireContentAccess);
   registerPhotoKitHandlers(options.getPhotoKit, options.requireContentAccess, options.onImported, options.getActivity, disclosureConsent);
   registerFileProviderHandlers(options.getFileProvider, options.requireContentAccess);

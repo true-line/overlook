@@ -12,6 +12,8 @@ import {
   type ExportDisclosurePlanner,
   type ExportEditOptions,
   type ExportMetadataMode,
+  type ExportEngineDeps,
+  type ExportSummary,
 } from './export-engine.js';
 import type { EditRevisionView } from '../db/edit-revision-repository.js';
 import { transcodeToJpeg } from './transcode.js';
@@ -19,8 +21,20 @@ import { BoardExportCancelledError, exportBoardPng } from './board-export.js';
 import type { PhotoRecord } from '../../shared/library/types.js';
 import type { BoardExportRequest, BoardExportResult } from '../../shared/moodboard/export-contract.js';
 import type { PhotoCustodyStatus } from '../../shared/backup/custody-status.js';
+import { exportPortablePackage } from './portable/package-export.js';
+import type { PortableManifest } from './portable/package-manifest.js';
+import type { PortableExportRunIntent, PortablePackageService } from './portable/service.js';
+import type { PortableStages } from './portable/staging.js';
 
 export type DrainableExportFacade = ExportFacade & { close(): void; drain(): Promise<void> };
+
+export interface PortableExportRuntimeOptions {
+  readonly service: PortablePackageService;
+  readonly stages: PortableStages;
+  readonly excluded: readonly string[];
+  readonly provenance?:
+    ((photo: PhotoRecord) => Omit<PortableManifest['provenance'][number], 'variant' | 'subject'> | undefined) | undefined;
+}
 
 export interface ExportRuntimeOptions {
   readonly repo: {
@@ -54,10 +68,28 @@ export interface ExportRuntimeOptions {
   readonly pickDestination: () => Promise<string | null>;
   /** ADR-0032 §6 planner (#509); absent = permissive (unit worlds). */
   readonly disclosure?: ExportDisclosurePlanner | undefined;
+  readonly portable?: PortableExportRuntimeOptions | undefined;
+}
+
+function summarize(summary: ExportSummary, packagePath?: string) {
+  return {
+    exported: summary.exported,
+    failed: summary.failed,
+    cancelled: summary.cancelled,
+    previewTranscodes: summary.previewTranscodes,
+    bakedEdits: summary.bakedEdits,
+    editSidecars: summary.editSidecars,
+    failures: [...summary.failures],
+    ...(packagePath === undefined ? {} : { packagePath }),
+  };
+}
+
+function cancelledPackage(total: number) {
+  return { exported: 0, failed: 0, cancelled: total, previewTranscodes: 0, bakedEdits: 0, editSidecars: 0, failures: [] };
 }
 
 export function createExportRuntime(options: ExportRuntimeOptions): DrainableExportFacade {
-  const engine = new ExportEngine({
+  const engineDeps: ExportEngineDeps = {
     repo: options.repo,
     blobs: options.blobs,
     resolveKey: options.resolveKey,
@@ -81,7 +113,8 @@ export function createExportRuntime(options: ExportRuntimeOptions): DrainableExp
     transcodeJpeg: transcodeToJpeg,
     bufferStream: async (stream, signal) => buffer(signal === undefined ? stream : addAbortSignal(signal, stream)),
     events: { progress: options.progress },
-  });
+  };
+  const engine = new ExportEngine(engineDeps);
   let controller: AbortController | null = null;
   let turn: Promise<unknown> = Promise.resolve();
   let closed = false;
@@ -92,21 +125,47 @@ export function createExportRuntime(options: ExportRuntimeOptions): DrainableExp
     metadata: ExportMetadataMode = 'original',
     edits: ExportEditOptions = {},
     disclosure?: ExportDisclosureIntent,
+    portable?: PortableExportRunIntent,
   ) => {
     const task = async () => {
       if (closed) throw new Error('export service is closed');
       controller = new AbortController();
+      const signal =
+        portable?.destinationSignal === undefined ? controller.signal : AbortSignal.any([controller.signal, portable.destinationSignal]);
+      const selection = photoIds();
       try {
-        const summary = await engine.exportPhotos(photoIds(), destination, controller.signal, format, metadata, edits, disclosure);
-        return {
-          exported: summary.exported,
-          failed: summary.failed,
-          cancelled: summary.cancelled,
-          previewTranscodes: summary.previewTranscodes,
-          bakedEdits: summary.bakedEdits,
-          editSidecars: summary.editSidecars,
-          failures: [...summary.failures],
-        };
+        if (portable === undefined)
+          return summarize(await engine.exportPhotos(selection, destination, signal, format, metadata, edits, disclosure));
+        const support = options.portable;
+        if (support === undefined || portable.directory === undefined || portable.password === undefined || disclosure === undefined) {
+          throw new Error('Choose an authorized destination and confirm the portable export password');
+        }
+        const folder = portable.directory;
+        const result = await support.service.export(portable.protection, portable.password, signal, (credential, activeSignal, admit) =>
+          exportPortablePackage({
+            photoIds: selection,
+            destination: folder,
+            credential,
+            signal: activeSignal,
+            admit,
+            deps: engineDeps,
+            stages: support.stages,
+            excluded: support.excluded,
+            provenance: support.provenance,
+            format,
+            metadata,
+            edits,
+            disclosure,
+          }),
+        );
+        return result === null ? cancelledPackage(selection.length) : summarize(result.summary, result.packagePath);
+      } catch (error) {
+        if (portable !== undefined) {
+          if (signal.aborted) return cancelledPackage(selection.length);
+          // eslint-disable-next-line preserve-caught-error -- IPC diagnostics must not include package paths or credentials
+          throw new Error('Encrypted photo export could not be completed');
+        }
+        throw error;
       } finally {
         controller = null;
       }
@@ -167,8 +226,8 @@ export function createExportRuntime(options: ExportRuntimeOptions): DrainableExp
     return next;
   };
   return {
-    run: (photoIds, destination, format, metadata, edits, disclosure) =>
-      schedule(() => photoIds, destination, format, metadata, edits, disclosure),
+    run: (photoIds, destination, format, metadata, edits, disclosure, portable) =>
+      schedule(() => photoIds, destination, format, metadata, edits, disclosure, portable),
     runAll: (destination, metadata, edits, disclosure) =>
       schedule(options.repo.exportableIds, destination, edits?.mode === 'baked' ? 'jpeg' : 'original', metadata, edits, disclosure),
     preflight: (photoIds, mode) => Promise.resolve(engine.preflightEdits(photoIds ?? options.repo.exportableIds(), mode)),
