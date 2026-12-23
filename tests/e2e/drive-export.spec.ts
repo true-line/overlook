@@ -1,0 +1,212 @@
+import { createHash } from 'node:crypto';
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { buffer } from 'node:stream/consumers';
+import type { Page } from '@playwright/test';
+import { z } from 'zod';
+
+import { expect, test } from './support/app.js';
+
+const folder = 'synthetic-shared-folder';
+const password = 'Synthetic-Drive-Package_2026';
+const client = 'synthetic-export.apps.googleusercontent.com';
+const idField = z.object({
+  id: z.string(),
+  name: z.string(),
+  parents: z.array(z.string()),
+  mimeType: z.string(),
+  appProperties: z.record(z.string(), z.string()),
+});
+
+type FileFields = z.infer<typeof idField>;
+
+const sha256 = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
+
+function json(response: ServerResponse, data: unknown, status = 200): void {
+  response.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(data));
+}
+
+class SyntheticDrive {
+  readonly creates: string[] = [];
+  readonly exactReads: string[] = [];
+  readonly uploaded = new Map<string, Buffer>();
+  readonly metadata = new Map<string, FileFields>();
+  selection = folder;
+  shared = true;
+  writable = true;
+  dropFinal = true;
+  generated = 0;
+
+  async handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
+    const url = new URL(request.url ?? '/', 'http://127.0.0.1');
+    if (url.pathname === '/oauth-picker') {
+      const authorize = new URL(url.searchParams.get('request') ?? '');
+      expect(authorize.searchParams.get('client_id')).toBe(client);
+      expect(authorize.searchParams.get('allow_folder_selection')).toBe('true');
+      const callback = new URL(authorize.searchParams.get('redirect_uri') ?? '');
+      callback.searchParams.set('state', authorize.searchParams.get('state') ?? '');
+      callback.searchParams.set('code', 'synthetic-code');
+      callback.searchParams.set('picked_file_ids', this.selection);
+      const returned = await fetch(callback);
+      expect(returned.status).toBe(200);
+      await returned.body?.cancel();
+      response.writeHead(204).end();
+      return;
+    }
+    if (url.pathname === '/token') {
+      json(response, {
+        access_token: 'fixture-token',
+        refresh_token: 'fixture-refresh',
+        expires_in: 3600,
+        scope: 'https://www.googleapis.com/auth/drive.file',
+      });
+      return;
+    }
+    if (url.pathname === '/drive/v3/about') {
+      json(response, {
+        user: { permissionId: 'fixture-owner', emailAddress: 'fixture@example.test' },
+        storageQuota: { usage: '0', limit: '1000000000' },
+      });
+      return;
+    }
+    if (url.pathname === `/drive/v3/files/${this.selection}`) {
+      expect(url.searchParams.get('supportsAllDrives')).toBe('true');
+      json(response, {
+        id: this.selection,
+        name: 'Test folder',
+        mimeType: 'application/vnd.google-apps.folder',
+        trashed: false,
+        ...(this.shared ? { driveId: 'synthetic-shared-drive' } : {}),
+        capabilities: { canAddChildren: this.writable },
+      });
+      return;
+    }
+    if (url.pathname === '/drive/v3/files/generateIds') {
+      this.generated += 1;
+      json(response, { ids: [`fixture-${String(this.generated)}`] });
+      return;
+    }
+    if (url.pathname === '/drive/v3/files') {
+      if (this.shared) expect(url.searchParams.get('driveId')).toBe('synthetic-shared-drive');
+      json(response, { files: [] });
+      return;
+    }
+    if (url.pathname === '/upload/drive/v3/files') {
+      await this.upload(url, request, response);
+      return;
+    }
+    const requestedId = url.pathname.split('/').at(-1) ?? '';
+    const metadata = this.metadata.get(requestedId);
+    const bytes = this.uploaded.get(requestedId);
+    if (metadata !== undefined && bytes !== undefined) {
+      this.exactReads.push(requestedId);
+      json(response, { ...metadata, trashed: false, size: String(bytes.length), sha256Checksum: sha256(bytes) });
+      return;
+    }
+    response.writeHead(404).end();
+  }
+
+  private async upload(url: URL, request: IncomingMessage, response: ServerResponse): Promise<void> {
+    if (request.method === 'POST') {
+      const raw: unknown = JSON.parse((await buffer(request)).toString('utf8'));
+      const metadata = idField.parse(raw);
+      expect(metadata.parents).toEqual([this.selection]);
+      this.creates.push(metadata.id);
+      if (this.uploaded.has(metadata.id)) {
+        response.writeHead(409).end();
+        return;
+      }
+      this.metadata.set(metadata.id, metadata);
+      response.writeHead(200, { location: `https://www.googleapis.com/upload/drive/v3/files?upload_id=${metadata.id}` }).end();
+      return;
+    }
+    const id = url.searchParams.get('upload_id') ?? '';
+    if (request.headers['content-range']?.startsWith('bytes */') === true) {
+      response.writeHead(404).end();
+      return;
+    }
+    const bytes = await buffer(request);
+    this.uploaded.set(id, bytes);
+    if (this.dropFinal) {
+      this.dropFinal = false;
+      response.destroy();
+      return;
+    }
+    json(response, { id });
+  }
+}
+
+async function selectOne(page: Page, protection = false): Promise<void> {
+  await page.locator('.ovl-tile__img').first().waitFor();
+  await page.locator('.ovl-grid__cell').first().getByRole('button', { name: 'Select' }).click();
+  await page.getByTestId('selection-pill').getByRole('button', { name: 'Export' }).click();
+  await page.getByRole('radio', { name: 'Google Drive', exact: true }).click();
+  await page.getByRole('radio', { name: 'Original only', exact: true }).click();
+  if (protection) {
+    await page.getByRole('switch', { name: 'Decrypt originals' }).click();
+    await page.getByLabel('Package password', { exact: true }).fill(password);
+    await page.getByLabel('Confirm password', { exact: true }).fill(password);
+  }
+  await page.getByRole('button', { name: 'Choose Drive folder…' }).click();
+}
+
+test('Drive export from selection verifies the persisted file ID after a lost final response and restart', async ({ launchOverlook }) => {
+  test.setTimeout(170_000);
+  const drive = new SyntheticDrive();
+  const failures: unknown[] = [];
+  const server = createServer((request, response) => {
+    void drive.handle(request, response).catch((error: unknown) => {
+      failures.push(error);
+      response.destroy();
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address();
+  if (address === null || typeof address === 'string') throw new Error('Synthetic Drive server did not start');
+  const env = {
+    OVERLOOK_SEED: '4',
+    OVERLOOK_E2E: '1',
+    OVERLOOK_GOOGLE_DRIVE_EXPORT_CLIENT_ID: client,
+    OVERLOOK_DRIVE_EXPORT_TEST_ORIGIN: `http://127.0.0.1:${String(address.port)}`,
+  };
+  try {
+    const first = await launchOverlook({ prefix: 'overlook-drive-export-', env });
+    await selectOne(first.page);
+    await expect(first.page.getByText('fixture@example.test', { exact: true })).toBeVisible();
+    await first.page.getByRole('button', { name: 'Export 1 photo', exact: true }).click();
+    await expect(first.page.getByRole('button', { name: 'Retry Drive export' })).toBeVisible({ timeout: 30_000 });
+    expect(drive.creates).toEqual(['fixture-1']);
+    expect(drive.exactReads).toEqual([]);
+    await first.close();
+
+    const second = await launchOverlook({ userData: first.userData, env });
+    await selectOne(second.page);
+    await second.page.getByRole('button', { name: 'Export 1 photo', exact: true }).click();
+    await expect(second.page.getByText('1 photo exported to Google Drive.')).toBeVisible({ timeout: 30_000 });
+    expect(drive.creates).toEqual(['fixture-1', 'fixture-1']);
+    expect(drive.exactReads).toEqual(['fixture-1']);
+    expect(drive.uploaded.size).toBe(1);
+    const remote = drive.uploaded.get('fixture-1');
+    if (remote === undefined) throw new Error('Original upload missing');
+    const matches = await second.page.evaluate<boolean>(
+      `window.overlook.library.page({ source: 'all', limit: 10 }).then((result) => result.photos.some((photo) => photo.contentHash === '${sha256(remote)}'))`,
+    );
+    expect(matches).toBe(true);
+    await second.page.getByRole('button', { name: 'Done' }).click();
+    await second.close();
+
+    drive.selection = 'synthetic-private-folder';
+    drive.shared = false;
+    const third = await launchOverlook({ prefix: 'overlook-drive-protected-export-', env });
+    await selectOne(third.page, true);
+    await third.page.getByRole('button', { name: 'Export 1 photo', exact: true }).click();
+    await expect(third.page.getByText('1 photo exported to Google Drive.')).toBeVisible({ timeout: 40_000 });
+    expect(drive.uploaded.get('fixture-2')?.subarray(0, 21).toString('ascii')).toBe('age-encryption.org/v1');
+    expect(drive.metadata.get('fixture-2')?.name).toMatch(/\.overlook\.tar\.age$/u);
+    expect(drive.exactReads).toEqual(['fixture-1', 'fixture-2']);
+    await third.close();
+    expect(failures).toEqual([]);
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((resolve, reject) => server.close((error) => (error === undefined ? resolve() : reject(error))));
+  }
+});

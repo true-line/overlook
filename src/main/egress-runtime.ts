@@ -25,6 +25,7 @@ import { PortableStages } from './export/portable/staging.js';
 import { PortablePackageService } from './export/portable/service.js';
 import { PortableKeyring } from './export/portable/keyring.js';
 import { portableKeySealer, portablePickers } from './export/portable-presentation.js';
+import { createDriveExportOptions } from './export/google-drive/presentation.js';
 
 export interface EgressRuntimeOptions {
   readonly parts: () => LibraryParts;
@@ -66,6 +67,11 @@ export class EgressRuntime {
       progress: (done, total) => applicationEvents.exportProgress({ done, total }),
       disclosure: (photoId, intent) => this.disclosure().plan(photoId, 'export', intent.destination, intent.operation),
       portable: { service: this.portablePackages(), stages: this.portableStages(), excluded: this.portableExcluded() },
+      drive: createDriveExportOptions(
+        this.options.harnessEnv,
+        this.options.library().id,
+        () => this.options.unlocked() && this.options.parts() === parts,
+      ),
     });
     return this.exportFacade;
   }

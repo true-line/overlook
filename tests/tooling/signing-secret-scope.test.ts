@@ -20,6 +20,8 @@ function workflowStep(workflow: string, name: string, nextName: string): string 
 const PACKAGE_SECRETS = [
   'GOOGLE_DRIVE_CLIENT_ID',
   'GOOGLE_DRIVE_CLIENT_SECRET',
+  'GOOGLE_DRIVE_EXPORT_CLIENT_ID',
+  'GOOGLE_DRIVE_EXPORT_CLIENT_SECRET',
   'PCLOUD_CLIENT_ID',
   'CSC_LINK',
   'CSC_KEY_PASSWORD',

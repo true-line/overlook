@@ -32,10 +32,15 @@ export function registerExportHandlersWith(
   registrar: ExportIpcRegistrar,
   wrapHandler: typeof validatedHandler,
 ): void {
+  let drivePickerSender: number | undefined;
+  let cancelDrivePicker: (() => void) | undefined;
   registrar.handle(channels.exportRun.name, (event, request: unknown) =>
     wrapHandler(
       channels.exportRun,
-      async ({ photoIds, authorization, format, metadata, mode, quality, disclosure, protection, portablePassword }) => {
+      async ({ photoIds, authorization, format, metadata, mode, quality, disclosure, protection, portablePassword, destinationKind }) => {
+        if (destinationKind === 'google-drive' && disclosure?.destination !== 'shared') {
+          throw new Error('Google Drive export requires shared disclosure review.');
+        }
         const authorized = await authorizeDisclosure(consent, {
           photoIds,
           boundary: 'export',
@@ -46,7 +51,7 @@ export function registerExportHandlersWith(
         });
         const grant = destinationAuthority.consumeGrant(
           event.sender.id,
-          { operation: 'selected', photoIds, format, metadata, mode, quality, protection, disclosure },
+          { operation: 'selected', destinationKind, photoIds, format, metadata, mode, quality, protection, disclosure },
           authorization,
         );
         const portable =
@@ -68,22 +73,24 @@ export function registerExportHandlersWith(
               { mode, quality },
               authorized.disclosure,
               portable,
+              grant.drive === undefined || grant.signal === undefined ? undefined : { destination: grant.drive, signal: grant.signal },
             ),
           )
           .finally(grant.release);
-        const { failures: _failures, packagePath: _packagePath, ...summary } = result;
-        getActivity?.().record({
-          eventType: 'photo.exported',
-          entityIds: photoIds,
-          outcome: result.failed > 0 || result.cancelled > 0 ? 'partial' : 'succeeded',
-          payload: {
-            format: format ?? 'original',
-            metadata: metadata ?? 'original',
-            mode: mode ?? null,
-            ...disclosurePayload(authorized.disclosure),
-            ...summary,
-          },
-        });
+        const { failures: _failures, packagePath: _packagePath, drivePending: _drivePending, ...summary } = result;
+        if (result.drivePending !== true)
+          getActivity?.().record({
+            eventType: 'photo.exported',
+            entityIds: photoIds,
+            outcome: result.failed > 0 || result.cancelled > 0 ? 'partial' : 'succeeded',
+            payload: {
+              format: format ?? 'original',
+              metadata: metadata ?? 'original',
+              mode: mode ?? null,
+              ...disclosurePayload(authorized.disclosure),
+              ...summary,
+            },
+          });
         return result;
       },
     )(request),
@@ -165,6 +172,33 @@ export function registerExportHandlersWith(
   );
   registrar.handle(channels.exportPickDestination.name, (event, request: unknown) =>
     wrapHandler(channels.exportPickDestination, async ({ intent }) => {
+      if (intent.operation === 'selected' && intent.destinationKind === 'google-drive') {
+        const facade = getFacade();
+        if (facade.pickDriveDestination === undefined)
+          return { path: null, authorization: null, driveError: 'Google Drive export is unavailable in this build.' };
+        if (drivePickerSender !== undefined)
+          return { path: null, authorization: null, driveError: 'A Google Drive folder selection is already active.' };
+        drivePickerSender = event.sender.id;
+        cancelDrivePicker = () => facade.cancelDrivePicker?.();
+        try {
+          const drive = await facade.pickDriveDestination();
+          if (drive === null) return { path: null, authorization: null };
+          return {
+            path: drive.folder.name,
+            driveAccount: drive.account.label,
+            authorization: destinationAuthority.issue(event.sender.id, intent, drive.folder.name, Date.now(), undefined, drive),
+          };
+        } catch (error) {
+          return {
+            path: null,
+            authorization: null,
+            driveError: error instanceof Error ? error.message : 'Google Drive folder selection failed.',
+          };
+        } finally {
+          drivePickerSender = undefined;
+          cancelDrivePicker = undefined;
+        }
+      }
       const path = await getFacade().pickDestination();
       const portable =
         path !== null && intent.operation === 'selected' && intent.protection !== undefined
@@ -176,6 +210,18 @@ export function registerExportHandlersWith(
         path,
         authorization: path === null ? null : destinationAuthority.issue(event.sender.id, intent, path, Date.now(), portable),
       };
+    })(request),
+  );
+  registrar.handle(channels.exportCancelDrivePicker.name, (event, request: unknown) =>
+    wrapHandler(channels.exportCancelDrivePicker, () => {
+      if (drivePickerSender === event.sender.id) cancelDrivePicker?.();
+      return {};
+    })(request),
+  );
+  registrar.handle(channels.exportDiscardDrive.name, (_event, request: unknown) =>
+    wrapHandler(channels.exportDiscardDrive, async () => {
+      await getFacade().discardDrive?.();
+      return {};
     })(request),
   );
   registrar.handle(channels.exportRevokeDestination.name, (event, request: unknown) =>

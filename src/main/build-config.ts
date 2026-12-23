@@ -1,3 +1,5 @@
+declare const __OVERLOOK_GOOGLE_DRIVE_EXPORT_CLIENT_ID__: string;
+declare const __OVERLOOK_GOOGLE_DRIVE_EXPORT_CLIENT_SECRET__: string;
 declare const __OVERLOOK_GOOGLE_DRIVE_CLIENT_ID__: string;
 declare const __OVERLOOK_GOOGLE_DRIVE_CLIENT_SECRET__: string;
 declare const __OVERLOOK_PCLOUD_ENABLED__: string;
@@ -52,4 +54,15 @@ export function imageTrailExtensionId(harnessEnv: (name: string) => string | und
   const bundled = typeof __OVERLOOK_IMAGE_TRAIL_EXTENSION_ID__ === 'string' ? __OVERLOOK_IMAGE_TRAIL_EXTENSION_ID__.trim() : '';
   const value = (harnessEnv('OVERLOOK_IMAGE_TRAIL_EXTENSION_ID') ?? bundled).trim();
   return CHROMIUM_EXTENSION_ID.test(value) ? value : null;
+}
+
+export function googleDriveExportConfig(harness: (key: string) => string | undefined): { id: string; secret: string | null } | null {
+  const bundledId = typeof __OVERLOOK_GOOGLE_DRIVE_EXPORT_CLIENT_ID__ === 'string' ? __OVERLOOK_GOOGLE_DRIVE_EXPORT_CLIENT_ID__ : '';
+  const bundledSecret =
+    typeof __OVERLOOK_GOOGLE_DRIVE_EXPORT_CLIENT_SECRET__ === 'string' ? __OVERLOOK_GOOGLE_DRIVE_EXPORT_CLIENT_SECRET__ : '';
+  const id = (harness('OVERLOOK_GOOGLE_DRIVE_EXPORT_CLIENT_ID') ?? bundledId).trim();
+  const backupId = (harness('OVERLOOK_GOOGLE_DRIVE_CLIENT_ID') ?? bundledGoogleDriveClientId())?.trim();
+  const secret = (harness('OVERLOOK_GOOGLE_DRIVE_EXPORT_CLIENT_SECRET') ?? bundledSecret).trim();
+  if (!id.endsWith('.apps.googleusercontent.com') || id === backupId) return null;
+  return { id, secret: secret === '' ? null : secret };
 }

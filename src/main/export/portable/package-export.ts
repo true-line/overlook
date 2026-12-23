@@ -30,8 +30,8 @@ import {
   type PortableStages,
 } from './staging.js';
 
-const MAX_BAKED_INPUT = 64 * 1024 ** 2;
-const MAX_BAKED_PIXELS = 40_000_000;
+export const MAX_BAKED_INPUT = 64 * 1024 ** 2;
+export const MAX_BAKED_PIXELS = 40_000_000;
 const BASIC_TYPE: Partial<Record<FileKind, string>> = {
   jpeg: 'image/jpeg',
   png: 'image/png',
@@ -51,7 +51,7 @@ const EXTENSION_TYPE = new Map([
   ['.wav', 'audio/wav'],
 ]);
 
-function mediaType(entry: ExportMember, baked: boolean): string {
+export function exportMediaType(entry: ExportMember, baked: boolean): string {
   const extension = path.extname(entry.fileName).toLowerCase();
   if (entry.role === 'photo' && baked) return 'image/jpeg';
   if (entry.role === 'photo') return BASIC_TYPE[entry.photo.fileKind] ?? EXTENSION_TYPE.get(extension) ?? 'application/octet-stream';
@@ -134,7 +134,7 @@ function packageWriter(
           {
             path: `files/${entry.fileName}`,
             bytes: entry.bytes,
-            mediaType: mediaType(entry, mode === 'baked'),
+            mediaType: exportMediaType(entry, mode === 'baked'),
             role: entry.role,
             asset,
             variant,

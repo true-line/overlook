@@ -28,6 +28,7 @@ export interface DisclosurePreviewProps {
   readonly widen: readonly DisclosureField[];
   readonly onWidenChange: (widen: readonly DisclosureField[]) => void;
   readonly disabled?: boolean | undefined;
+  readonly fixedDestination?: boolean | undefined;
 }
 
 // Class badges are neutral (Pass E, #1308): Private is the safe default, not a
@@ -67,6 +68,7 @@ export function DisclosurePreview({
   widen,
   onWidenChange,
   disabled = false,
+  fixedDestination = false,
 }: DisclosurePreviewProps): ReactElement {
   const intl = useIntl();
   const headingId = useId();
@@ -79,7 +81,7 @@ export function DisclosurePreview({
           {intl.formatMessage(disclosureMessages.previewHeading)}
         </h4>
       </div>
-      <DestinationField destination={destination} onChange={onDestinationChange} disabled={disabled} />
+      <DestinationField destination={destination} onChange={onDestinationChange} disabled={disabled || fixedDestination} />
       {preview === null ? (
         <p className="ovl-disclosure__hint ovl-disclosure__hint--faint prose-note" data-testid="disclosure-preview-loading">
           {intl.formatMessage(disclosureMessages.previewLoading)}

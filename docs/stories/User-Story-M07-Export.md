@@ -34,6 +34,11 @@ are governed by [ADR-0039](../adr/ADR-0039-Portable-Encrypted-Photo-Exports.md).
 See [portable export acceptance and recovery](../acceptance/Acceptance-Test-Portable-Encrypted-Export.md)
 for package credentials, recovery with standard age tools, and Keyring import.
 
+Google Drive is a selected-photo destination with its own authorization and
+folder selection. An interrupted upload can be retried with the same selection,
+options, account, and folder. See [Drive export acceptance](../acceptance/Acceptance-Test-Google-Drive-Export.md)
+for the restart, private and shared destinations, and portable cases.
+
 ## Definition of done
 
 Active cancellation and late-completion evidence:

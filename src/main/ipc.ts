@@ -1,3 +1,5 @@
+import type { DriveDestination } from './export/google-drive/authority.js';
+import type { DriveRunGrant } from './export/google-drive/exporter.js';
 /* eslint-disable max-lines -- IPC registration is intentionally large */
 import { app, BrowserWindow, clipboard, dialog, ipcMain } from 'electron';
 import type { IpcMainInvokeEvent } from 'electron';
@@ -981,6 +983,7 @@ export interface ExportFacade {
     edits?: ExportEditsIntent,
     disclosure?: ExportDisclosureIntentWire,
     portable?: PortableExportRunIntent,
+    drive?: DriveRunGrant,
   ): Promise<ExportRunResult>;
   runAll(
     destination: string,
@@ -996,6 +999,9 @@ export interface ExportFacade {
   runBoard(request: BoardExportRequest): Promise<BoardExportResult>;
   cancel(): void;
   pickDestination(): Promise<string | null>;
+  pickDriveDestination?(): Promise<DriveDestination | null>;
+  cancelDrivePicker?(): void;
+  discardDrive?(): Promise<void>;
 }
 
 export interface ExportRunResult {
@@ -1006,6 +1012,7 @@ export interface ExportRunResult {
   readonly bakedEdits: number;
   readonly editSidecars: number;
   readonly packagePath?: string;
+  readonly drivePending?: boolean;
   readonly failures: { photoId: string; fileName: string; reason: string }[];
 }
 

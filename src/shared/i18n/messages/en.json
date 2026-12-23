@@ -1034,6 +1034,9 @@
   "export.destination.applePhotos": {
     "defaultMessage": "Apple Photos"
   },
+  "export.destination.drive": {
+    "defaultMessage": "Google Drive"
+  },
   "export.destination.folder": {
     "defaultMessage": "Folder"
   },
@@ -1042,6 +1045,33 @@
   },
   "export.destination.label": {
     "defaultMessage": "Export destination"
+  },
+  "export.drive.choose": {
+    "defaultMessage": "Choose Drive folder…"
+  },
+  "export.drive.collision": {
+    "defaultMessage": "Exports create new files. Some existing files may be hidden from Overlook by Google Drive."
+  },
+  "export.drive.discard": {
+    "defaultMessage": "Discard pending Drive export"
+  },
+  "export.drive.discardConfirm": {
+    "defaultMessage": "Discard the local retry data? Files already uploaded stay in Google Drive."
+  },
+  "export.drive.done": {
+    "defaultMessage": "{count, plural, one {# photo} other {# photos}} exported to Google Drive."
+  },
+  "export.drive.pending": {
+    "defaultMessage": "Retry with the same selection, options, account, and folder to continue this export."
+  },
+  "export.drive.picking": {
+    "defaultMessage": "Finish choosing a folder in your browser."
+  },
+  "export.drive.progress": {
+    "defaultMessage": "Uploading to Google Drive"
+  },
+  "export.drive.retry": {
+    "defaultMessage": "Retry Drive export"
   },
   "export.edits.acknowledge": {
     "defaultMessage": "Export without {count, plural, one {this edit} other {these # edits}}"

@@ -299,6 +299,10 @@ export interface OverlookApi {
   };
   readonly export: {
     readonly pickDestination: (request: Req<typeof channels.exportPickDestination>) => Promise<Res<typeof channels.exportPickDestination>>;
+    readonly cancelDrivePicker: (
+      request: Req<typeof channels.exportCancelDrivePicker>,
+    ) => Promise<Res<typeof channels.exportCancelDrivePicker>>;
+    readonly discardDrive: (request: Req<typeof channels.exportDiscardDrive>) => Promise<Res<typeof channels.exportDiscardDrive>>;
     readonly revokeDestination: (
       request: Req<typeof channels.exportRevokeDestination>,
     ) => Promise<Res<typeof channels.exportRevokeDestination>>;

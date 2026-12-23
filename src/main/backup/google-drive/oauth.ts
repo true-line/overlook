@@ -29,7 +29,7 @@ export function buildGoogleDriveAuthorizeUrl(options: {
   readonly redirectUri: string;
   readonly state: string;
   readonly challenge: string;
-  readonly picker?: boolean;
+  readonly picker?: boolean | 'folder';
 }): string {
   const url = new URL(AUTHORIZE_URL);
   url.searchParams.set('client_id', options.clientId);
@@ -43,11 +43,17 @@ export function buildGoogleDriveAuthorizeUrl(options: {
   // A user can clear local custody without revoking the Google grant. Consent
   // ensures reconnect receives a fresh refresh token in that case.
   url.searchParams.set('prompt', 'consent');
-  if (options.picker === true) {
+  if (options.picker === true || options.picker === 'folder') {
     // Google Picker's installed-app flow grants only the files the user
     // explicitly selects while retaining the narrow drive.file scope.
     url.searchParams.set('trigger_onepick', 'true');
-    url.searchParams.set('allow_multiple', 'true');
+    if (options.picker === 'folder') {
+      url.searchParams.set('allow_folder_selection', 'true');
+      url.searchParams.set('mimetypes', 'application/vnd.google-apps.folder');
+      url.searchParams.set('include_granted_scopes', 'false');
+    } else {
+      url.searchParams.set('allow_multiple', 'true');
+    }
   }
   return url.toString();
 }
@@ -80,6 +86,7 @@ interface GoogleDriveCodeExchangeOptions {
   readonly redirectUri: string;
   readonly fetchImpl?: typeof fetch;
   readonly requireRefreshToken?: boolean;
+  readonly exactDriveFileScope?: boolean;
 }
 
 export function exchangeGoogleDriveCode(
@@ -118,7 +125,7 @@ export async function exchangeGoogleDriveCode(
     throw new GoogleDriveOAuthError(redactGoogleCredentials(`Google Drive token exchange failed: ${reason}`));
   }
   const scopes = typeof data.scope === 'string' ? new Set(data.scope.split(/\s+/u)) : null;
-  if (scopes !== null && !scopes.has(GOOGLE_DRIVE_SCOPE)) {
+  if (scopes !== null && (!scopes.has(GOOGLE_DRIVE_SCOPE) || (options.exactDriveFileScope === true && scopes.size !== 1))) {
     throw new GoogleDriveOAuthError('Google Drive authorization did not grant the required drive.file scope.');
   }
   const refreshToken = typeof data.refresh_token === 'string' && data.refresh_token !== '' ? data.refresh_token : null;

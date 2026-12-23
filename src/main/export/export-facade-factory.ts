@@ -7,6 +7,7 @@ import { assetOwnerOf } from '../../shared/library/asset-owner.js';
 import type { ExportDisclosurePlanner } from './export-engine.js';
 import { EphemeralOriginalError, type EphemeralOriginalService } from '../backup/ephemeral-originals.js';
 import type { BlobStore } from '../blobs/blob-store.js';
+import type { DriveExportOptions } from './google-drive/exporter.js';
 import type { KeyResolver } from '../crypto/envelope.js';
 
 // Export facade wiring, extracted from the composition root. Offloaded
@@ -23,6 +24,7 @@ export interface ExportFacadeFactoryDeps {
   /** ADR-0032 §6 planner (#509). */
   readonly disclosure?: ExportDisclosurePlanner | undefined;
   readonly portable?: PortableExportRuntimeOptions | undefined;
+  readonly drive?: DriveExportOptions | undefined;
 }
 
 export function createExportFacade(deps: ExportFacadeFactoryDeps): DrainableExportFacade {
@@ -48,6 +50,7 @@ export function createExportFacade(deps: ExportFacadeFactoryDeps): DrainableExpo
       error instanceof EphemeralOriginalError ? deps.ephemeral().custodyStatus(photoId) : Promise.resolve(undefined),
     pickDestination: deps.pickDestination,
     progress: deps.progress,
+    drive: deps.drive,
     ...(deps.disclosure === undefined ? {} : { disclosure: deps.disclosure }),
     ...(deps.portable === undefined
       ? {}

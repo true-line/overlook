@@ -25,6 +25,7 @@ import { exportPortablePackage } from './portable/package-export.js';
 import type { PortableManifest } from './portable/package-manifest.js';
 import type { PortableExportRunIntent, PortablePackageService } from './portable/service.js';
 import type { PortableStages } from './portable/staging.js';
+import { DriveExporter, type DriveExportOptions, type DriveRunGrant } from './google-drive/exporter.js';
 
 export type DrainableExportFacade = ExportFacade & { close(): void; drain(): Promise<void> };
 
@@ -69,6 +70,7 @@ export interface ExportRuntimeOptions {
   /** ADR-0032 §6 planner (#509); absent = permissive (unit worlds). */
   readonly disclosure?: ExportDisclosurePlanner | undefined;
   readonly portable?: PortableExportRuntimeOptions | undefined;
+  readonly drive?: DriveExportOptions | undefined;
 }
 
 function summarize(summary: ExportSummary, packagePath?: string) {
@@ -115,6 +117,7 @@ export function createExportRuntime(options: ExportRuntimeOptions): DrainableExp
     events: { progress: options.progress },
   };
   const engine = new ExportEngine(engineDeps);
+  const driveExporter = options.drive === undefined ? undefined : new DriveExporter(options.drive);
   let controller: AbortController | null = null;
   let turn: Promise<unknown> = Promise.resolve();
   let closed = false;
@@ -126,14 +129,23 @@ export function createExportRuntime(options: ExportRuntimeOptions): DrainableExp
     edits: ExportEditOptions = {},
     disclosure?: ExportDisclosureIntent,
     portable?: PortableExportRunIntent,
+    drive?: DriveRunGrant,
   ) => {
     const task = async () => {
       if (closed) throw new Error('export service is closed');
       controller = new AbortController();
-      const signal =
-        portable?.destinationSignal === undefined ? controller.signal : AbortSignal.any([controller.signal, portable.destinationSignal]);
+      const external = drive?.signal ?? portable?.destinationSignal;
+      const signal = external === undefined ? controller.signal : AbortSignal.any([controller.signal, external]);
       const selection = photoIds();
       try {
+        if (drive !== undefined) {
+          if (driveExporter === undefined || disclosure === undefined) throw new Error('Google Drive export is unavailable.');
+          return await driveExporter.run(
+            drive.destination,
+            { photoIds: selection, format, metadata, edits, disclosure, portable, support: options.portable, deps: engineDeps },
+            signal,
+          );
+        }
         if (portable === undefined)
           return summarize(await engine.exportPhotos(selection, destination, signal, format, metadata, edits, disclosure));
         const support = options.portable;
@@ -226,8 +238,8 @@ export function createExportRuntime(options: ExportRuntimeOptions): DrainableExp
     return next;
   };
   return {
-    run: (photoIds, destination, format, metadata, edits, disclosure, portable) =>
-      schedule(() => photoIds, destination, format, metadata, edits, disclosure, portable),
+    run: (photoIds, destination, format, metadata, edits, disclosure, portable, drive) =>
+      schedule(() => photoIds, destination, format, metadata, edits, disclosure, portable, drive),
     runAll: (destination, metadata, edits, disclosure) =>
       schedule(options.repo.exportableIds, destination, edits?.mode === 'baked' ? 'jpeg' : 'original', metadata, edits, disclosure),
     preflight: (photoIds, mode) => Promise.resolve(engine.preflightEdits(photoIds ?? options.repo.exportableIds(), mode)),
@@ -236,12 +248,19 @@ export function createExportRuntime(options: ExportRuntimeOptions): DrainableExp
     close: () => {
       closed = true;
       controller?.abort();
+      driveExporter?.close();
     },
-    drain: () =>
-      turn.then(
-        () => undefined,
-        () => undefined,
-      ),
+    drain: async () => {
+      await turn;
+      await driveExporter?.drain();
+    },
+    ...(driveExporter === undefined
+      ? {}
+      : {
+          pickDriveDestination: () => driveExporter.pick(),
+          cancelDrivePicker: () => driveExporter.cancelPicker(),
+          discardDrive: () => driveExporter.discard(),
+        }),
     pickDestination: options.pickDestination,
   };
 }

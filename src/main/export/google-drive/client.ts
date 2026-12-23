@@ -105,7 +105,8 @@ async function readResponse<T>(response: Response, schema: z.ZodType<T>): Promis
     while (true) {
       const chunk = await reader.read();
       if (chunk.done) break;
-      const value = chunk.value;
+      const value: unknown = chunk.value;
+      if (!(value instanceof Uint8Array)) throw new DriveExportError('verification');
       size += value.byteLength;
       if (size > MAX_API_RESPONSE) throw new DriveExportError('verification');
       chunks.push(value);
@@ -433,7 +434,8 @@ export class DriveExportClient {
       while (true) {
         const chunk = await reader.read();
         if (chunk.done) break;
-        const value = chunk.value;
+        const value: unknown = chunk.value;
+        if (!(value instanceof Uint8Array)) throw new DriveExportError('verification');
         read += value.byteLength;
         if (read > expected) throw new DriveExportError('verification');
         sha256.update(value);

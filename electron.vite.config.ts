@@ -51,6 +51,8 @@ const HARDENED_BUILD = {
 export default defineConfig({
   main: {
     define: {
+      __OVERLOOK_GOOGLE_DRIVE_EXPORT_CLIENT_ID__: JSON.stringify(process.env['OVERLOOK_GOOGLE_DRIVE_EXPORT_CLIENT_ID'] ?? ''),
+      __OVERLOOK_GOOGLE_DRIVE_EXPORT_CLIENT_SECRET__: JSON.stringify(process.env['OVERLOOK_GOOGLE_DRIVE_EXPORT_CLIENT_SECRET'] ?? ''),
       __OVERLOOK_GOOGLE_DRIVE_CLIENT_ID__: JSON.stringify(process.env['OVERLOOK_GOOGLE_DRIVE_CLIENT_ID'] ?? ''),
       __OVERLOOK_GOOGLE_DRIVE_CLIENT_SECRET__: JSON.stringify(process.env['OVERLOOK_GOOGLE_DRIVE_CLIENT_SECRET'] ?? ''),
       __OVERLOOK_PCLOUD_ENABLED__: JSON.stringify(process.env['OVERLOOK_PCLOUD_ENABLED'] ?? ''),
