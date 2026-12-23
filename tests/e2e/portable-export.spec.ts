@@ -21,10 +21,11 @@ async function exportSelection(page: Page, mode: string, protection?: 'password'
   }
   await page.getByRole('button', { name: /Choose folder/u }).click();
   await page.getByRole('button', { name: 'Export 1 photo', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Export', exact: true });
   await expect(
-    page.getByText(protection === undefined ? '1 photo exported and decrypted.' : 'Encrypted package saved with 1 photo.'),
+    dialog.getByText(protection === undefined ? '1 photo exported and decrypted.' : 'Encrypted package saved with 1 photo.'),
   ).toBeVisible({ timeout: 30_000 });
-  await page.getByRole('button', { name: 'Done' }).click();
+  await dialog.getByRole('button', { name: 'Done' }).click();
 }
 
 function newPackage(directory: string, before: ReadonlySet<string>): string {

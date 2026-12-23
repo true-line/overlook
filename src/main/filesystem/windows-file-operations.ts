@@ -10,6 +10,7 @@ $ErrorActionPreference = 'Stop'
 Add-Type -TypeDefinition @'
 using System.ComponentModel;
 using System.Runtime.InteropServices;
+using System.Security.Principal;
 using System.Text;
 
 public static class OverlookFilesystem {
@@ -22,11 +23,36 @@ public static class OverlookFilesystem {
   [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
   static extern bool GetVolumeInformationW(string root, System.IntPtr name, uint nameCapacity,
     System.IntPtr serial, System.IntPtr maxComponentLength, System.IntPtr flags, StringBuilder format, uint capacity);
+  [DllImport("advapi32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+  static extern bool ConvertStringSecurityDescriptorToSecurityDescriptorW(string sddl, uint revision,
+    out System.IntPtr descriptor, System.IntPtr size);
+  [DllImport("advapi32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+  static extern bool SetFileSecurityW(string path, uint information, System.IntPtr descriptor);
+  [DllImport("kernel32.dll", ExactSpelling = true)]
+  static extern System.IntPtr LocalFree(System.IntPtr memory);
 
   public static void Move(string source, string destination) {
     const uint MOVEFILE_WRITE_THROUGH = 8;
     if (!MoveFileExW(source, destination, MOVEFILE_WRITE_THROUGH))
       throw new Win32Exception(Marshal.GetLastWin32Error());
+  }
+
+  public static void MakePrivate(string directory) {
+    const uint DACL_SECURITY_INFORMATION = 0x00000004;
+    const uint PROTECTED_DACL_SECURITY_INFORMATION = 0x80000000;
+    using (var current = WindowsIdentity.GetCurrent()) {
+      // Protect and replace the DACL, granting inheritable full control to this user.
+      string sddl = "D:P(A;OICI;FA;;" + current.User.Value + ")";
+      System.IntPtr descriptor;
+      if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, 1, out descriptor, System.IntPtr.Zero))
+        throw new Win32Exception(Marshal.GetLastWin32Error());
+      try {
+        if (!SetFileSecurityW(directory, DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION, descriptor))
+          throw new Win32Exception(Marshal.GetLastWin32Error());
+      } finally {
+        LocalFree(descriptor);
+      }
+    }
   }
 
   static string VolumeRoot(string path) {
@@ -60,16 +86,7 @@ while ($null -ne ($line = [Console]::ReadLine())) {
     if ($operation -eq 'move') { [OverlookFilesystem]::Move((Decode-Path $source), (Decode-Path $destination)) }
     elseif ($operation -eq 'format') { $result = [OverlookFilesystem]::Format((Decode-Path $source)) }
     elseif ($operation -eq 'identity') { $result = [OverlookFilesystem]::Identity((Decode-Path $source)) }
-    elseif ($operation -eq 'private') {
-      $target = Decode-Path $source
-      $owner = [Security.Principal.WindowsIdentity]::GetCurrent().User
-      $acl = New-Object Security.AccessControl.DirectorySecurity
-      $acl.SetOwner($owner)
-      $acl.SetAccessRuleProtection($true, $false)
-      $rule = [Security.AccessControl.FileSystemAccessRule]::new($owner, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')
-      $acl.AddAccessRule($rule)
-      Set-Acl -LiteralPath $target -AclObject $acl
-    }
+    elseif ($operation -eq 'private') { [OverlookFilesystem]::MakePrivate((Decode-Path $source)) }
     else { throw 'Unknown filesystem operation' }
     [Console]::WriteLine("$id OK $result")
   } catch {

@@ -139,7 +139,7 @@ export const Options: Story = {
   play: async ({ canvasElement }) => {
     const body = within(canvasElement.ownerDocument.body);
     await expect(body.getByText('3 photos selected')).toBeVisible();
-    await expect(body.getByText('Files are stored encrypted. Turn this on to write plain, openable files to disk.')).toBeVisible();
+    await expect(body.getByText('Turn this off to write one portable encrypted package.')).toBeVisible();
     // Decrypt ON by default; Export disabled only by the missing destination.
     await expect(body.getByRole('button', { name: /Export 3 photos/u })).toBeDisabled();
     await userEvent.click(body.getByRole('button', { name: /Choose folder/u }));
