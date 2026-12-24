@@ -30,21 +30,22 @@ export async function measurePortableCustodyOperation<T>(
     peak = Math.max(peak, process.memoryUsage.rss());
   };
   const timer = setInterval(sample, 10);
-  let value: T;
-  let measurement: Measurement;
   try {
-    value = await run();
+    return await run();
   } finally {
     clearInterval(timer);
     sample();
     const wallMs = Math.round(performance.now() - started);
     const additionalRssBytes = peak - baseline;
-    measurement = { operation, wallMs, additionalRssBytes };
-    measurements.push(measurement);
+    measurements.push({ operation, wallMs, additionalRssBytes });
   }
-  assert(measurement.wallMs <= MAX_OPERATION_MS, `${operation} exceeded its scoped time budget`);
-  assert(measurement.additionalRssBytes <= MAX_RSS_INCREASE, `${operation} exceeded its scoped RSS budget`);
-  return value;
+}
+
+export function assertPortableCustodyBudgets(measurements: readonly Measurement[]): void {
+  for (const { operation, wallMs, additionalRssBytes } of measurements) {
+    assert(wallMs <= MAX_OPERATION_MS, `${operation} exceeded its scoped time budget`);
+    assert(additionalRssBytes <= MAX_RSS_INCREASE, `${operation} exceeded its scoped RSS budget`);
+  }
 }
 
 function cancelWorkerOutput(file: string, password: string): Promise<void> {
@@ -166,6 +167,7 @@ export async function runPortableCustodyProbe(
     assert(process.env['OVERLOOK_INSECURE_KEYSTORE'] !== '1', 'Native probe cannot use the test sealer');
     await writeFile(path.join(probe.profile, `${probe.phase}.started`), '', { flag: 'wx', mode: 0o600 });
     for (const name of ['v1', 'hybrid'] as const) await exerciseFixture(probe, name, native, measurements);
+    assertPortableCustodyBudgets(measurements);
     await writeFile(result, JSON.stringify({ runtime, measurements, success: true }), { flag: 'wx', mode: 0o600 });
     app.exit(0);
   } catch (error) {

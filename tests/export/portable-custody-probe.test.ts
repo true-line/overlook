@@ -5,7 +5,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 
 import { readPortableCustodyProbe } from '../../src/main/export/portable/custody-probe-profile.js';
-import { measurePortableCustodyOperation } from '../../src/main/export/portable/custody-probe.js';
+import { assertPortableCustodyBudgets, measurePortableCustodyOperation } from '../../src/main/export/portable/custody-probe.js';
 
 const probe = {
   included: true,
@@ -99,18 +99,28 @@ test('portable probe records over-budget failures without replacing the operatio
     (actual) => actual === primary,
   );
   assert.deepEqual(measurements, [{ operation: 'failed', wallMs: 46_000, additionalRssBytes: 400 * 1024 * 1024 }]);
+});
+
+test('portable probe checks budgets before publishing success, including expected cancellation', async (t) => {
+  let now = 0;
+  let rss = 0;
+  t.mock.method(performance, 'now', () => now);
+  t.mock.method(process.memoryUsage, 'rss', () => rss);
+  const measurements: Parameters<typeof measurePortableCustodyOperation>[0] = [];
+  const controller = new AbortController();
+  controller.abort();
   await assert.rejects(
-    measurePortableCustodyOperation(measurements, 'succeeded', () => {
-      exceedBudgets();
-      return Promise.resolve();
+    measurePortableCustodyOperation(measurements, 'cancelled', () => {
+      now += 46_000;
+      return Promise.reject(controller.signal.reason as Error);
     }),
-    /succeeded exceeded its scoped time budget/u,
+    { name: 'AbortError' },
   );
-  await assert.rejects(
-    measurePortableCustodyOperation(measurements, 'rss-only', () => {
-      rss += 400 * 1024 * 1024;
-      return Promise.resolve();
-    }),
-    /rss-only exceeded its scoped RSS budget/u,
-  );
+  assert.throws(() => assertPortableCustodyBudgets(measurements), /cancelled exceeded its scoped time budget/u);
+  measurements.length = 0;
+  await measurePortableCustodyOperation(measurements, 'rss-only', () => {
+    rss += 400 * 1024 * 1024;
+    return Promise.resolve();
+  });
+  assert.throws(() => assertPortableCustodyBudgets(measurements), /rss-only exceeded its scoped RSS budget/u);
 });
