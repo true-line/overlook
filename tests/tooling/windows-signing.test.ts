@@ -12,12 +12,14 @@ function source(path: string): string {
 describe('Windows ARM64 packaging + signing (#683)', () => {
   test('the package matrix builds macOS plus a Windows leg per architecture', () => {
     const workflow = source('.github/workflows/package.yml');
-    assert.match(workflow, /include:/u);
-    assert.match(workflow, /os: macos-latest/u);
-    assert.match(workflow, /os: windows-latest\s+win-arch: x64/u);
-    assert.match(workflow, /os: windows-latest\s+win-arch: arm64/u);
+    const matrix = /^ {2}package:\n(?<settings>[\s\S]*?)^ {4}steps:/mu.exec(workflow)?.groups?.['settings'];
+    assert.ok(matrix, 'Missing release package job settings');
+    assert.match(matrix, /include:/u);
+    assert.match(matrix, /os: macos-latest/u);
+    assert.match(matrix, /os: windows-latest\s+win-arch: x64/u);
+    assert.match(matrix, /os: windows-latest\s+win-arch: arm64/u);
     // No lingering single-axis matrix that would build only one Windows arch.
-    assert.doesNotMatch(workflow, /os: \[macos-latest, windows-latest\]/u);
+    assert.doesNotMatch(matrix, /os: \[macos-latest, windows-latest\]/u);
   });
 
   test('artifacts are architecture-qualified so the two Windows legs never collide', () => {
