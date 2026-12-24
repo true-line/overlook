@@ -16,6 +16,9 @@ Google Drive delivery is tracked in [#491](https://github.com/true-line/overlook
 3. Repeat using **Generated key**. Choose a separate save location for the
    password-protected `.key.age` file when prompted. Keep both that file and
    its password so you can recover the package on another device.
+   Repeat with **Hybrid key** for Baked, Original plus XMP, and Original only.
+   Follow the compatibility message and save each key separately. Confirm
+   that the key from one hybrid package cannot open another package.
 4. In a fresh profile, open **Settings → Privacy → Encrypted photo exports**.
    Choose **Open encrypted export…** to verify or extract with a package
    password or key file. To remember a generated key, choose **Import package
@@ -38,9 +41,10 @@ sealed identity contains an X25519 key and opens directly in that client.
 
 [The hybrid profile](../adr/ADR-0039-Portable-Encrypted-Photo-Exports.md#proposed-amendment-for-1611-native-hybrid-key-profile)
 requires official age v1.3.0 or later. Use the same direct `--identity`
-command for a hybrid package and its sealed identity. The reader accepts
-this profile in Settings → Privacy → Encrypted photo exports. The export
-dialog continues to generate X25519 keys.
+command for a hybrid package and its sealed identity. Use official age v1.3.0
+and v1.4.0 for the writer acceptance checks. **Generated key** continues to
+create X25519 identities. **Hybrid key** creates a fresh hybrid identity for
+each package. Settings → Privacy → Encrypted photo exports accepts both.
 
 ```sh
 age --decrypt --output photos.tar 'Overlook export.overlook.tar.age'
@@ -95,5 +99,22 @@ Hosted Electron coverage exercises synthetic selected-photo exports, all three
 payload modes, recovery with an independently pinned reference age client,
 and fresh-profile Keyring import and extraction. The package unit suite covers
 archive bounds, cryptographic failure, stage ownership, and OS-read revocation.
-The checked-in v1 fixtures retain small synthetic packages for both credential
-types so future readers are checked against their existing bytes.
+The checked-in V1 fixtures retain small synthetic packages for both
+credential types so future readers are checked against their existing
+bytes. The hybrid writer test recovers all three modes through both official
+CLI versions and checks one-time and remembered extraction after restart.
+The [Drive acceptance](./Acceptance-Test-Google-Drive-Export.md) checks that
+retry preserves the original hybrid package, persisted file ID, and key file.
+
+## Hybrid writer release review
+
+Verify that the hybrid reader has shipped before making the writer available.
+Record an independent security assessment of the pinned
+`age-encryption@0.4.0` and `@noble/post-quantum@0.8.1` versions and their
+Overlook integration before release, as required by ADR-0039. The record
+should identify the reviewer, release candidate commit, dependency versions
+and integrity pins, and disposition of findings. Cover the public API and
+runtime boundaries, key generation and custody, authenticated parsing,
+worker isolation, and retry behavior. Account for the dependency maintainers’
+stated audit and JavaScript constant-time limitations. Keep the assessment
+separate from ordinary code-review and interoperability receipts.
