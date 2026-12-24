@@ -31,6 +31,7 @@ function installStub(custodyFailure?: PhotoCustodyStatus, preflight: PreflightSt
     cancelDrivePicker: () => Promise.resolve({}),
     acknowledgeDrive: () => Promise.resolve({}),
     discardDrive: () => Promise.resolve({}),
+    driveStatus: () => Promise.resolve({ phase: 'idle' }),
     runAll: async () => {
       for (let done = 1; done <= IDS.length; done += 1) {
         await new Promise((resolve) => setTimeout(resolve, 40));

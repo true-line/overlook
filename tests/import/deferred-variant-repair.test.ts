@@ -107,6 +107,7 @@ for (const fileKind of ['jpeg', 'png'] as const) {
       blobsReady: Promise.resolve(),
       thumbnails: new ThumbnailService(pool, blobs),
       currentKey: () => key,
+      metadataChanged: () => undefined,
       resolveKey: () => {
         assert.ok(keyPresent, 'locked candidates must not attempt decryption');
         return key.key;

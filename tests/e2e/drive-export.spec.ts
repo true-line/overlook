@@ -35,10 +35,12 @@ class SyntheticDrive {
   writable = true;
   dropFinal = true;
   generated = 0;
+  picks = 0;
 
   async handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
     const url = new URL(request.url ?? '/', 'http://127.0.0.1');
     if (url.pathname === '/oauth-picker') {
+      this.picks += 1;
       const authorize = new URL(url.searchParams.get('request') ?? '');
       expect(authorize.searchParams.get('client_id')).toBe(client);
       expect(authorize.searchParams.get('allow_folder_selection')).toBe('true');
@@ -156,11 +158,15 @@ class SyntheticDrive {
   }
 }
 
-async function selectOne(page: Page, protection = false, inputPassword = password): Promise<void> {
+async function openDriveExport(page: Page): Promise<void> {
   await page.locator('.ovl-tile__img').first().waitFor();
   await page.locator('.ovl-grid__cell').first().getByRole('button', { name: 'Select' }).click();
   await page.getByTestId('selection-pill').getByRole('button', { name: 'Export' }).click();
   await page.getByRole('radio', { name: 'Google Drive', exact: true }).click();
+}
+
+async function selectOne(page: Page, protection = false, inputPassword = password): Promise<void> {
+  await openDriveExport(page);
   await page.getByRole('radio', { name: 'Original only', exact: true }).click();
   if (protection) {
     await page.getByRole('switch', { name: 'Decrypt originals' }).click();
@@ -213,17 +219,21 @@ test('Drive export from selection verifies the persisted file ID after a lost fi
     );
     expect(matches).toBe(true);
     await second.close();
+    drive.writable = false;
     const receipt = await launchOverlook({ userData: first.userData, env });
-    await selectOne(receipt.page);
-    await receipt.page.getByRole('button', { name: 'Export 1 photo', exact: true }).click();
+    await openDriveExport(receipt.page);
+    await receipt.page.getByRole('button', { name: 'View completed Drive export' }).click();
     await expect(receipt.page.getByText('1 photo exported to Google Drive.')).toBeVisible({ timeout: 30_000 });
     expect(drive.creates).toEqual(['fixture-1', 'fixture-1']);
     expect(drive.exactReads).toEqual(['fixture-1']);
+    expect(drive.picks).toBe(2);
     await receipt.page.getByRole('button', { name: 'Done' }).click();
+    await expect.poll(() => receipt.page.evaluate<unknown>('window.overlook.export.driveStatus({})')).toEqual({ phase: 'idle' });
     await receipt.close();
 
     drive.selection = 'synthetic-private-folder';
     drive.shared = false;
+    drive.writable = true;
     drive.dropFinal = true;
     const third = await launchOverlook({ prefix: 'overlook-drive-protected-export-', env });
     await selectOne(third.page, true);

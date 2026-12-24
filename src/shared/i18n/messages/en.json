@@ -1079,6 +1079,12 @@
   "export.drive.retry": {
     "defaultMessage": "Retry Drive export"
   },
+  "export.drive.unreadable": {
+    "defaultMessage": "Overlook could not open the local retry data. Discard the pending export to start again."
+  },
+  "export.drive.viewReceipt": {
+    "defaultMessage": "View completed Drive export"
+  },
   "export.edits.acknowledge": {
     "defaultMessage": "Export without {count, plural, one {this edit} other {these # edits}}"
   },

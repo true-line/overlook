@@ -343,6 +343,7 @@ const overlook: OverlookApi = {
     cancelDrivePicker: createInvoker(channels.exportCancelDrivePicker, invokeTransport),
     acknowledgeDrive: createInvoker(channels.exportAcknowledgeDrive, invokeTransport),
     discardDrive: createInvoker(channels.exportDiscardDrive, invokeTransport),
+    driveStatus: createInvoker(channels.exportDriveStatus, invokeTransport),
     revokeDestination: createInvoker(channels.exportRevokeDestination, invokeTransport),
     run: createInvoker(channels.exportRun, invokeTransport),
     runAll: createInvoker(channels.exportRunAll, invokeTransport),

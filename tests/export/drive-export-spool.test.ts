@@ -7,7 +7,7 @@ import { Readable } from 'node:stream';
 import { test } from 'node:test';
 
 import type { SafeStorageLike } from '../../src/main/crypto/keystore.js';
-import { DriveExportSpool } from '../../src/main/export/google-drive/spool.js';
+import { DriveExportSpool, DriveSpoolUnreadableError } from '../../src/main/export/google-drive/spool.js';
 
 function rotate(input: Buffer): Buffer {
   return Buffer.from(input.map((byte) => byte ^ 0x52));
@@ -20,6 +20,41 @@ const testStorage: SafeStorageLike = {
 };
 
 const sha256 = (value: Buffer): string => createHash('sha256').update(value).digest('hex');
+
+void test('an owned Drive spool remains discardable if the sealed manifest cannot be decrypted', async (t) => {
+  const profile = await mkdtemp(path.join(tmpdir(), 'overlook-drive-unreadable-'));
+  t.after(() => rm(profile, { force: true, recursive: true }));
+  const plan = new DriveExportSpool(profile, 'library', testStorage);
+  const sibling = new DriveExportSpool(profile, 'other-library', testStorage);
+  await plan.create();
+  await sibling.create();
+  const bytes = Buffer.from('private synthetic original');
+  await plan.stage(
+    Readable.from([bytes]),
+    { photoId: 'photo', name: 'photo.jpg', mimeType: 'image/jpeg', bytes: bytes.length },
+    new AbortController().signal,
+  );
+  await plan.commit({
+    account: 'account',
+    folder: 'folder',
+    intentHash: 'a'.repeat(64),
+    photoIds: ['photo'],
+    disclosure: { widen: [], narrow: [] },
+    previewTranscodes: 0,
+    bakedEdits: 0,
+    editSidecars: 0,
+  });
+  const restart = new DriveExportSpool(profile, 'library', {
+    ...testStorage,
+    decryptString: () => {
+      throw new Error('Synthetic keychain cannot open this record');
+    },
+  });
+  await assert.rejects(restart.recover(), DriveSpoolUnreadableError);
+  await restart.discard();
+  assert.equal(await restart.recover(), null);
+  assert.deepEqual(await readdir(sibling.directory), ['owner']);
+});
 
 void test('Drive spool persists encrypted payloads and reopens an acknowledged byte range after restart', async (t) => {
   const profile = await mkdtemp(path.join(tmpdir(), 'overlook-drive-spool-test-'));
@@ -40,6 +75,7 @@ void test('Drive spool persists encrypted payloads and reopens an acknowledged b
     folder: 'folder',
     intentHash: 'a'.repeat(64),
     photoIds: ['photo'],
+    disclosure: { widen: [], narrow: [] },
     previewTranscodes: 0,
     bakedEdits: 0,
     editSidecars: 0,

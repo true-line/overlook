@@ -1,12 +1,13 @@
 import type { DriveDestination } from './export/google-drive/authority.js';
 import type { DriveRunGrant } from './export/google-drive/exporter.js';
+import type { DriveExportStatus } from '../shared/ipc/export-channels.js';
 /* eslint-disable max-lines -- IPC registration is intentionally large */
 import { app, BrowserWindow, clipboard, dialog, ipcMain } from 'electron';
 import type { IpcMainInvokeEvent } from 'electron';
 import type { z } from 'zod';
 
 import { channels } from '../shared/ipc/channels.js';
-import type { ExportDisclosureIntentWire } from '../shared/ipc/export-channels.js';
+import type { ExportDisclosureIntent } from './export/export-engine.js';
 import { resolveActiveLocale } from './i18n/locale-resolver.js';
 import { wrapHandler as createValidatedHandler } from '../shared/ipc/registry.js';
 import type { HandlerErrorReport } from '../shared/ipc/registry.js';
@@ -53,7 +54,7 @@ import type { TouchIdEnableResult, TouchIdStatus } from './crypto/touch-id.js';
 import type { DiagnosticEvent } from './diagnostics/event-contract.js';
 import type { ThemeService } from './theme/theme-service.js';
 import { mutateWithActivity } from './activity/activity-publication.js';
-import type { ActivityDraft, ActivityFacade } from './activity/activity-publication.js';
+import type { ActivityFacade } from './activity/activity-publication.js';
 import { moveCompensationCommand, trashCommand } from './history/command-drafts.js';
 import { registerAlbumIpcHandlers } from './library/album-ipc.js';
 import { registerBoardIpcHandlers } from './library/board-ipc.js';
@@ -981,7 +982,7 @@ export interface ExportFacade {
     format?: 'original' | 'jpeg',
     metadata?: 'original' | 'overlook' | 'none',
     edits?: ExportEditsIntent,
-    disclosure?: ExportDisclosureIntentWire,
+    disclosure?: ExportDisclosureIntent,
     portable?: PortableExportRunIntent,
     drive?: DriveRunGrant,
   ): Promise<ExportRunResult>;
@@ -989,7 +990,7 @@ export interface ExportFacade {
     destination: string,
     metadata?: 'original' | 'overlook' | 'none',
     edits?: ExportEditsIntent,
-    disclosure?: ExportDisclosureIntentWire,
+    disclosure?: ExportDisclosureIntent,
   ): Promise<ExportRunResult>;
   /** §6 loss report; null photoIds = every exportable photo. */
   preflight(
@@ -1003,6 +1004,7 @@ export interface ExportFacade {
   cancelDrivePicker?(): void;
   discardDrive?(): Promise<void>;
   acknowledgeDrive?(receipt: string): Promise<void>;
+  driveStatus?(): Promise<DriveExportStatus>;
 }
 
 export interface ExportRunResult {
@@ -1016,7 +1018,6 @@ export interface ExportRunResult {
   readonly drivePending?: boolean;
   readonly driveResumePackage?: boolean;
   readonly driveReceipt?: string;
-  readonly driveActivity?: NonNullable<ActivityDraft['identity']>;
   readonly failures: { photoId: string; fileName: string; reason: string }[];
 }
 

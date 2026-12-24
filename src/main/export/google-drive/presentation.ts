@@ -26,6 +26,7 @@ export function createDriveExportOptions(
   harness: (name: string) => string | undefined,
   library: string,
   allowed: () => boolean,
+  recordVerified: DriveExportOptions['recordVerified'],
 ): DriveExportOptions | undefined {
   const config = googleDriveExportConfig(harness);
   if (config === null) return;
@@ -47,6 +48,7 @@ export function createDriveExportOptions(
     allowed,
     library,
     storage,
+    recordVerified,
     authority: new DriveExportAuthority({
       clientId: config.id,
       clientSecret: config.secret,

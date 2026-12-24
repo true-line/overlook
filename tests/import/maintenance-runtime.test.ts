@@ -96,8 +96,11 @@ test('#1438: buildMaintenanceServices.close awaits histogram and duplicate worke
     scheduleAutoBackup: () => undefined,
     embeddingEligible: () => undefined,
     emitDuplicatesChanged: () => undefined,
-    onLibraryChanged: () => () => {
-      unfollowed = true;
+    libraryEvents: {
+      notifyLibraryChanged: () => undefined,
+      onLibraryChanged: () => () => {
+        unfollowed = true;
+      },
     },
     createHistogram: () => ({
       service: histogramService,

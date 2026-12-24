@@ -8,6 +8,7 @@ import { describe, test } from 'node:test';
 
 import sharp from 'sharp';
 
+import type { ActivityDraft } from '../../src/main/activity/activity-publication.js';
 import { createExportRuntime } from '../../src/main/export/export-runtime.js';
 import { DriveExportClient } from '../../src/main/export/google-drive/client.js';
 import { compileDisclosurePlan, DEFAULT_DISCLOSURE_POLICY } from '../../src/shared/disclosure/policy.js';
@@ -198,6 +199,7 @@ test('Drive refuses the staged original when a metadata repair reveals newly wit
       profile,
       library: 'library',
       allowed: () => true,
+      recordVerified: () => undefined,
       authority: { client, pick: () => Promise.resolve(target), revalidate: () => Promise.resolve(target), close: () => undefined },
       storage: {
         isEncryptionAvailable: () => true,
@@ -228,4 +230,110 @@ test('Drive refuses the staged original when a metadata repair reveals newly wit
   assert.equal(calls, 4);
   runtime.close();
   await runtime.drain();
+});
+
+test('Drive keeps one durable Activity entry for a verified photo when the later photo fails and its batch is discarded', async (t) => {
+  const profile = mkdtempSync(join(tmpdir(), 'overlook-drive-partial-'));
+  t.after(() => rmSync(profile, { recursive: true, force: true }));
+  const media = Buffer.from('synthetic original');
+  const hash = createHash('sha256').update(media).digest('hex');
+  const first = { ...PHOTO, bytes: media.length, contentHash: hash };
+  const second = { ...first, id: 'photo-b', fileName: 'second.jpg' };
+  const photos = new Map([first, second].map((photo) => [photo.id, photo]));
+  const target = {
+    folder: { id: 'folder', name: 'Destination', sharedDriveId: 'shared' },
+    account: { id: 'account', label: 'test@example.test' },
+  };
+  const events = new Map<string, ActivityDraft>();
+  let requests = 0;
+  let generated = 0;
+  let metadata: { id: string; parents: string[]; mimeType: string; appProperties: Record<string, string> } | undefined;
+  const client = new DriveExportClient({
+    accessToken: () => Promise.resolve('synthetic'),
+    fetch: (input, request) => {
+      requests += 1;
+      const url = new URL(input instanceof Request ? input.url : input);
+      if (url.pathname === '/drive/v3/files') return Promise.resolve(Response.json({ files: [] }));
+      if (url.pathname === '/drive/v3/files/generateIds') return Promise.resolve(Response.json({ ids: [`photo-${String(++generated)}`] }));
+      if (request?.method === 'POST') {
+        assert.ok(typeof request.body === 'string');
+        const candidate = JSON.parse(request.body) as NonNullable<typeof metadata>;
+        if (candidate.id === 'photo-2') return Promise.resolve(new Response(null, { status: 503 }));
+        metadata = candidate;
+        return Promise.resolve(
+          new Response(null, { headers: { location: 'https://www.googleapis.com/upload/drive/v3/files?upload_id=photo-1' } }),
+        );
+      }
+      if (request?.method === 'PUT') return Promise.resolve(new Response(null));
+      assert.equal(url.pathname, '/drive/v3/files/photo-1');
+      assert.ok(metadata);
+      return Promise.resolve(Response.json({ ...metadata, size: String(media.length), sha256Checksum: hash, trashed: false }));
+    },
+  });
+  let decryptable = true;
+  const makeRuntime = () =>
+    createExportRuntime({
+      repo: { get: (id) => photos.get(id), exportableIds: () => [...photos.keys()] },
+      blobs: { getStream: () => Readable.from([media]) },
+      resolveKey: () => undefined,
+      openOriginal: () => Promise.resolve({ stream: Readable.from([media]) }),
+      progress: () => undefined,
+      pickDestination: () => Promise.resolve(null),
+      drive: {
+        profile,
+        library: 'library',
+        allowed: () => true,
+        authority: { client, pick: () => Promise.resolve(target), revalidate: () => Promise.resolve(target), close: () => undefined },
+        recordVerified: (event) => {
+          assert.ok(event.identity);
+          const previous = events.get(event.identity.eventId);
+          if (previous !== undefined) assert.deepEqual(previous, event);
+          events.set(event.identity.eventId, event);
+        },
+        storage: {
+          isEncryptionAvailable: () => true,
+          encryptString: (value) => Buffer.from(value),
+          decryptString: (value) => {
+            if (!decryptable) throw new Error('Synthetic keychain could not decrypt');
+            return value.toString();
+          },
+        },
+      },
+    });
+  const runtime = makeRuntime();
+  const result = await runtime.run(
+    [...photos.keys()],
+    '',
+    'original',
+    'none',
+    { mode: 'original' },
+    { destination: 'shared', operation: { narrow: [], widen: [] } },
+    undefined,
+    { destination: target, signal: new AbortController().signal },
+  );
+  assert.equal(result.exported, 1);
+  assert.equal(result.failed, 1);
+  assert.equal(result.drivePending, true);
+  assert.deepEqual(
+    [...events.values()].map((event) => event.entityIds),
+    [[first.id]],
+  );
+  const afterUpload = requests;
+  runtime.close();
+  await runtime.drain();
+
+  const restarted = makeRuntime();
+  assert.deepEqual(await restarted.driveStatus?.(), { phase: 'pending' });
+  decryptable = false;
+  assert.deepEqual(await restarted.driveStatus?.(), { phase: 'unreadable' });
+  decryptable = true;
+  await restarted.discardDrive?.();
+  assert.deepEqual(await restarted.driveStatus?.(), { phase: 'idle' });
+  assert.equal(requests, afterUpload);
+  assert.deepEqual(
+    [...events.values()].map((event) => event.entityIds),
+    [[first.id]],
+  );
+  restarted.close();
+  await restarted.drain();
 });

@@ -87,6 +87,14 @@ export const exportChannels = {
   exportRunAll: channel('export:run-all', allExportIntent.omit({ operation: true }).extend({ authorization }), result),
   exportRunBoard: channel('export:run-board', boardExportIntentSchema.extend({ authorization }), boardExportResultSchema),
   exportCancelDrivePicker: channel('export:cancel-drive-picker', z.object({}), z.object({})),
+  exportDriveStatus: channel(
+    'export:drive-status',
+    z.object({}),
+    z.discriminatedUnion('phase', [
+      z.object({ phase: z.enum(['idle', 'pending', 'unreadable']) }),
+      z.object({ phase: z.literal('completed'), receipt: z.uuid(), exported: z.number().int().nonnegative() }),
+    ]),
+  ),
   exportAcknowledgeDrive: channel('export:acknowledge-drive', z.object({ receipt: z.uuid() }), z.object({})),
   exportDiscardDrive: channel('export:discard-drive', z.object({}), z.object({})),
   exportCancel: channel('export:cancel', z.object({}), z.object({})),
@@ -101,6 +109,7 @@ export const exportChannels = {
   ),
 } as const;
 
+export type DriveExportStatus = z.output<typeof exportChannels.exportDriveStatus.response>;
 export type ExportPayloadMode = z.output<typeof payloadMode>;
 export type ExportDisclosureIntentWire = z.output<typeof exportDisclosureIntentSchema>;
 

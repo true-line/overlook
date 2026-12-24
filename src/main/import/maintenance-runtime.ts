@@ -23,6 +23,7 @@ import type { VariantService } from '../library/variant-service.js';
 import { createOriginalRecoveryRuntime } from '../library/original-recovery-runtime.js';
 import type { OriginalRecoveryService } from '../library/original-recovery-service.js';
 import { createLocalCustodyRuntime } from '../backup/local-custody-runtime.js';
+import type { createApplicationEventBus } from '../application-event-bus.js';
 
 // RAW/HEIC preview repair and video poster capture (ADR-0026 §6) are both
 // post-import background passes over the same library parts, and persisted
@@ -50,7 +51,7 @@ export interface MaintenanceContext {
   readonly emitDuplicatesChanged: (status: FingerprintIndexStatus) => void;
   /** Every library change (imports, trash, restore, edits) — the perceptual
    * review is derived, so any row movement makes its cached answer stale. */
-  readonly onLibraryChanged: (listener: () => void) => () => void;
+  readonly libraryEvents: Pick<ReturnType<typeof createApplicationEventBus>, 'onLibraryChanged' | 'notifyLibraryChanged'>;
   readonly captureFrame?: typeof captureVideoPosterFrame | undefined;
   readonly createHistogram?: typeof createHistogramRuntime | undefined;
   readonly createDuplicates?: typeof createDuplicateIndexRuntime | undefined;
@@ -93,7 +94,7 @@ export function buildMaintenanceServices(ctx: MaintenanceContext): MaintenanceSe
   // …and its perceptual fingerprint (#650): the derivative key stays, the
   // pixels did not, so the row is dropped and the pass re-indexes it.
   const duplicates = (ctx.createDuplicates ?? createDuplicateIndexRuntime)({ parts, changed: ctx.emitDuplicatesChanged });
-  const unfollowLibrary = ctx.onLibraryChanged(() => duplicates.service.notifyLibraryChanged());
+  const unfollowLibrary = ctx.libraryEvents.onLibraryChanged(() => duplicates.service.notifyLibraryChanged());
   duplicates.service.schedule();
   const invalidateThumb = (id: string): void => {
     ctx.invalidateThumb(id);
@@ -105,6 +106,7 @@ export function buildMaintenanceServices(ctx: MaintenanceContext): MaintenanceSe
     repo,
     revisions: new EditRevisionRepository(parts.db),
     bakeDebt: new EditBakeDebtRepository(parts.db),
+    metadataChanged: ctx.libraryEvents.notifyLibraryChanged,
     changed: (ids, membership) => {
       for (const id of ids) {
         invalidateThumb(id);

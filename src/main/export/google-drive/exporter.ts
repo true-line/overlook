@@ -4,6 +4,8 @@ import { rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type { Readable } from 'node:stream';
 
+import type { DriveExportStatus } from '../../../shared/ipc/export-channels.js';
+import type { ActivityDraft } from '../../activity/activity-publication.js';
 import type { SafeStorageLike } from '../../crypto/keystore.js';
 import { embeddedFieldsOf } from '../../disclosure/disclosure-service.js';
 import type { ExportRunResult } from '../../ipc.js';
@@ -23,8 +25,8 @@ import {
 import { boundedBytes } from '../portable/identity-file.js';
 import type { DriveDestination, DriveExportAuthority } from './authority.js';
 import { DriveExportError } from './client.js';
-import { DriveUploadJournal } from './journal.js';
-import { DriveExportSpool, type DriveStagedPlan } from './spool.js';
+import { DriveJournalUnreadableError, DriveUploadJournal } from './journal.js';
+import { DriveExportSpool, DriveSpoolUnreadableError, type DriveStagedPlan } from './spool.js';
 
 export interface DriveRunGrant {
   readonly destination: DriveDestination;
@@ -37,6 +39,7 @@ export interface DriveExportOptions {
   readonly library: string;
   readonly storage: SafeStorageLike;
   readonly allowed: () => boolean;
+  readonly recordVerified: (event: ActivityDraft) => void;
 }
 
 interface DriveExportInput {
@@ -61,6 +64,20 @@ function summary(photoIds: readonly string[], exported: number, error?: string, 
     failures: error === undefined ? [] : [{ photoId: '', fileName: 'Google Drive', reason: error }],
     drivePending: pending,
   };
+}
+
+function completedSummary(plan: DriveStagedPlan): ExportRunResult {
+  return {
+    ...summary(plan.photoIds, plan.photoIds.length),
+    driveReceipt: plan.receipt,
+    previewTranscodes: plan.previewTranscodes,
+    bakedEdits: plan.bakedEdits,
+    editSidecars: plan.editSidecars,
+  };
+}
+
+function unreadable(error: unknown): error is DriveSpoolUnreadableError | DriveJournalUnreadableError {
+  return error instanceof DriveSpoolUnreadableError || error instanceof DriveJournalUnreadableError;
 }
 
 function hashIntent(input: DriveExportInput): string {
@@ -105,7 +122,6 @@ export class DriveExporter {
   private picker: AbortController | undefined;
   private picking: Promise<DriveDestination | null> | undefined;
   private closed = false;
-  private completedReceipt: string | undefined;
   private readonly spool: DriveExportSpool;
   private readonly journal: DriveUploadJournal;
 
@@ -136,21 +152,87 @@ export class DriveExporter {
   }
 
   async acknowledge(receipt: string): Promise<void> {
-    this.admit();
-    if (this.completedReceipt !== receipt) return;
-    await this.discard();
+    await this.withLocalSpool(async () => {
+      const preserved = await this.retained();
+      this.admit();
+      if (preserved?.completed === true && preserved.receipt === receipt) await this.spool.discard();
+    });
   }
 
   async discard(): Promise<void> {
+    await this.withLocalSpool(async () => {
+      try {
+        await this.retained();
+      } catch (error) {
+        if (!unreadable(error)) throw error;
+      }
+      this.admit();
+      await this.spool.discard();
+    });
+  }
+
+  async status(): Promise<DriveExportStatus> {
+    return this.withLocalSpool(async () => {
+      try {
+        const preserved = await this.retained();
+        this.admit();
+        if (preserved?.completed === true) return { phase: 'completed', receipt: preserved.receipt, exported: preserved.photoIds.length };
+        return { phase: preserved === null ? 'idle' : 'pending' };
+      } catch (error) {
+        if (unreadable(error)) {
+          this.admit();
+          return { phase: 'unreadable' };
+        }
+        throw error;
+      }
+    });
+  }
+
+  private async withLocalSpool<T>(operation: () => Promise<T>): Promise<T> {
     this.admit();
     if (this.active !== undefined) throw new Error('Cancel the active Google Drive export first.');
     this.active = new AbortController();
     try {
-      await this.spool.discard();
-      this.completedReceipt = undefined;
+      return await operation();
     } finally {
       this.active = undefined;
     }
+  }
+
+  private async retained(): Promise<DriveStagedPlan | null> {
+    const plan = await this.spool.recover();
+    if (plan === null || plan.completed) return plan;
+    const recordPhoto = this.verifiedPhotoRecorder(plan);
+    for (const [index, entry] of plan.members.entries()) {
+      if (!(await this.journal.completed(plan, entry.operation))) return plan;
+      if (entry.photoId === null) for (const id of plan.photoIds) recordPhoto(id);
+      else if (entry.photoId !== plan.members[index - 1]?.photoId) recordPhoto(entry.photoId);
+    }
+    this.admit();
+    await this.spool.markCompleted(plan);
+    return { ...plan, completed: true };
+  }
+
+  private verifiedPhotoRecorder(plan: DriveStagedPlan): (id: string) => void {
+    const identities = new Map(plan.photoIds.map((id, index) => [id, plan.photoActivityIds[index]]));
+    return (id) => {
+      const eventId = identities.get(id);
+      if (eventId === undefined) throw new Error('Drive export photo identity changed.');
+      this.admit();
+      this.options.recordVerified({
+        eventType: 'photo.exported',
+        entityIds: [id],
+        identity: { eventId, operationId: plan.operationId, rootCorrelationId: plan.operationId, occurredAt: plan.startedAt },
+        outcome: 'succeeded',
+        payload: {
+          scope: 'drive',
+          exported: 1,
+          disclosureClass: 'shared',
+          disclosureWidened: plan.disclosure.widen.join(','),
+          disclosureNarrowed: plan.disclosure.narrow.join(','),
+        },
+      });
+    };
   }
 
   close(): void {
@@ -179,7 +261,7 @@ export class DriveExporter {
     try {
       input.disclosure.assertCurrent?.();
       const intentHash = hashIntent(input);
-      const prior = await this.spool.recover();
+      const prior = await this.retained();
       pending = prior !== null;
       if (
         prior !== null &&
@@ -192,6 +274,7 @@ export class DriveExporter {
           true,
         );
       }
+      if (prior?.completed === true) return completedSummary(prior);
       reusePackage = prior !== null && input.portable !== undefined;
       if (reusePackage && input.portable?.resumeExisting !== true) {
         return {
@@ -218,6 +301,7 @@ export class DriveExporter {
       }
       return await this.deliver(plan, input, signal);
     } catch (error) {
+      if (unreadable(error)) return summary(input.photoIds, 0, error.message, true);
       if (signal.aborted)
         return {
           ...summary(input.photoIds, 0, pending ? 'Retry to check the status of the interrupted upload.' : undefined, pending, true),
@@ -253,6 +337,7 @@ export class DriveExporter {
         folder: destination.folder.id,
         intentHash,
         photoIds: [...input.photoIds],
+        disclosure: input.disclosure.operation,
         previewTranscodes: engineSummary.previewTranscodes,
         bakedEdits: engineSummary.bakedEdits,
         editSidecars: engineSummary.editSidecars,
@@ -358,6 +443,7 @@ export class DriveExporter {
       input.disclosure.assertCurrent?.();
     };
     const scope = { library: plan.library, account: plan.account, admit };
+    const recordPhoto = this.verifiedPhotoRecorder(plan);
     for (const [index, entry] of plan.members.entries()) {
       try {
         const payload = await this.spool.open(plan, entry);
@@ -373,7 +459,10 @@ export class DriveExporter {
           await payload.close();
         }
       } catch (error) {
-        const reason = error instanceof DriveExportError ? error.message : 'Retry to check the status of the interrupted Drive export.';
+        const reason =
+          error instanceof DriveExportError || unreadable(error)
+            ? error.message
+            : 'Retry to check the status of the interrupted Drive export.';
         const result = summary(plan.photoIds, completed.size, reason, true, signal.aborted);
         return {
           ...result,
@@ -383,24 +472,22 @@ export class DriveExporter {
       }
       bytes += entry.bytes;
       input.deps.events.progress(bytes, plan.bytes);
-      if (entry.photoId === null) for (const id of plan.photoIds) completed.add(id);
-      else if (entry.photoId !== plan.members[index + 1]?.photoId) completed.add(entry.photoId);
+      if (entry.photoId === null) {
+        for (const id of plan.photoIds) {
+          recordPhoto(id);
+          completed.add(id);
+        }
+      } else {
+        // The engine stages the photo before any companions. The original's
+        // verified crossing is reportable even when a companion later fails.
+        if (entry.photoId !== plan.members[index - 1]?.photoId) recordPhoto(entry.photoId);
+        if (entry.photoId !== plan.members[index + 1]?.photoId) completed.add(entry.photoId);
+      }
     }
-    admit();
-    this.completedReceipt = plan.receipt;
-    return {
-      driveReceipt: plan.receipt,
-      driveActivity: {
-        eventId: plan.activityId,
-        operationId: plan.operationId,
-        rootCorrelationId: plan.operationId,
-        occurredAt: plan.startedAt,
-      },
-      ...summary(plan.photoIds, completed.size),
-      previewTranscodes: plan.previewTranscodes,
-      bakedEdits: plan.bakedEdits,
-      editSidecars: plan.editSidecars,
-    };
+    this.admit();
+    await this.spool.markCompleted(plan);
+    this.admit();
+    return completedSummary(plan);
   }
 }
 

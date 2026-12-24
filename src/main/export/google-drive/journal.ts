@@ -32,6 +32,14 @@ export interface DriveUploadScope {
   readonly admit: () => void;
 }
 
+export class DriveJournalUnreadableError extends Error {
+  override readonly name = 'DriveJournalUnreadableError';
+
+  constructor() {
+    super('The pending Drive upload record could not be opened. Discard the local export to start again.');
+  }
+}
+
 /** The IO runtime serializes calls for one operation. A receipt is written
  * before the first resumable create, and survives ambiguous network failures. */
 export class DriveUploadJournal {
@@ -67,19 +75,22 @@ export class DriveUploadJournal {
     if (receipt.completed) return receipt.checkpoint.id;
     let final = receipt;
     await client.upload(
-      file,
+      { ...file, admit: scope.admit },
       receipt.checkpoint,
-      async (checkpoint) => {
-        final = { ...final, checkpoint };
+      async (checkpoint, verified) => {
+        final = { ...final, checkpoint, completed: verified };
         await this.save(final);
         progress(checkpoint.acknowledged);
-        scope.admit();
       },
       signal,
     );
-    await this.save({ ...final, completed: true });
-    scope.admit();
+    if (!final.completed) throw new Error('Drive upload verification was not recorded.');
     return final.checkpoint.id;
+  }
+
+  async completed(scope: Pick<DriveUploadScope, 'library' | 'account'>, operation: string): Promise<boolean> {
+    const receipt = await this.load(operation);
+    return receipt?.completed === true && receipt.library === scope.library && receipt.account === scope.account;
   }
 
   async discard(operation: string): Promise<void> {
@@ -106,8 +117,8 @@ export class DriveUploadJournal {
       return receiptSchema.parse(raw);
     } catch (error) {
       if ((error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT') return null;
-      // eslint-disable-next-line preserve-caught-error -- the sealed receipt contains account and session details
-      throw new Error('The pending Drive upload record could not be opened.');
+      // Keep the details of the sealed receipt out of the error.
+      throw new DriveJournalUnreadableError();
     }
   }
 

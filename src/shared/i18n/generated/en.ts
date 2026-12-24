@@ -366,6 +366,8 @@ export const en = {
   "export.drive.resumePackage": "Resume encrypted package",
   "export.drive.retainedCredential": "The existing encrypted package keeps its original password or key file.",
   "export.drive.retry": "Retry Drive export",
+  "export.drive.unreadable": "Overlook could not open the local retry data. Discard the pending export to start again.",
+  "export.drive.viewReceipt": "View completed Drive export",
   "export.edits.acknowledge": "Export without {count, plural, one {this edit} other {these # edits}}",
   "export.edits.bake": "Bake",
   "export.edits.bakeHint": "Render the saved rotation, flip, and crop into a new JPEG. Embedded metadata is not carried over.",

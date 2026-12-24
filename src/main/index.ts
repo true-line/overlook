@@ -260,7 +260,7 @@ function ensureMaintenanceServices(): MaintenanceServices {
     scheduleAutoBackup,
     embeddingEligible: notifyEmbeddingEligibilityChanged,
     emitDuplicatesChanged: (status) => broadcast((win) => win.webContents.send(events.duplicatesChanged.name, status)),
-    onLibraryChanged: applicationEvents.onLibraryChanged,
+    libraryEvents: applicationEvents,
   });
   return maintenance;
 }

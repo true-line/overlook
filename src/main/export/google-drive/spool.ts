@@ -12,6 +12,7 @@ import type { SafeStorageLike } from '../../crypto/keystore.js';
 import { syncDirectoryEntry, syncFileData } from '../../filesystem/durability.js';
 import { makeDirectoryPrivate } from '../../filesystem/exclusive-directory.js';
 import type { DriveUploadFile } from './client.js';
+import { disclosureOperationSchema } from '../../../shared/disclosure/policy.js';
 
 const MAX_MEMBERS = 4096;
 const MAX_PAYLOAD_BYTES = 32 * 1024 ** 3;
@@ -26,26 +27,38 @@ const member = z.object({
   sha256: sha,
   key: sha,
 });
-const plan = z.object({
-  version: z.literal(1),
-  receipt: z.uuid(),
-  activityId: z.string(),
-  operationId: z.string(),
-  startedAt: z.iso.datetime(),
-  library: z.string().min(1).max(256),
-  account: z.string().min(1).max(256),
-  folder: z.string().min(1).max(256),
-  intentHash: sha,
-  photoIds: z.array(z.string().min(1).max(256)).max(MAX_MEMBERS),
-  bytes: z.number().int().nonnegative().max(MAX_PAYLOAD_BYTES),
-  members: z.array(member).min(1).max(MAX_MEMBERS),
-  previewTranscodes: z.number().int().nonnegative(),
-  bakedEdits: z.number().int().nonnegative(),
-  editSidecars: z.number().int().nonnegative(),
-});
+const plan = z
+  .object({
+    version: z.literal(1),
+    receipt: z.uuid(),
+    operationId: z.string(),
+    startedAt: z.iso.datetime(),
+    library: z.string().min(1).max(256),
+    account: z.string().min(1).max(256),
+    folder: z.string().min(1).max(256),
+    intentHash: sha,
+    photoIds: z.array(z.string().min(1).max(256)).max(MAX_MEMBERS),
+    photoActivityIds: z.array(z.string()).max(MAX_MEMBERS),
+    disclosure: disclosureOperationSchema,
+    completed: z.boolean(),
+    bytes: z.number().int().nonnegative().max(MAX_PAYLOAD_BYTES),
+    members: z.array(member).min(1).max(MAX_MEMBERS),
+    previewTranscodes: z.number().int().nonnegative(),
+    bakedEdits: z.number().int().nonnegative(),
+    editSidecars: z.number().int().nonnegative(),
+  })
+  .refine((record) => record.photoActivityIds.length === record.photoIds.length);
 
 type StagedMember = z.infer<typeof member>;
 export type DriveStagedPlan = z.infer<typeof plan>;
+
+export class DriveSpoolUnreadableError extends Error {
+  override readonly name = 'DriveSpoolUnreadableError';
+
+  constructor() {
+    super('The pending Drive export could not be opened. Discard the local export to start again.');
+  }
+}
 
 /** A profile-owned, one-batch spool per library. The committed manifest is
  * the only resume authority. Crash remnants without it contain ciphertext. */
@@ -107,10 +120,10 @@ export class DriveExportSpool {
 
   async recover(): Promise<DriveStagedPlan | null> {
     if (!(await this.checkDirectory())) return null;
-    if (!this.storage.isEncryptionAvailable()) throw new Error('OS keychain encryption is required for Drive export.');
     try {
       const info = await lstat(this.recordPath);
       if (!info.isFile() || info.size > MAX_RECORD) throw new Error('Invalid Drive export manifest');
+      if (!this.storage.isEncryptionAvailable()) throw new DriveSpoolUnreadableError();
       const raw: unknown = JSON.parse(this.storage.decryptString(await readFile(this.recordPath)));
       const pending = plan.parse(raw);
       if (pending.library !== this.library) throw new Error('Drive export library changed');
@@ -120,8 +133,8 @@ export class DriveExportSpool {
         await this.discard();
         return null;
       }
-      // eslint-disable-next-line preserve-caught-error -- the manifest contains private output and account details
-      throw new Error('The pending Drive export could not be opened.');
+      // Keep the details of the sealed manifest out of the error.
+      throw new DriveSpoolUnreadableError();
     }
   }
 
@@ -188,28 +201,45 @@ export class DriveExportSpool {
   }
 
   async commit(
-    metadata: Omit<DriveStagedPlan, 'version' | 'receipt' | 'activityId' | 'operationId' | 'startedAt' | 'library' | 'bytes' | 'members'>,
+    metadata: Omit<
+      DriveStagedPlan,
+      'version' | 'receipt' | 'photoActivityIds' | 'operationId' | 'startedAt' | 'completed' | 'library' | 'bytes' | 'members'
+    >,
   ): Promise<DriveStagedPlan> {
     if (!(await this.checkDirectory())) throw new Error('Drive export staging unavailable.');
     const pending = plan.parse({
       version: 1,
       receipt: randomUUID(),
-      activityId: ulid(),
+      photoActivityIds: metadata.photoIds.map(() => ulid()),
       operationId: ulid(),
       startedAt: new Date().toISOString(),
+      completed: false,
       library: this.library,
       ...metadata,
       members: this.#members,
       bytes: this.#used,
     });
-    const encrypted = this.storage.encryptString(JSON.stringify(pending));
-    if (encrypted.byteLength > MAX_RECORD) throw new Error('Choose a smaller selection for Google Drive export.');
-    const temp = path.join(this.directory, 'manifest.tmp');
-    await writeFile(temp, encrypted, { flag: 'wx', mode: 0o600 });
-    await syncFileData(temp);
-    await rename(temp, this.recordPath);
-    await syncDirectoryEntry(this.directory);
+    await this.save(pending);
     return pending;
+  }
+
+  async markCompleted(pending: DriveStagedPlan): Promise<void> {
+    if (!(await this.checkDirectory())) throw new Error('Drive export staging unavailable.');
+    await this.save({ ...pending, completed: true });
+  }
+
+  private async save(record: DriveStagedPlan): Promise<void> {
+    const encrypted = this.storage.encryptString(JSON.stringify(record));
+    if (encrypted.byteLength > MAX_RECORD) throw new Error('Choose a smaller selection for Google Drive export.');
+    const temp = path.join(this.directory, `manifest.${randomUUID()}.tmp`);
+    try {
+      await writeFile(temp, encrypted, { flag: 'wx', mode: 0o600 });
+      await syncFileData(temp);
+      await rename(temp, this.recordPath);
+      await syncDirectoryEntry(this.directory);
+    } finally {
+      await rm(temp, { force: true });
+    }
   }
 
   async discard(): Promise<void> {

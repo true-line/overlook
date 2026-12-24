@@ -261,6 +261,7 @@ export function createExportRuntime(options: ExportRuntimeOptions): DrainableExp
           cancelDrivePicker: () => driveExporter.cancelPicker(),
           discardDrive: () => driveExporter.discard(),
           acknowledgeDrive: (receipt: string) => driveExporter.acknowledge(receipt),
+          driveStatus: () => driveExporter.status(),
         }),
     pickDestination: options.pickDestination,
   };

@@ -49,6 +49,7 @@ function installStub(): void {
     cancelDrivePicker: () => Promise.resolve({}),
     acknowledgeDrive: () => Promise.resolve({}),
     discardDrive: () => Promise.resolve({}),
+    driveStatus: () => Promise.resolve({ phase: 'idle' }),
     preflight: () => Promise.resolve({ edited: 0, losses: [] }),
     run: () =>
       Promise.resolve({ exported: 0, failed: 0, cancelled: 0, previewTranscodes: 0, bakedEdits: 0, editSidecars: 0, failures: [] }),

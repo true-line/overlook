@@ -306,6 +306,7 @@ export interface OverlookApi {
       request: Req<typeof channels.exportAcknowledgeDrive>,
     ) => Promise<Res<typeof channels.exportAcknowledgeDrive>>;
     readonly discardDrive: (request: Req<typeof channels.exportDiscardDrive>) => Promise<Res<typeof channels.exportDiscardDrive>>;
+    readonly driveStatus: (request: Req<typeof channels.exportDriveStatus>) => Promise<Res<typeof channels.exportDriveStatus>>;
     readonly revokeDestination: (
       request: Req<typeof channels.exportRevokeDestination>,
     ) => Promise<Res<typeof channels.exportRevokeDestination>>;

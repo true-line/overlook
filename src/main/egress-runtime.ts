@@ -71,6 +71,14 @@ export class EgressRuntime {
         this.options.harnessEnv,
         this.options.library().id,
         () => this.options.unlocked() && this.options.parts() === parts,
+        (event) => {
+          const activity = this.options.activity();
+          if (activity === undefined) throw new Error('Drive export Activity is unavailable.');
+          activity.recordMutation(
+            () => undefined,
+            () => event,
+          );
+        },
       ),
     });
     return this.exportFacade;

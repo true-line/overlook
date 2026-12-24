@@ -29,16 +29,21 @@ function guardDriveDisclosure(
   const assertBinding = authority.bindCurrentDisclosure(request);
   const invalidated = new AbortController();
   const assertCurrent = () => {
-    context();
     invalidated.signal.throwIfAborted();
-    disclosure.assertCurrent?.();
+    try {
+      context();
+      disclosure.assertCurrent?.();
+      assertBinding();
+    } catch (error) {
+      invalidated.abort(error);
+      throw error;
+    }
   };
   const release = lifecycle.onLibraryChanged(() => {
     try {
       assertCurrent();
-      assertBinding();
-    } catch (error) {
-      invalidated.abort(error);
+    } catch {
+      // The upload signal carries the denial to the in-flight request.
     }
   });
   return { signal: AbortSignal.any([signal, invalidated.signal]), disclosure: { ...disclosure, assertCurrent }, release };
@@ -169,15 +174,13 @@ export function registerExportHandlersWith(
           drivePending: _drivePending,
           driveResumePackage: _driveResumePackage,
           driveReceipt,
-          driveActivity,
           ...summary
         } = result;
         if (driveReceipt !== undefined) driveReceipts.set(event.sender.id, driveReceipt);
-        if (result.drivePending !== true)
+        if (grant.drive === undefined)
           getActivity?.().record({
             eventType: 'photo.exported',
             entityIds: authorized.photoIds ?? photoIds,
-            ...(driveActivity === undefined ? {} : { identity: driveActivity }),
             outcome: result.failed > 0 || result.cancelled > 0 ? 'partial' : 'succeeded',
             payload: {
               format: format ?? 'original',
@@ -216,13 +219,7 @@ export function registerExportHandlersWith(
               { mode, quality },
               authorized.disclosure,
             );
-      const {
-        failures: _failures,
-        drivePending: _drivePending,
-        driveReceipt: _driveReceipt,
-        driveActivity: _driveActivity,
-        ...summary
-      } = result;
+      const { failures: _failures, drivePending: _drivePending, driveReceipt: _driveReceipt, ...summary } = result;
       getActivity?.().record({
         eventType: 'photo.exported',
         entityIds: [],
@@ -335,6 +332,13 @@ export function registerExportHandlersWith(
         driveReceipts.delete(event.sender.id);
       }
       return {};
+    })(request),
+  );
+  registrar.handle(channels.exportDriveStatus.name, (event, request: unknown) =>
+    wrapHandler(channels.exportDriveStatus, async () => {
+      const status = await getFacade().driveStatus?.();
+      if (status?.phase === 'completed') driveReceipts.set(event.sender.id, status.receipt);
+      return status ?? { phase: 'idle' as const };
     })(request),
   );
   registrar.handle(channels.exportDiscardDrive.name, (_event, request: unknown) =>

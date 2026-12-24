@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type ReactElement } from 'react';
 import { defineMessages, useIntl } from 'react-intl';
 
-import type { ExportDestinationIntent, ExportPayloadMode } from '../../../shared/ipc/export-channels.js';
+import type { DriveExportStatus, ExportDestinationIntent, ExportPayloadMode } from '../../../shared/ipc/export-channels.js';
 import type { DisclosurePreviewRequest } from '../../../shared/ipc/disclosure-channels.js';
 import { Button } from '../components/Button';
 import { Dialog } from '../components/Dialog';
@@ -66,6 +66,11 @@ const messages = defineMessages({
     defaultMessage: 'Retry with the same selection, options, account, and folder to continue this export.',
   },
   driveRetry: { id: 'export.drive.retry', defaultMessage: 'Retry Drive export' },
+  driveViewReceipt: { id: 'export.drive.viewReceipt', defaultMessage: 'View completed Drive export' },
+  driveUnreadable: {
+    id: 'export.drive.unreadable',
+    defaultMessage: 'Overlook could not open the local retry data. Discard the pending export to start again.',
+  },
   driveResumePackage: { id: 'export.drive.resumePackage', defaultMessage: 'Resume encrypted package' },
   driveRetainedCredential: {
     id: 'export.drive.retainedCredential',
@@ -174,6 +179,7 @@ export function ExportDialog({ open, photoIds, allPhotos = false, onClose }: Exp
       ? intl.formatMessage(messages.portableProgress)
       : 'Decrypting and writing files';
   const [drivePending, setDrivePending] = useState(false);
+  const [driveStatus, setDriveStatus] = useState<DriveExportStatus | null>(null);
   const [retainedPackage, setRetainedPackage] = useState(false);
   const resumeDrivePackage = drive && encrypted && retainedPackage;
   const [driveReceipt, setDriveReceipt] = useState<string | null>(null);
@@ -211,6 +217,25 @@ export function ExportDialog({ open, photoIds, allPhotos = false, onClose }: Exp
   const disclosurePreview = useDisclosurePreview(open && phase === 'options' ? previewRequest : null);
   const sourceSidecarInvalid = disclosurePreview?.sourceSidecars?.some((sidecar) => requiresSourceOmission(sidecar.status)) ?? false;
   const disclosureBlocked = disclosurePreview === null || disclosurePreview.blocked.length > 0 || sourceSidecarInvalid;
+
+  useEffect(() => {
+    if (!open || !drive || phase !== 'options') return;
+    let current = true;
+    void window.overlook.export.driveStatus({}).then(
+      (status) => {
+        if (current) setDriveStatus(status);
+      },
+      () => {
+        if (current) {
+          setDriveStatus({ phase: 'idle' });
+          setRunError(true);
+        }
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [drive, open, phase]);
 
   useEffect(() => {
     if (phase !== 'running') {
@@ -322,6 +347,20 @@ export function ExportDialog({ open, photoIds, allPhotos = false, onClose }: Exp
     discardDestination();
     if (driveReceipt !== null) void window.overlook.export.acknowledgeDrive({ receipt: driveReceipt }).catch(() => undefined);
     onClose();
+  };
+
+  const viewDriveReceipt = (status: Extract<DriveExportStatus, { phase: 'completed' }>): void => {
+    setDriveReceipt(status.receipt);
+    setExported(status.exported);
+    setDrivePending(false);
+    setFailed(0);
+    setCancelled(0);
+    setRunError(false);
+    setPreviewTranscodes(0);
+    setBakedEdits(0);
+    setEditSidecars(0);
+    setPhase('done');
+    announce(intl.formatMessage(messages.driveDone, { count: status.exported }));
   };
 
   const start = (): void => {
@@ -455,6 +494,7 @@ export function ExportDialog({ open, photoIds, allPhotos = false, onClose }: Exp
                 variant="secondary"
                 onClick={() => {
                   discardDestination();
+                  setDriveStatus(null);
                   setPhase('options');
                 }}
               >
@@ -487,6 +527,8 @@ export function ExportDialog({ open, photoIds, allPhotos = false, onClose }: Exp
                   clearPassword();
                   setDecrypt(true);
                   setDriveError(null);
+                  setDriveStatus(null);
+                  setConfirmDiscard(false);
                   if (next === 'google-drive' || drive) setWiden([]);
                 }
                 setDestinationKind(next);
@@ -606,9 +648,21 @@ export function ExportDialog({ open, photoIds, allPhotos = false, onClose }: Exp
             <>
               <div className="ovl-export__row" role="group" aria-labelledby={destinationLabelId}>
                 <span id={destinationLabelId}>{intl.formatMessage(messages.drive)}</span>
-                <Button variant="secondary" icon="folder" size="sm" disabled={pickingDrive} onClick={pickDriveFolder}>
-                  {destination?.path ?? intl.formatMessage(messages.chooseDrive)}
-                </Button>
+                {driveStatus?.phase === 'completed' ? (
+                  <Button variant="secondary" size="sm" onClick={() => viewDriveReceipt(driveStatus)}>
+                    {intl.formatMessage(messages.driveViewReceipt)}
+                  </Button>
+                ) : driveStatus?.phase === 'unreadable' ? null : (
+                  <Button
+                    variant="secondary"
+                    icon="folder"
+                    size="sm"
+                    disabled={pickingDrive || driveStatus === null}
+                    onClick={pickDriveFolder}
+                  >
+                    {destination?.path ?? intl.formatMessage(messages.chooseDrive)}
+                  </Button>
+                )}
               </div>
               {pickingDrive ? (
                 <p className="prose-note" role="status">
@@ -616,13 +670,20 @@ export function ExportDialog({ open, photoIds, allPhotos = false, onClose }: Exp
                 </p>
               ) : null}
               {destination?.driveAccount === undefined ? null : <p className="prose-note">{destination.driveAccount}</p>}
-              <p className="prose-note">{intl.formatMessage(messages.driveCollision)}</p>
+              {driveStatus?.phase === 'unreadable' ? (
+                <p className="prose-note" role="alert">
+                  {intl.formatMessage(messages.driveUnreadable)}
+                </p>
+              ) : driveStatus?.phase === 'completed' ? null : (
+                <p className="prose-note">{intl.formatMessage(messages.driveCollision)}</p>
+              )}
               {driveError === null ? null : (
                 <p className="prose-note" role="alert">
                   {driveError}
                 </p>
               )}
-              {drivePending ? (
+              {driveStatus?.phase !== 'completed' &&
+              (drivePending || driveStatus?.phase === 'pending' || driveStatus?.phase === 'unreadable') ? (
                 <div>
                   {confirmDiscard ? <p className="prose-note">{intl.formatMessage(messages.driveDiscardConfirm)}</p> : null}
                   <Button
@@ -638,7 +699,7 @@ export function ExportDialog({ open, photoIds, allPhotos = false, onClose }: Exp
                           setConfirmDiscard(false);
                           setDrivePending(false);
                           setRetainedPackage(false);
-                          setRetainedPackage(false);
+                          setDriveStatus({ phase: 'idle' });
                         })
                         .catch(() => setRunError(true));
                     }}

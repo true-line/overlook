@@ -153,6 +153,100 @@ test('retries the durable Drive ID after a lost final response and expired sessi
   await restarted.discard(operation);
 });
 
+test('resumes a live Drive session at the server-acknowledged offset without creating a new file', async () => {
+  const received = 2 * 1024 ** 2;
+  const input = Buffer.alloc(received + media.length, 19);
+  input.set(media, received);
+  const large: DriveUploadFile = {
+    ...file,
+    bytes: input.length,
+    sha256: createHash('sha256').update(input).digest('hex'),
+    read: (offset, length) => {
+      assert.equal(offset, received);
+      return Promise.resolve(Uint8Array.from(input.subarray(offset, offset + length)));
+    },
+  };
+  const methods: string[] = [];
+  const client = new DriveExportClient({
+    accessToken: () => Promise.resolve('synthetic'),
+    fetch: (request, init) => {
+      const url = new URL(request instanceof Request ? request.url : request);
+      const method = init?.method ?? 'GET';
+      methods.push(method);
+      if (method === 'GET') {
+        assert.equal(url.pathname, `/drive/v3/files/${generatedId}`);
+        return Promise.resolve(
+          Response.json({
+            id: generatedId,
+            size: String(large.bytes),
+            mimeType: large.mimeType,
+            sha256Checksum: large.sha256,
+            parents: [large.parent],
+            appProperties: { overlookExport: large.operation },
+            trashed: false,
+          }),
+        );
+      }
+      assert.equal(method, 'PUT');
+      assert.equal(url.href, SESSION_URL);
+      const range = new Headers(init?.headers).get('content-range');
+      if (methods.length === 1) {
+        assert.equal(range, `bytes */${String(large.bytes)}`);
+        return Promise.resolve(new Response(null, { status: 308, headers: { range: `bytes=0-${String(received - 1)}` } }));
+      }
+      assert.equal(range, `bytes ${String(received)}-${String(large.bytes - 1)}/${String(large.bytes)}`);
+      assert.deepEqual(init?.body, Uint8Array.from(media));
+      return Promise.resolve(new Response(null));
+    },
+  });
+  const checkpointLog: { offset: number; verified: boolean }[] = [];
+  await client.upload(
+    large,
+    { id: generatedId, session: SESSION_URL, acknowledged: 0 },
+    (checkpoint, verified) => {
+      checkpointLog.push({ offset: checkpoint.acknowledged, verified });
+      return Promise.resolve();
+    },
+    signal,
+  );
+  assert.deepEqual(methods, ['PUT', 'PUT', 'GET']);
+  assert.deepEqual(checkpointLog, [
+    { offset: received, verified: false },
+    { offset: large.bytes, verified: true },
+  ]);
+});
+
+test('rechecks disclosure after token acquisition before sending pending payload bytes', async () => {
+  const requests: string[] = [];
+  let allowed = true;
+  const client = new DriveExportClient({
+    accessToken: async () => {
+      await Promise.resolve();
+      if (requests.length > 0) allowed = false;
+      return 'synthetic';
+    },
+    fetch: (_request, init) => {
+      requests.push(init?.method ?? 'GET');
+      return Promise.resolve(new Response(null, { headers: { location: SESSION_URL } }));
+    },
+  });
+  await assert.rejects(
+    client.upload(
+      {
+        ...file,
+        admit: () => {
+          if (!allowed) throw new Error('Disclosure changed.');
+        },
+      },
+      { id: generatedId, session: null, acknowledged: 0 },
+      () => Promise.resolve(),
+      signal,
+    ),
+    /Disclosure changed/u,
+  );
+  assert.deepEqual(requests, ['POST']);
+});
+
 test('uses shared drive requests without applying personal quota or mutating permissions', async () => {
   const paths: string[] = [];
   const client = new DriveExportClient({

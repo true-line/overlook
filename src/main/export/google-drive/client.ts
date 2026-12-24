@@ -58,6 +58,7 @@ export interface DriveUploadFile {
   readonly sha256: string;
   readonly parent: string;
   readonly operation: string;
+  readonly admit?: () => void;
   readonly read: (offset: number, length: number, signal: AbortSignal) => Promise<Uint8Array<ArrayBuffer>>;
 }
 
@@ -166,7 +167,7 @@ export class DriveExportClient {
     },
   ) {}
 
-  private async request(url: URL, init: RequestInit, signal: AbortSignal): Promise<Response> {
+  private async request(url: URL, init: RequestInit, signal: AbortSignal, admit?: () => void): Promise<Response> {
     signal.throwIfAborted();
     const requestSignal = AbortSignal.any([signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]);
     for (const refresh of [false, true]) {
@@ -181,6 +182,8 @@ export class DriveExportClient {
       const headers = new Headers(init.headers);
       headers.set('authorization', `Bearer ${token}`);
       signal.throwIfAborted();
+      if (requestSignal.aborted) throw new DriveExportError('offline');
+      admit?.();
       let response: Response;
       try {
         response = await this.options.fetch(url, { ...init, headers, redirect: 'manual', signal: requestSignal });
@@ -300,7 +303,7 @@ export class DriveExportClient {
   async upload(
     file: DriveUploadFile,
     initial: DriveUploadCheckpoint,
-    save: (state: DriveUploadCheckpoint) => Promise<void>,
+    save: (state: DriveUploadCheckpoint, verified: boolean) => Promise<void>,
     signal: AbortSignal,
   ): Promise<void> {
     driveUploadCheckpoint.parse(initial);
@@ -310,9 +313,9 @@ export class DriveExportClient {
     if (!Number.isSafeInteger(file.bytes) || file.bytes < 0 || initial.acknowledged > file.bytes)
       throw new DriveExportError('verification');
     let state = initial;
-    const update = async (session: string | null, offset: number): Promise<void> => {
+    const update = async (session: string | null, offset: number, verified = false): Promise<void> => {
       state = { id: state.id, session, acknowledged: offset };
-      await save(state);
+      await save(state, verified);
     };
     if (state.session !== null) {
       const status = await this.request(
@@ -322,11 +325,12 @@ export class DriveExportClient {
           headers: { 'content-length': '0', 'content-range': `bytes */${String(file.bytes)}` },
         },
         signal,
+        file.admit,
       );
       if (status.ok) {
         await release(status);
         await this.verify(file, state.id, signal);
-        await update(null, file.bytes);
+        await update(null, file.bytes, true);
         return;
       }
       if (status.status !== 308 && status.status !== 404 && status.status !== 410) return failure(status);
@@ -356,11 +360,12 @@ export class DriveExportClient {
           }),
         },
         signal,
+        file.admit,
       );
       if (start.status === 409) {
         await release(start);
         await this.verify(file, state.id, signal);
-        await update(null, file.bytes);
+        await update(null, file.bytes, true);
         return;
       }
       if (!start.ok) return failure(start);
@@ -380,12 +385,12 @@ export class DriveExportClient {
       const end = offset + length;
       const headers = new Headers({ 'content-length': String(length), 'content-type': file.mimeType });
       if (length > 0) headers.set('content-range', `bytes ${String(offset)}-${String(end - 1)}/${String(file.bytes)}`);
-      const chunk = await this.request(sessionUrl(session), { method: 'PUT', headers, body: content }, signal);
+      const chunk = await this.request(sessionUrl(session), { method: 'PUT', headers, body: content }, signal, file.admit);
       if (chunk.ok) {
         await release(chunk);
         if (end !== file.bytes) throw new DriveExportError('verification');
         await this.verify(file, state.id, signal);
-        await update(null, file.bytes);
+        await update(null, file.bytes, true);
         return;
       }
       if (chunk.status !== 308) return failure(chunk);
