@@ -58,7 +58,16 @@ test('portable probe confines both phases to a real temporary fixture profile an
     );
   }
   const archive = path.join(profile, 'app.asar');
-  writeFileSync(archive, '');
+  const archiveDirectory = path.join(nested, 'app.asar');
+  const previousNoAsar = process.noAsar;
+  process.noAsar = true;
+  try {
+    // Electron intercepts this filename. The probe gate checks filesystem shape.
+    writeFileSync(archive, '');
+    mkdirSync(archiveDirectory);
+  } finally {
+    process.noAsar = previousNoAsar;
+  }
   const windows = {
     ...options,
     platform: 'win32' as const,
@@ -72,8 +81,6 @@ test('portable probe confines both phases to a real temporary fixture profile an
   });
   assert.throws(() => readPortableCustodyProbe(unpackaged, options), /requires a native.*package/u);
   assert.throws(() => readPortableCustodyProbe({ ...unpackaged, getAppPath: () => nested }, windows), /requires a native.*package/u);
-  const archiveDirectory = path.join(nested, 'app.asar');
-  mkdirSync(archiveDirectory);
   assert.throws(
     () => readPortableCustodyProbe({ ...unpackaged, getAppPath: () => archiveDirectory }, windows),
     /requires a native.*package/u,
