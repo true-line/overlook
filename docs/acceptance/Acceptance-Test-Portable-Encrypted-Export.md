@@ -108,7 +108,11 @@ retry preserves the original hybrid package, persisted file ID, and key file.
 
 ## Hybrid writer release review
 
-Verify that the hybrid reader has shipped before making the writer available.
+Keep the writer PR in draft until a reader-only release is published. Record
+the published tag and verify that it contains the reader and excludes the
+writer before marking the writer PR ready. This keeps the version cut from
+bundling both stages into the same release.
+
 Record an independent security assessment of the pinned
 `age-encryption@0.4.0` and `@noble/post-quantum@0.8.1` versions and their
 Overlook integration before release, as required by ADR-0039. The record

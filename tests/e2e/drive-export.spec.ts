@@ -169,21 +169,26 @@ class SyntheticDrive {
   }
 }
 
-async function openDriveExport(page: Page): Promise<void> {
+async function openDriveExport(page: Page): Promise<string> {
   await page.locator('.ovl-tile__img').first().waitFor();
-  await page.locator('.ovl-grid__cell').first().getByRole('button', { name: 'Select' }).click();
+  const tile = page.locator('.ovl-grid__cell').first();
+  const photoId = await tile.locator('[data-quick-action-photo-id]').getAttribute('data-quick-action-photo-id');
+  if (photoId === null || photoId === '') throw new Error('The selected Drive export photo has no ID');
+  await tile.getByRole('button', { name: 'Select' }).click();
   await page.getByTestId('selection-pill').getByRole('button', { name: 'Export' }).click();
   await page.getByRole('radio', { name: 'Google Drive', exact: true }).click();
+  return photoId;
 }
 
-async function selectOne(page: Page, protection?: 'password' | 'key' | 'hybrid', inputPassword = password): Promise<void> {
-  await openDriveExport(page);
+async function selectOne(page: Page, protection?: 'password' | 'key' | 'hybrid', inputPassword = password): Promise<string> {
+  const photoId = await openDriveExport(page);
   await page.getByRole('radio', { name: 'Original only', exact: true }).click();
   if (protection !== undefined) {
     await page.getByRole('switch', { name: 'Decrypt originals' }).click();
     await fillProtectedExport(page, protection, inputPassword);
   }
   await page.getByRole('button', { name: 'Choose Drive folder…' }).click();
+  return photoId;
 }
 
 async function fillProtectedExport(page: Page, protection: 'password' | 'key' | 'hybrid', inputPassword: string): Promise<void> {
@@ -339,7 +344,11 @@ test('Drive retries an opt-in hybrid package with the same file ID, ciphertext a
   const env = { ...fixture.env, OVERLOOK_PORTABLE_KEY_OUTPUT: keyFile };
   try {
     const sender = await launchOverlook({ prefix: 'overlook-hybrid-drive-sender-', env });
-    await selectOne(sender.page, 'hybrid');
+    const photoId = await selectOne(sender.page, 'hybrid');
+    const expectedSourceHash = await sender.page.evaluate<string | undefined>(
+      `window.overlook.library.page({ source: 'all', limit: 10 }).then(({ photos }) => photos.find((photo) => photo.id === ${JSON.stringify(photoId)})?.contentHash)`,
+    );
+    expect(expectedSourceHash).toMatch(/^[a-f0-9]{64}$/u);
     await sender.page.getByRole('button', { name: 'Export 1 photo', exact: true }).click();
     await expect(sender.page.getByRole('button', { name: 'Retry Drive export' })).toBeVisible({ timeout: 40_000 });
     expect(drive.writes).toHaveLength(1);
@@ -351,7 +360,7 @@ test('Drive retries an opt-in hybrid package with the same file ID, ciphertext a
 
     const restarted = await launchOverlook({ userData: sender.userData, env });
     const page = restarted.page;
-    await selectOne(page, 'key');
+    expect(await selectOne(page, 'key')).toBe(photoId);
     await page.getByRole('button', { name: 'Export 1 photo', exact: true }).click();
     await page.getByText('View item failures', { exact: true }).click();
     await expect(page.getByText(/A different Google Drive export is pending/u)).toBeVisible();
@@ -388,13 +397,10 @@ test('Drive retries an opt-in hybrid package with the same file ID, ciphertext a
     const members = execFileSync('tar', ['-tf', 'recovered.tar'], { cwd: work, encoding: 'utf8' }).trim().split('\n');
     expect(members).toHaveLength(2);
     const member = members[0];
-    expect(member).toMatch(/^files\//u);
+    if (member === undefined || !member.startsWith('files/')) throw new Error('The recovered media member is missing');
     expect(members[1]).toBe('manifest.json');
-    const bytes = execFileSync('tar', ['-xOf', 'recovered.tar', '--', member ?? ''], { cwd: work });
-    const recoveredSource = await page.evaluate<boolean>(
-      `window.overlook.library.page({ source: 'all', limit: 10 }).then(({ photos }) => photos.some((photo) => photo.contentHash === '${sha256(bytes)}'))`,
-    );
-    expect(recoveredSource).toBe(true);
+    const bytes = execFileSync('tar', ['-xOf', 'recovered.tar', '--', member], { cwd: work });
+    expect(sha256(bytes)).toBe(expectedSourceHash);
     expect(fixture.failures).toEqual([]);
   } finally {
     await fixture.close();

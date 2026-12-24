@@ -327,7 +327,7 @@ test('opt-in hybrid writer recovers all three export modes with both reference c
     for (const [index, previous] of priorKeys.entries()) {
       expect(() =>
         referenceAge(minimum, work, PASSWORD, ['-d', '-i', previous, '-o', `${entry.mode}-wrong-${index}.tar`, encrypted]),
-      ).toThrow('Reference age recovery did not complete successfully');
+      ).toThrow('Reference age found no matching identity');
     }
     priorKeys.push(savedKey);
     if (entry.mode === 'baked') bakedPair = { key: savedKey, package: encrypted };
