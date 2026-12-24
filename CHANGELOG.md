@@ -1,5 +1,11 @@
 # photos
 
+## 0.83.0
+
+### Minor Changes
+
+- 6786b4e: Export selected photos and portable encrypted packages directly to a writable Google Drive folder.
+
 ## 0.82.2
 
 ### Patch Changes
