@@ -13,7 +13,11 @@ const SOURCE_XMP =
 const digest = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
 
 async function exportSelection(page: Page, mode: string, protection?: 'password' | 'key'): Promise<void> {
-  await page.getByTestId('lightbox').getByRole('button', { name: 'Export' }).click();
+  const lightbox = page.getByTestId('lightbox');
+  await lightbox.hover({ position: { x: 24, y: 120 } });
+  await lightbox.hover({ position: { x: 44, y: 140 } });
+  await expect(lightbox).toHaveAttribute('data-chrome', 'on');
+  await lightbox.getByRole('button', { name: 'Export' }).click();
   await page.getByRole('radio', { name: mode, exact: true }).click();
   if (protection !== undefined) {
     await page.getByRole('switch', { name: 'Decrypt originals' }).click();
@@ -280,7 +284,7 @@ test('frozen hybrid recipient recovery and Keyring upgrade, downgrade and re-upg
     await open.click();
     const dialog = first.page.getByRole('dialog', { name: 'Open encrypted export', exact: true });
     if (keyFilePassword === undefined) {
-      await dialog.getByLabel('Package password', { exact: true }).fill(hybrid.password);
+      await dialog.getByLabel('Package password', { exact: true }).and(dialog.locator('input')).fill(hybrid.password);
     } else {
       await dialog.getByRole('radio', { name: 'Key file', exact: true }).click();
       await dialog.getByLabel('Key file password', { exact: true }).fill(keyFilePassword);
