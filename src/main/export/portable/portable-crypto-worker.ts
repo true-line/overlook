@@ -1,5 +1,6 @@
 import { parentPort } from 'node:worker_threads';
 import { transformAge, type AgeOperation } from './age-profile.js';
+import { PortableCredentialError } from './credential-problem.js';
 
 const port = parentPort;
 if (port === null) throw new Error('Portable crypto must run in a worker');
@@ -13,6 +14,6 @@ port.on('message', (operation: AgeOperation) => {
   started = true;
   void transformAge(operation).then(
     (stream) => port.postMessage({ stream }, [stream]),
-    () => port.postMessage({ refused: true }),
+    (error: unknown) => port.postMessage(error instanceof PortableCredentialError ? { problem: error.problem } : { refused: true }),
   );
 });

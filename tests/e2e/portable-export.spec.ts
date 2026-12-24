@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import type { Page } from '@playwright/test';
+import type { ElectronApplication, Page } from '@playwright/test';
 
 import { test, expect } from './support/app.js';
 import { mkE2eTmpDir } from './support/tmp-dir.js';
@@ -13,7 +13,11 @@ const SOURCE_XMP =
 const digest = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
 
 async function exportSelection(page: Page, mode: string, protection?: 'password' | 'key'): Promise<void> {
-  await page.getByTestId('lightbox').getByRole('button', { name: 'Export' }).click();
+  const lightbox = page.getByTestId('lightbox');
+  await lightbox.hover({ position: { x: 24, y: 120 } });
+  await lightbox.hover({ position: { x: 44, y: 140 } });
+  await expect(lightbox).toHaveAttribute('data-chrome', 'on');
+  await lightbox.getByRole('button', { name: 'Export' }).click();
   await page.getByRole('radio', { name: mode, exact: true }).click();
   if (protection !== undefined) {
     await page.getByRole('switch', { name: 'Decrypt originals' }).click();
@@ -38,11 +42,11 @@ function newPackage(directory: string, before: ReadonlySet<string>): string {
   return path.join(directory, name);
 }
 
-function recoverWithReference(age: string, recipient: string, encrypted: string, filename: string, key?: string) {
+function recoverWithReference(age: string, recipient: string, encrypted: string, filename: string, key?: string, password = PASSWORD) {
   const output = path.join(recipient, filename + '.tar');
   const args = ['-d', '-o', output, ...(key === undefined ? [] : ['-i', key]), encrypted];
   execFileSync('python3', [path.join(import.meta.dirname, 'support/age-recovery.py'), age, ...args], {
-    input: PASSWORD + '\n',
+    input: password + '\n',
     cwd: recipient,
     env: { PATH: '/usr/bin:/bin', HOME: recipient, LC_ALL: 'C.UTF-8' },
     timeout: 40_000,
@@ -157,7 +161,9 @@ test('portable export recovers all three payload modes with standard age and ope
   await receivingPage.getByRole('button', { name: 'Import package key…' }).click();
   await receivingPage.getByLabel('Key file password', { exact: true }).fill('wrong-test-password');
   await receivingPage.getByRole('button', { name: 'Choose key and package…' }).click();
-  await expect(receivingPage.getByText('The package, credential, or destination could not be verified.')).toBeVisible();
+  await expect(
+    receivingPage.getByText('The package or credential could not be verified. Check the files and password and try again.'),
+  ).toBeVisible();
   await receivingPage.getByLabel('Key file password', { exact: true }).fill(PASSWORD);
   await receivingPage.getByRole('button', { name: 'Choose key and package…' }).click();
   await expect(receivingPage.getByText('The verified package key was added to Keyring.')).toBeVisible();
@@ -169,4 +175,206 @@ test('portable export recovers all three payload modes with standard age and ope
   const directories = readdirSync(extraction);
   expect(directories).toHaveLength(1);
   expect(digest(readFileSync(path.join(extraction, directories[0] ?? '', 'IMG_4028.jpg')))).toBe(digest(baked));
+});
+
+function frozenPortableFixture<T>(name: string): T {
+  return JSON.parse(readFileSync(path.join(import.meta.dirname, '../fixtures/portable-export', name), 'utf8')) as T;
+}
+
+interface KeyedFixture {
+  readonly password: string;
+  readonly member: string;
+  readonly contents: string;
+  readonly identityFile: string;
+}
+
+async function privacyPanel(page: Page) {
+  await page.getByRole('button', { name: 'Settings' }).click();
+  await page.getByRole('tab', { name: 'Privacy' }).click();
+  return page.locator('section.ovl-keyring').filter({ hasText: 'Encrypted photo exports' });
+}
+
+async function verifyToSettings(page: Page, password?: string) {
+  const dialog = page.getByRole('dialog', { name: 'Open encrypted export', exact: true });
+  if (password !== undefined) {
+    await dialog.getByRole('radio', { name: 'Key file', exact: true }).click();
+    await dialog.getByLabel('Key file password', { exact: true }).fill(password);
+  }
+  await dialog.getByRole('button', { name: 'Verify package' }).click();
+  await expect(dialog.getByText('The encrypted package and its contents verified successfully.')).toBeVisible();
+  await dialog.getByRole('button', { name: 'Close', exact: true }).last().click();
+}
+
+async function importToSettings(page: Page, password: string, expected = 'The verified package key was added to Keyring.') {
+  await page.getByRole('button', { name: 'Import package key…' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Import package key', exact: true });
+  await dialog.getByLabel('Key file password', { exact: true }).fill(password);
+  await dialog.getByRole('button', { name: 'Choose key and package…' }).click();
+  await expect(dialog.getByText(expected)).toBeVisible();
+  await dialog
+    .getByRole('button', { name: expected.startsWith('The verified') ? 'Close' : 'Cancel', exact: true })
+    .last()
+    .click();
+}
+
+async function confirmNativeForget(app: ElectronApplication): Promise<void> {
+  await app.evaluate(({ dialog }) => {
+    dialog.showMessageBox = (options: unknown) => {
+      if (
+        typeof options !== 'object' ||
+        options === null ||
+        !('message' in options) ||
+        options.message !== 'Forget this portable export key?'
+      ) {
+        return Promise.reject(new Error('Unexpected portable Keyring confirmation'));
+      }
+      return Promise.resolve({ response: 1, checkboxChecked: false });
+    };
+  });
+}
+
+test('frozen hybrid recipient recovery and Keyring upgrade, downgrade and re-upgrade', async ({ launchOverlook }) => {
+  test.setTimeout(240_000);
+  const cli = process.env['OVERLOOK_REFERENCE_AGE'];
+  const minimum = process.env['OVERLOOK_MINIMUM_HYBRID_AGE'];
+  const legacyApp = process.env['OVERLOOK_PORTABLE_V1_APP'];
+  test.skip(process.platform !== 'linux', 'Pinned CLI versions and the V1 baseline build run on hosted Linux');
+  test.skip(
+    (cli === undefined || minimum === undefined || legacyApp === undefined) && process.env['GITHUB_ACTIONS'] !== 'true',
+    'Set the reference clients and V1 app to run locally',
+  );
+  if (cli === undefined || minimum === undefined || legacyApp === undefined)
+    throw new Error('Hybrid acceptance requires both pinned clients and the V1 app');
+
+  const hybrid = frozenPortableFixture<KeyedFixture & { hybridPackage: string; archiveSha256: string }>('hybrid.json');
+  const v1 = frozenPortableFixture<KeyedFixture & { identityPackage: string }>('v1.json');
+  const work = mkE2eTmpDir('portable-hybrid-recovery-');
+  const extraction = path.join(work, 'extracted');
+  mkdirSync(extraction);
+  const source = path.join(work, 'input.age');
+  const key = path.join(work, 'input.key.age');
+  const hybridBytes = Buffer.from(hybrid.hybridPackage, 'base64');
+  const hybridKey = Buffer.from(hybrid.identityFile, 'base64');
+  for (const [index, executable] of [minimum, cli].entries()) {
+    const recipient = path.join(work, 'recipient-' + index);
+    mkdirSync(recipient);
+    const identityName = path.join(recipient, 'identity.key.age');
+    const packageName = path.join(recipient, 'package.overlook.tar.age');
+    writeFileSync(identityName, hybridKey);
+    writeFileSync(packageName, hybridBytes);
+    const archive = recoverWithReference(executable, recipient, packageName, 'recovered', identityName, hybrid.password);
+    expect(archive.filenames).toEqual(['files/' + hybrid.member, 'manifest.json']);
+    expect(archive.read('files/' + hybrid.member)).toEqual(Buffer.from(hybrid.contents));
+    expect(digest(readFileSync(path.join(recipient, 'recovered.tar')))).toBe(hybrid.archiveSha256);
+  }
+
+  const env = {
+    OVERLOOK_SEED: '4',
+    OVERLOOK_PORTABLE_PACKAGE_INPUT: source,
+    OVERLOOK_PORTABLE_KEY_INPUT: key,
+    OVERLOOK_PORTABLE_EXTRACT_DESTINATION: extraction,
+  };
+  const first = await launchOverlook({ prefix: 'overlook-portable-hybrid-', env });
+  const privacy = await privacyPanel(first.page);
+  const open = privacy.getByRole('button', { name: 'Open encrypted export…' }).first();
+  const invalid = 'The package or credential could not be verified. Check the files and password and try again.';
+  const mismatch = 'Choose a password or key file that matches this package.';
+  const unsupported = 'This package or key uses an unsupported encryption profile. Check which Overlook version supports it.';
+  const verifyProblem = async (expected: string, keyFilePassword?: string) => {
+    await open.click();
+    const dialog = first.page.getByRole('dialog', { name: 'Open encrypted export', exact: true });
+    if (keyFilePassword === undefined) {
+      await dialog.getByLabel('Package password', { exact: true }).and(dialog.locator('input')).fill(hybrid.password);
+    } else {
+      await dialog.getByRole('radio', { name: 'Key file', exact: true }).click();
+      await dialog.getByLabel('Key file password', { exact: true }).fill(keyFilePassword);
+    }
+    await dialog.getByRole('button', { name: 'Verify package' }).click();
+    await expect(dialog.getByRole('alert')).toHaveText(expected);
+    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  };
+  writeFileSync(source, Buffer.from(hybridBytes.toString('latin1').replace('mlkem768x25519', 'future-profile'), 'latin1'));
+  await verifyProblem(unsupported);
+  await importToSettings(first.page, hybrid.password, unsupported);
+  writeFileSync(source, hybridBytes);
+  writeFileSync(key, Buffer.from(v1.identityFile, 'base64'));
+  await verifyProblem(mismatch);
+  await importToSettings(first.page, v1.password, mismatch);
+  writeFileSync(key, hybridKey);
+  await verifyProblem(invalid, 'wrong-identity-passphrase');
+  await importToSettings(first.page, 'wrong-identity-passphrase', invalid);
+  await open.click();
+  const openDialog = first.page.getByRole('dialog', { name: 'Open encrypted export', exact: true });
+  await openDialog.getByRole('radio', { name: 'Key file', exact: true }).click();
+  await openDialog.getByLabel('Key file password', { exact: true }).fill(hybrid.password);
+  await openDialog.getByRole('button', { name: 'Extract files…' }).click();
+  await expect(openDialog.getByText('Verified files were extracted.')).toBeVisible();
+  expect(readFileSync(path.join(extraction, readdirSync(extraction)[0] ?? '', hybrid.member), 'utf8')).toBe(hybrid.contents);
+  await openDialog.getByRole('button', { name: 'Close', exact: true }).last().click();
+  await importToSettings(first.page, hybrid.password);
+
+  const records = path.join(first.userData, 'portable-keys');
+  const hybridDirectory = path.join(records, 'hybrid');
+  const hybridRecord = readdirSync(hybridDirectory)[0] ?? '';
+  const hybridRecordPath = path.join(hybridDirectory, hybridRecord);
+  const rememberedBytes = readFileSync(hybridRecordPath);
+  writeFileSync(source, Buffer.from(v1.identityPackage, 'base64'));
+  writeFileSync(key, Buffer.from(v1.identityFile, 'base64'));
+  await importToSettings(first.page, v1.password);
+  const legacyRecord = readdirSync(records).find((name) => name.endsWith('.json')) ?? '';
+  await first.close();
+
+  const old = await launchOverlook({ userData: first.userData, appDir: legacyApp, env });
+  const oldPrivacy = await privacyPanel(old.page);
+  await expect(oldPrivacy.getByText(hybridRecord.slice(0, 12))).toHaveCount(0);
+  const oldRefusal = async (password: string) => {
+    await oldPrivacy.getByRole('button', { name: 'Open encrypted export…' }).first().click();
+    const dialog = old.page.getByRole('dialog', { name: 'Open encrypted export', exact: true });
+    await dialog.getByRole('radio', { name: 'Key file', exact: true }).click();
+    await dialog.getByLabel('Key file password', { exact: true }).fill(password);
+    await dialog.getByRole('button', { name: 'Verify package' }).click();
+    await expect(dialog.getByText('The package, credential, or destination could not be verified.')).toBeVisible();
+    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  };
+  writeFileSync(source, hybridBytes);
+  await oldRefusal(v1.password);
+  writeFileSync(source, Buffer.from(v1.identityPackage, 'base64'));
+  writeFileSync(key, hybridKey);
+  await oldRefusal(hybrid.password);
+  writeFileSync(key, Buffer.from(v1.identityFile, 'base64'));
+  const legacyRow = oldPrivacy.getByRole('listitem').filter({ hasText: legacyRecord.slice(0, 12) });
+  await legacyRow.getByRole('button', { name: 'Open encrypted export…' }).click();
+  await verifyToSettings(old.page);
+  await confirmNativeForget(old.app);
+  await legacyRow.getByRole('button', { name: 'Forget…' }).click();
+  await expect(legacyRow).toHaveCount(0);
+  await old.close();
+  expect(readFileSync(hybridRecordPath)).toEqual(rememberedBytes);
+
+  writeFileSync(source, hybridBytes);
+  writeFileSync(key, hybridKey);
+  const futureRecordPath = path.join(hybridDirectory, 'a'.repeat(64) + '.json');
+  writeFileSync(futureRecordPath, JSON.stringify({ version: 99, label: 'private future label' }));
+  const upgraded = await launchOverlook({ userData: first.userData, env });
+  const upgradedPrivacy = await privacyPanel(upgraded.page);
+  const hybridRow = upgradedPrivacy.getByRole('listitem').filter({ hasText: hybridRecord.slice(0, 12) });
+  await hybridRow.getByRole('button', { name: 'Open encrypted export…' }).click();
+  const rememberedDialog = upgraded.page.getByRole('dialog', { name: 'Open encrypted export', exact: true });
+  const priorExtracts = new Set(readdirSync(extraction));
+  await rememberedDialog.getByRole('button', { name: 'Extract files…' }).click();
+  await expect(rememberedDialog.getByText('Verified files were extracted.')).toBeVisible();
+  const addedExtracts = readdirSync(extraction).filter((name) => !priorExtracts.has(name));
+  expect(addedExtracts).toHaveLength(1);
+  expect(readFileSync(path.join(extraction, addedExtracts[0] ?? '', hybrid.member), 'utf8')).toBe(hybrid.contents);
+  await rememberedDialog.getByRole('button', { name: 'Close', exact: true }).last().click();
+  await confirmNativeForget(upgraded.app);
+  const unsupportedRow = upgradedPrivacy.getByRole('listitem').filter({ hasText: 'Unsupported portable key' });
+  await expect(unsupportedRow.getByRole('button', { name: 'Open encrypted export…' })).toHaveCount(0);
+  await expect(unsupportedRow.getByText('private future label')).toHaveCount(0);
+  await unsupportedRow.getByRole('button', { name: 'Forget…' }).click();
+  await expect(unsupportedRow).toHaveCount(0);
+  await hybridRow.getByRole('button', { name: 'Forget…' }).click();
+  await expect(hybridRow).toHaveCount(0);
+  await upgradedPrivacy.getByRole('button', { name: 'Open encrypted export…' }).click();
+  await verifyToSettings(upgraded.page, hybrid.password);
 });

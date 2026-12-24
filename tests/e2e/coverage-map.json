@@ -27,6 +27,18 @@
       ]
     },
     {
+      "id": "1615-portable-hybrid-reader",
+      "wiki": "Acceptance-Test-Portable-Encrypted-Export",
+      "coverage": [
+        { "type": "playwright-e2e", "path": "tests/e2e/portable-export.spec.ts" },
+        { "type": "unit-dom", "paths": ["tests/export/portable-package.test.ts"] },
+        {
+          "type": "manual",
+          "reason": "Follow docs/acceptance/Acceptance-Test-Portable-Encrypted-Export.md for hybrid recovery and Forget using production OS key storage."
+        }
+      ]
+    },
+    {
       "id": "392-semantic-search",
       "wiki": "Acceptance-Test-Semantic-Search",
       "coverage": [

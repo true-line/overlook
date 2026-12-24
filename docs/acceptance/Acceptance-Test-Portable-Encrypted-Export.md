@@ -36,9 +36,11 @@ prompts for the package password or the saved identity file's password.
 Wait for a successful exit before opening the tar. The shipped Overlook V1
 sealed identity contains an X25519 key and opens directly in that client.
 
-[The proposed hybrid profile](../adr/ADR-0039-Portable-Encrypted-Photo-Exports.md#proposed-amendment-for-1611-native-hybrid-key-profile)
-requires official age v1.3.0 or later. Hybrid export and recovery through
-Overlook have their own implementation acceptance gates in the proposal.
+[The hybrid profile](../adr/ADR-0039-Portable-Encrypted-Photo-Exports.md#proposed-amendment-for-1611-native-hybrid-key-profile)
+requires official age v1.3.0 or later. Use the same direct `--identity`
+command for a hybrid package and its sealed identity. The reader accepts
+this profile in Settings → Privacy → Encrypted photo exports. The export
+dialog continues to generate X25519 keys.
 
 ```sh
 age --decrypt --output photos.tar 'Overlook export.overlook.tar.age'
@@ -53,6 +55,27 @@ describes associations and export compatibility. It cannot attest to the
 sender's identity. XMP instructions can appear differently across editors.
 
 ## Failure and lifecycle cases
+
+For hybrid reader acceptance, use the frozen fixture under
+`tests/fixtures/portable-export/hybrid.json`. Official age v1.3.0
+generated the hybrid identity and encrypted the package. The published
+TypeScript age library sealed the single identity line at scrypt
+`logN=17`. The fixture records the artifact and archive digests.
+
+1. In a fresh profile, use **Open encrypted export…** with the sealed
+   key file and extract to an empty folder. Compare the recovered member
+   bytes to the fixture. Import the key against that package and verify
+   again after restarting the app.
+2. Remember a V1 X25519 key on the same profile. Launch the V1 baseline
+   and verify and forget the V1 entry. Reopen the profile in a compatible
+   app, compare the hybrid record with its pre-downgrade bytes, and
+   verify with the remembered hybrid key. Forget it and verify again
+   with the sealed identity file. A compatible app is required to list
+   and forget hybrid keys on this profile.
+3. Open and import using an unsupported header, a key from the other
+   profile, or a wrong passphrase. Check for the corresponding unsupported,
+   mismatch or verification result, and confirm that no entry or extraction
+   was created by the failed operation.
 
 - Verify with a wrong password, unrelated key file, corrupted package, and
   truncated package. Each operation fails without publishing an extraction.
