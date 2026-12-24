@@ -36,8 +36,10 @@ class SyntheticDrive {
   dropFinal = true;
   generated = 0;
   picks = 0;
+  requests = 0;
 
   async handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
+    this.requests += 1;
     const url = new URL(request.url ?? '/', 'http://127.0.0.1');
     if (url.pathname === '/oauth-picker') {
       this.picks += 1;
@@ -219,6 +221,7 @@ test('Drive export from selection verifies the persisted file ID after a lost fi
     );
     expect(matches).toBe(true);
     await second.close();
+    const requestsAfterVerification = drive.requests;
     drive.writable = false;
     const receipt = await launchOverlook({ userData: first.userData, env });
     await openDriveExport(receipt.page);
@@ -228,7 +231,14 @@ test('Drive export from selection verifies the persisted file ID after a lost fi
     expect(drive.exactReads).toEqual(['fixture-1']);
     expect(drive.picks).toBe(2);
     await receipt.page.getByRole('button', { name: 'Done' }).click();
-    await expect.poll(() => receipt.page.evaluate<unknown>('window.overlook.export.driveStatus({})')).toEqual({ phase: 'idle' });
+    await expect
+      .poll(() => receipt.page.evaluate<unknown>("window.overlook.export.driveStatus({}).catch(() => ({ phase: 'busy' }))"))
+      .toEqual({ phase: 'idle' });
+    expect(drive.requests).toBe(requestsAfterVerification);
+    const driveActivity = await receipt.page.evaluate<number>(
+      "window.overlook.activity.page({ limit: 100 }).then(({events}) => events.filter((event) => event.eventType === 'photo.exported' && event.payload.scope === 'drive').length)",
+    );
+    expect(driveActivity).toBe(1);
     await receipt.close();
 
     drive.selection = 'synthetic-private-folder';
