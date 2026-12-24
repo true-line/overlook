@@ -4,8 +4,9 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { constants, createWriteStream } from 'node:fs';
 
-import { canonicalPortableIdentity, MAX_IDENTITY_FILE_BYTES } from './age-profile.js';
+import { admitAgeInput, canonicalPortableIdentity, MAX_IDENTITY_FILE_BYTES, MAX_IDENTITY_PLAINTEXT_BYTES } from './age-profile.js';
 import { withAgeStream } from './age-worker.js';
+import { PortableCredentialError } from './credential-problem.js';
 import { assertPortableDestination, identifyPortableDirectory, publishPortableFile, type PortableStages } from './staging.js';
 
 export async function boundedBytes(input: Readable, maxBytes: number, signal: AbortSignal): Promise<Buffer> {
@@ -27,7 +28,9 @@ export async function openIdentityFile(fileName: string, password: string, signa
   let source: Buffer;
   try {
     const info = await handle.stat();
-    if (!info.isFile() || info.size === 0 || info.size > MAX_IDENTITY_FILE_BYTES) throw new Error('Invalid portable key file');
+    if (!info.isFile() || info.size === 0 || info.size > MAX_IDENTITY_FILE_BYTES) {
+      throw new PortableCredentialError('invalid-package-or-credential');
+    }
     const bytes = Buffer.alloc(MAX_IDENTITY_FILE_BYTES + 1);
     let size = 0;
     while (size < bytes.length) {
@@ -36,20 +39,37 @@ export async function openIdentityFile(fileName: string, password: string, signa
       if (bytesRead === 0) break;
       size += bytesRead;
     }
-    if (size !== info.size) throw new Error('Portable key file changed while it was opened');
+    if (size !== info.size) throw new PortableCredentialError('invalid-package-or-credential');
     source = bytes.subarray(0, size);
   } finally {
     await handle.close();
   }
 
-  return withAgeStream('decrypt', { kind: 'password', value: password }, Readable.from([source]), signal, async (plain) => {
-    const bytes = await boundedBytes(plain, 128, signal);
-    try {
-      return await canonicalPortableIdentity(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes));
-    } finally {
-      bytes.fill(0);
-    }
-  });
+  signal.throwIfAborted();
+  const admitted = await admitAgeInput(Readable.toWeb(Readable.from([source])));
+  if (admitted.profile !== 'scrypt') {
+    await admitted.input.cancel();
+    throw new PortableCredentialError('invalid-package-or-credential');
+  }
+  return withAgeStream(
+    'decrypt',
+    { kind: 'password', value: password },
+    Readable.fromWeb(admitted.input, { signal }),
+    signal,
+    async (plain) => {
+      let bytes: Buffer | undefined;
+      try {
+        bytes = await boundedBytes(plain, MAX_IDENTITY_PLAINTEXT_BYTES, signal);
+        return await canonicalPortableIdentity(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes));
+      } catch (error) {
+        signal.throwIfAborted();
+        if (error instanceof PortableCredentialError) throw error;
+        throw new PortableCredentialError('invalid-package-or-credential');
+      } finally {
+        bytes?.fill(0);
+      }
+    },
+  );
 }
 
 export async function saveIdentityFile(

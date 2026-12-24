@@ -3,6 +3,7 @@ import { ipcMain } from 'electron';
 import { channels } from '../../shared/ipc/channels.js';
 import { wrapHandler } from '../../shared/ipc/registry.js';
 import type { PortablePackageService } from './portable/service.js';
+import { PortableCredentialError } from './portable/credential-problem.js';
 import { PortableSpaceError } from './portable/staging.js';
 
 export function registerPortableHandlers(getService: () => PortablePackageService, admit: () => void): void {
@@ -15,7 +16,12 @@ export function registerPortableHandlers(getService: () => PortablePackageServic
   ipcMain.handle(channels.portableRemember.name, (_event, request: unknown) =>
     wrapHandler(channels.portableRemember, async ({ password, label }) => {
       admit();
-      return getService().remember(password, label);
+      try {
+        return await getService().remember(password, label);
+      } catch (error) {
+        if (error instanceof PortableCredentialError) return { remembered: false, problem: error.problem };
+        throw error;
+      }
     })(request),
   );
   ipcMain.handle(channels.portableForget.name, (_event, request: unknown) =>
@@ -31,6 +37,7 @@ export function registerPortableHandlers(getService: () => PortablePackageServic
         return await getService().open(credential, extract);
       } catch (error) {
         if (error instanceof PortableSpaceError) return { verified: false, path: null, problem: 'insufficient-space' as const };
+        if (error instanceof PortableCredentialError) return { verified: false, path: null, problem: error.problem };
         throw error;
       }
     })(request),

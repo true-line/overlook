@@ -110,6 +110,8 @@ export interface LaunchSpec {
   readonly prefix?: string;
   /** Reuse an existing profile dir (relaunch flows) instead of a fresh one. */
   readonly userData?: string;
+  /** Use the built compatibility baseline for a downgrade exercise. */
+  readonly appDir?: string;
   /** Additional Electron argv, used for cold-start OS document-open flows. */
   readonly args?: readonly string[];
   /** Extra launch env (OVERLOOK_SEED, fault injection, …). */
@@ -161,6 +163,7 @@ async function launchStages(spec: LaunchSpec, track: (tracked: TrackedApp) => vo
     LAUNCH_STAGE_TIMEOUT_MS,
     electron.launch({
       args: ['.', ...(spec.args ?? [])],
+      ...(spec.appDir === undefined ? {} : { cwd: spec.appDir }),
       env: {
         ...process.env,
         OVERLOOK_USER_DATA: userData,

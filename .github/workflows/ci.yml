@@ -608,16 +608,40 @@ jobs:
       - name: Ensure Electron binary
         run: node node_modules/electron/install.js
 
-      - name: Install the reference age client for portable export acceptance
+      - name: Install reference age clients for portable export acceptance
         run: |
           set -euo pipefail
           age_dir="$(mktemp -d "$RUNNER_TEMP/overlook-age.XXXXXX")"
-          curl --fail --silent --show-error --location --proto '=https' --retry 2 \
-            --output "$age_dir/release.tar.gz" \
-            https://github.com/FiloSottile/age/releases/download/v1.4.0/age-v1.4.0-linux-amd64.tar.gz
-          echo "63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd  $age_dir/release.tar.gz" | sha256sum --check
-          tar -xzf "$age_dir/release.tar.gz" -C "$age_dir" age/age
-          echo "OVERLOOK_REFERENCE_AGE=$age_dir/age/age" >> "$GITHUB_ENV"
+          install_reference_age() {
+            local version="$1" sha256="$2" variable="$3" destination="$age_dir/$1"
+            mkdir "$destination"
+            curl --fail --silent --show-error --location --proto '=https' --retry 2 \
+              --output "$destination/release.tar.gz" \
+              "https://github.com/FiloSottile/age/releases/download/$version/age-$version-linux-amd64.tar.gz"
+            echo "$sha256  $destination/release.tar.gz" | sha256sum --check
+            tar -xzf "$destination/release.tar.gz" -C "$destination" age/age
+            echo "$variable=$destination/age/age" >> "$GITHUB_ENV"
+          }
+          install_reference_age v1.4.0 63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd OVERLOOK_REFERENCE_AGE
+          install_reference_age v1.3.0 2635f17e469b8c829055151dcbf77effe1fbefe182cb7b308aee5d0e5d923aae OVERLOOK_MINIMUM_HYBRID_AGE
+
+      - name: Check out the V1 portable reader baseline
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: d86fbc08cda20bb244932e97293b5f168fab73c1
+          path: portable-v1-baseline
+          persist-credentials: false
+
+      - name: Build the V1 portable reader baseline
+        timeout-minutes: 15
+        run: |
+          set -euo pipefail
+          baseline="$(mktemp -d "$RUNNER_TEMP/portable-v1-baseline.XXXXXX")"
+          mv "$GITHUB_WORKSPACE/portable-v1-baseline" "$baseline/source"
+          cd "$baseline/source"
+          npm ci
+          npm run build
+          echo "OVERLOOK_PORTABLE_V1_APP=$baseline/source" >> "$GITHUB_ENV"
 
       # Step-level bound, replacing the guard's --timeout-s 1800 (the :inner entrypoint
       # runs unwrapped here). It must stay below the job's timeout-minutes so a hung Playwright run

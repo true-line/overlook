@@ -4,7 +4,8 @@ import { generateX25519Identity } from 'age-encryption';
 
 import type { PortableOpenCredential, PortablePasswordConfirmation, PortableProtection } from '../../../shared/ipc/portable-channels.js';
 import { assertStrongPassword } from '../../crypto/password-kdf.js';
-import type { AgeCredential } from './age-profile.js';
+import type { AgeCredential, PortableAgeProfile } from './age-profile.js';
+import { PortableCredentialError } from './credential-problem.js';
 import { openIdentityFile, saveIdentityFile } from './identity-file.js';
 import type { PortableKeyring } from './keyring.js';
 import { extractPortablePackage, verifyPortablePackage } from './open-package.js';
@@ -84,15 +85,17 @@ export class PortablePackageService {
     return this.perform(async (signal, admit) => {
       if (!(await this.options.keys.available())) throw new Error('Remembering keys requires a secure operating system key store');
       admit();
-      const keyFile = await waitForPicker(signal, this.options.pickKeyFile);
-      admit();
-      if (keyFile === null) return { remembered: false };
       const source = await waitForPicker(signal, this.options.pickPackage);
       admit();
       if (source === null) return { remembered: false };
-      const identity = await openIdentityFile(keyFile, password, signal);
-      await verifyPortablePackage(source, { kind: 'identity', value: identity }, signal);
-      await this.options.keys.remember(identity, label, admit);
+      const verified = await verifyPortablePackage(
+        source,
+        (profile) => this.credential({ kind: 'file', password }, profile, signal, admit),
+        signal,
+      );
+      admit();
+      if (verified?.kind !== 'identity') return { remembered: false };
+      await this.options.keys.remember(verified.value, label, admit);
       return { remembered: true };
     });
   }
@@ -112,12 +115,11 @@ export class PortablePackageService {
       const source = await waitForPicker(signal, this.options.pickPackage);
       admit();
       if (source === null) return { verified: false, path: null };
-      const credential = await this.credential(input, signal, admit);
-      if (credential === null) return { verified: false, path: null };
+      const credential = (profile: PortableAgeProfile): Promise<AgeCredential | null> => this.credential(input, profile, signal, admit);
       if (!extract) {
-        await verifyPortablePackage(source, credential, signal);
+        const verified = await verifyPortablePackage(source, credential, signal);
         admit();
-        return { verified: true, path: null };
+        return { verified: verified !== null, path: null };
       }
       const output = await waitForPicker(signal, this.options.pickExtraction);
       admit();
@@ -136,7 +138,7 @@ export class PortablePackageService {
         signal,
         admit,
       });
-      return { verified: true, path: extracted };
+      return { verified: extracted !== null, path: extracted };
     });
   }
 
@@ -157,12 +159,27 @@ export class PortablePackageService {
     if (this.closed || !this.options.allowed()) throw new Error('Unlock the current library before using encrypted exports');
   }
 
-  private async credential(input: PortableOpenCredential, signal: AbortSignal, admit: () => void): Promise<AgeCredential | null> {
-    if (input.kind === 'password') return { kind: 'password', value: input.password };
-    if (input.kind === 'remembered') return { kind: 'identity', value: await this.options.keys.release(input.id, admit) };
+  private async credential(
+    input: PortableOpenCredential,
+    profile: PortableAgeProfile,
+    signal: AbortSignal,
+    admit: () => void,
+  ): Promise<AgeCredential | null> {
+    admit();
+    if (input.kind === 'password') {
+      if (profile !== 'scrypt') throw new PortableCredentialError('credential-profile-mismatch');
+      return { kind: 'password', value: input.password };
+    }
+    if (profile === 'scrypt') throw new PortableCredentialError('credential-profile-mismatch');
+    if (input.kind === 'remembered') {
+      return { kind: 'identity', value: await this.options.keys.release(input.id, admit, profile) };
+    }
     const file = await waitForPicker(signal, this.options.pickKeyFile);
     admit();
-    return file === null ? null : { kind: 'identity', value: await openIdentityFile(file, input.password, signal) };
+    if (file === null) return null;
+    const identity = await openIdentityFile(file, input.password, signal);
+    admit();
+    return { kind: 'identity', value: identity };
   }
 
   private perform<T>(run: (signal: AbortSignal, admit: () => void) => Promise<T>, external?: AbortSignal): Promise<T> {

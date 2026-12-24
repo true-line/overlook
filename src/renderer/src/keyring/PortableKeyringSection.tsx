@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type ReactElement } from 'react';
 import { defineMessages, useIntl } from 'react-intl';
 
+import type { PortableCredentialProblem } from '../../../shared/ipc/portable-channels';
 import { Button } from '../components/Button';
 import { CopyableValue } from '../components/CopyableValue';
 import { Dialog } from '../components/Dialog';
@@ -20,7 +21,13 @@ const messages = defineMessages({
     id: 'portable.keyring.importHint',
     defaultMessage: 'Choose the saved key file and a package it opens to remember this key on this device.',
   },
+  hybridDowngrade: {
+    id: 'portable.keyring.hybridDowngrade',
+    defaultMessage:
+      'Older Overlook versions cannot list or forget a remembered hybrid key. Forget it before downgrading or return to a compatible version to remove it.',
+  },
   key: { id: 'portable.keyring.key', defaultMessage: 'Portable export key' },
+  unsupportedKey: { id: 'portable.keyring.unsupportedKey', defaultMessage: 'Unsupported portable key' },
   credential: { id: 'portable.keyring.credential', defaultMessage: 'Open with' },
   passwordMode: { id: 'portable.keyring.passwordMode', defaultMessage: 'Package password' },
   keyMode: { id: 'portable.keyring.keyMode', defaultMessage: 'Key file' },
@@ -34,6 +41,18 @@ const messages = defineMessages({
   extracted: { id: 'portable.keyring.extracted', defaultMessage: 'Verified files were extracted.' },
   imported: { id: 'portable.keyring.imported', defaultMessage: 'The verified package key was added to Keyring.' },
   error: { id: 'portable.keyring.error', defaultMessage: 'The package, credential, or destination could not be verified.' },
+  unsupported: {
+    id: 'portable.keyring.unsupported',
+    defaultMessage: 'This package or key uses an unsupported encryption profile. Check which Overlook version supports it.',
+  },
+  mismatch: {
+    id: 'portable.keyring.mismatch',
+    defaultMessage: 'Choose a password or key file that matches this package.',
+  },
+  invalid: {
+    id: 'portable.keyring.invalid',
+    defaultMessage: 'The package or credential could not be verified. Check the files and password and try again.',
+  },
   space: {
     id: 'portable.keyring.space',
     defaultMessage: 'There is not enough free space to extract this package. Free up space or choose another folder.',
@@ -43,10 +62,14 @@ const messages = defineMessages({
 
 type CredentialMode = 'password' | 'file';
 type DialogMode = { readonly kind: 'open'; readonly id?: string } | { readonly kind: 'remember' };
-interface PortableState {
-  readonly available: boolean;
-  readonly keys: readonly { readonly id: string; readonly label: string }[];
-}
+type PortableState = Awaited<ReturnType<typeof window.overlook.portable.keys>>;
+type PackageProblem = PortableCredentialProblem | 'insufficient-space';
+const problemStatus = {
+  'unsupported-profile': 'unsupported',
+  'credential-profile-mismatch': 'mismatch',
+  'invalid-package-or-credential': 'invalid',
+  'insufficient-space': 'space',
+} as const satisfies Record<PackageProblem, keyof typeof messages>;
 
 export function PortableKeyringSection(): ReactElement | null {
   const intl = useIntl();
@@ -79,12 +102,16 @@ export function PortableKeyringSection(): ReactElement | null {
           {data.keys.map((key) => (
             <li className="ovl-keyring__row" key={key.id}>
               <div className="ovl-keyring__body">
-                <span className="ovl-keyring__title">{key.label}</span>
+                <span className="ovl-keyring__title">
+                  {key.profile === 'unsupported' ? intl.formatMessage(messages.unsupportedKey) : key.label}
+                </span>
                 <span className="ovl-keyring__meta mono-data">{key.id.slice(0, 12)}</span>
               </div>
-              <Button variant="ghost" disabled={!data.available} onClick={() => setDialog({ kind: 'open', id: key.id })}>
-                {intl.formatMessage(messages.open)}
-              </Button>
+              {key.profile === 'unsupported' ? null : (
+                <Button variant="ghost" disabled={!data.available} onClick={() => setDialog({ kind: 'open', id: key.id })}>
+                  {intl.formatMessage(messages.open)}
+                </Button>
+              )}
               <Button
                 variant="ghost"
                 onClick={() => {
@@ -114,7 +141,10 @@ function PortablePackageDialog({ mode, onClose }: { readonly mode: DialogMode; r
   const intl = useIntl();
   const [method, setMethod] = useState<CredentialMode>('password');
   const [password, setPassword] = useState('');
-  const [status, setStatus] = useState<'idle' | 'busy' | 'cancelling' | 'verified' | 'extracted' | 'imported' | 'error' | 'space'>('idle');
+  type ProblemStatus = (typeof problemStatus)[PackageProblem];
+  const [status, setStatus] = useState<'idle' | 'busy' | 'cancelling' | 'verified' | 'extracted' | 'imported' | 'error' | ProblemStatus>(
+    'idle',
+  );
   const [path, setPath] = useState<string | null>(null);
   const remembered = mode.kind === 'open' ? mode.id : undefined;
   const busy = status === 'busy' || status === 'cancelling';
@@ -127,14 +157,20 @@ function PortablePackageDialog({ mode, onClose }: { readonly mode: DialogMode; r
     const run = async (): Promise<void> => {
       if (mode.kind === 'remember') {
         const result = await api.remember({ password, label: intl.formatMessage(messages.key) });
-        setStatus(result.remembered ? 'imported' : 'idle');
+        setStatus(result.problem === undefined ? (result.remembered ? 'imported' : 'idle') : problemStatus[result.problem]);
         return;
       }
       const credential = remembered === undefined ? { kind: method, password } : { kind: 'remembered' as const, id: remembered };
       const result = await api.open({ credential, extract });
       setPath(result.path);
       setStatus(
-        result.problem === 'insufficient-space' ? 'space' : !result.verified ? 'idle' : result.path === null ? 'verified' : 'extracted',
+        result.problem !== undefined
+          ? problemStatus[result.problem]
+          : !result.verified
+            ? 'idle'
+            : result.path === null
+              ? 'verified'
+              : 'extracted',
       );
     };
     setPassword('');
@@ -185,7 +221,10 @@ function PortablePackageDialog({ mode, onClose }: { readonly mode: DialogMode; r
         {!busy && !complete && remembered === undefined ? (
           <>
             {mode.kind === 'remember' ? (
-              <p className="prose-note">{intl.formatMessage(messages.importHint)}</p>
+              <>
+                <p className="prose-note">{intl.formatMessage(messages.importHint)}</p>
+                <p className="prose-note">{intl.formatMessage(messages.hybridDowngrade)}</p>
+              </>
             ) : (
               <Segmented
                 label={intl.formatMessage(messages.credential)}
@@ -206,7 +245,9 @@ function PortablePackageDialog({ mode, onClose }: { readonly mode: DialogMode; r
         ) : null}
         {complete ? <p role="status">{intl.formatMessage(messages[status])}</p> : null}
         {path === null ? null : <CopyableValue value={path} label={intl.formatMessage(messages.extractedPath)} />}
-        {status === 'error' || status === 'space' ? <p role="alert">{intl.formatMessage(messages[status])}</p> : null}
+        {status === 'error' || status === 'space' || status === 'unsupported' || status === 'invalid' || status === 'mismatch' ? (
+          <p role="alert">{intl.formatMessage(messages[status])}</p>
+        ) : null}
       </div>
     </Dialog>
   );

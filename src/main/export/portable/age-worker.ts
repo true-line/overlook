@@ -2,6 +2,7 @@ import { Readable } from 'node:stream';
 import { Worker } from 'node:worker_threads';
 
 import type { AgeCredential, AgeOperation } from './age-profile.js';
+import { PortableCredentialError, portableProblemCode } from './credential-problem.js';
 
 export async function withAgeStream<T>(
   direction: AgeOperation['direction'],
@@ -27,9 +28,16 @@ export async function withAgeStream<T>(
       };
       worker.once('error', workerFailed);
       worker.once('exit', workerFailed);
-      worker.once('message', (reply: { readonly stream?: ReadableStream<Uint8Array> }) => {
-        if (reply.stream === undefined) reject(new Error('The encrypted file or credential could not be verified'));
-        else resolve(reply.stream);
+      worker.once('message', (reply: { readonly stream?: ReadableStream<Uint8Array>; readonly problem?: unknown }) => {
+        if (reply.stream !== undefined) resolve(reply.stream);
+        else {
+          const problem = portableProblemCode(reply.problem);
+          reject(
+            problem === undefined
+              ? new Error('The encrypted file or credential could not be verified')
+              : new PortableCredentialError(problem),
+          );
+        }
       });
       const web = Readable.toWeb(input, { strategy: { highWaterMark: 64 * 1024, size: (chunk: Uint8Array) => chunk.byteLength } });
       worker.postMessage({ direction, credential, input: web } satisfies AgeOperation, [web]);
@@ -37,6 +45,12 @@ export async function withAgeStream<T>(
     signal.throwIfAborted();
     output = Readable.fromWeb(stream, { signal });
     return await use(output);
+  } catch (error) {
+    signal.throwIfAborted();
+    if (error instanceof Error && error.message === 'invalid-package-or-credential') {
+      throw new PortableCredentialError('invalid-package-or-credential');
+    }
+    throw error;
   } finally {
     signal.removeEventListener('abort', abort);
     output?.destroy();

@@ -3281,6 +3281,9 @@
   "portable.keyring.forget": {
     "defaultMessage": "Forget…"
   },
+  "portable.keyring.hybridDowngrade": {
+    "defaultMessage": "Older Overlook versions cannot list or forget a remembered hybrid key. Forget it before downgrading or return to a compatible version to remove it."
+  },
   "portable.keyring.importAction": {
     "defaultMessage": "Choose key and package…"
   },
@@ -3290,6 +3293,9 @@
   "portable.keyring.imported": {
     "defaultMessage": "The verified package key was added to Keyring."
   },
+  "portable.keyring.invalid": {
+    "defaultMessage": "The package or credential could not be verified. Check the files and password and try again."
+  },
   "portable.keyring.key": {
     "defaultMessage": "Portable export key"
   },
@@ -3298,6 +3304,9 @@
   },
   "portable.keyring.keyPassword": {
     "defaultMessage": "Key file password"
+  },
+  "portable.keyring.mismatch": {
+    "defaultMessage": "Choose a password or key file that matches this package."
   },
   "portable.keyring.open": {
     "defaultMessage": "Open encrypted export…"
@@ -3319,6 +3328,12 @@
   },
   "portable.keyring.title": {
     "defaultMessage": "Encrypted photo exports"
+  },
+  "portable.keyring.unsupported": {
+    "defaultMessage": "This package or key uses an unsupported encryption profile. Check which Overlook version supports it."
+  },
+  "portable.keyring.unsupportedKey": {
+    "defaultMessage": "Unsupported portable key"
   },
   "portable.keyring.verified": {
     "defaultMessage": "The encrypted package and its contents verified successfully."
