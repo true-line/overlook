@@ -2,13 +2,11 @@ import assert from 'node:assert/strict';
 import { createReadStream } from 'node:fs';
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { app } from 'electron';
 import { z } from 'zod';
 
-import { portableKeySealer } from '../portable-presentation.js';
 import type { PortableCustodyProbe } from './custody-probe-profile.js';
 import { withAgeStream } from './age-worker.js';
-import { PortableKeyring } from './keyring.js';
+import { PortableKeyring, type PortableKeySealer } from './keyring.js';
 import { PortablePackageService } from './service.js';
 import { PortableStages } from './staging.js';
 
@@ -54,7 +52,12 @@ function cancelWorkerOutput(file: string, password: string): Promise<void> {
   );
 }
 
-async function exerciseFixture(probe: PortableCustodyProbe, name: 'v1' | 'hybrid', measurements: Measurement[]): Promise<void> {
+async function exerciseFixture(
+  probe: PortableCustodyProbe,
+  name: 'v1' | 'hybrid',
+  native: PortableKeySealer,
+  measurements: Measurement[],
+): Promise<void> {
   const root = path.join(probe.profile, name);
   const records = path.join(root, 'keys');
   const output = path.join(root, 'output');
@@ -71,7 +74,6 @@ async function exerciseFixture(probe: PortableCustodyProbe, name: 'v1' | 'hybrid
     })
     .parse(JSON.parse(await readFile(path.join(probe.profile, `${name}.json`), 'utf8')));
   const profile = name === 'v1' ? 'x25519' : 'mlkem768x25519';
-  const native = portableKeySealer();
   let onUnseal = () => {};
   const keys = new PortableKeyring(records, {
     ...native,
@@ -136,21 +138,25 @@ async function exerciseFixture(probe: PortableCustodyProbe, name: 'v1' | 'hybrid
   }
 }
 
-export async function runPortableCustodyProbe(probe: PortableCustodyProbe): Promise<void> {
+export async function runPortableCustodyProbe(
+  app: { getPath(name: 'userData'): string; getName?(): string; exit(code: number): void },
+  probe: PortableCustodyProbe,
+  native: PortableKeySealer,
+): Promise<void> {
   const measurements: Measurement[] = [];
   const result = path.join(probe.profile, `${probe.phase}.json`);
   const runtime = {
     platform: process.platform,
     arch: process.arch,
     electron: process.versions.electron,
-    application: app.getName(),
+    application: app.getName?.(),
     invocation: probe.runtime,
   };
   try {
     assert.equal(app.getPath('userData'), probe.profile, 'Probe profile did not become Electron userData');
     assert(process.env['OVERLOOK_INSECURE_KEYSTORE'] !== '1', 'Native probe cannot use the test sealer');
     await writeFile(path.join(probe.profile, `${probe.phase}.started`), '', { flag: 'wx', mode: 0o600 });
-    for (const name of ['v1', 'hybrid'] as const) await exerciseFixture(probe, name, measurements);
+    for (const name of ['v1', 'hybrid'] as const) await exerciseFixture(probe, name, native, measurements);
     await writeFile(result, JSON.stringify({ runtime, measurements, success: true }), { flag: 'wx', mode: 0o600 });
     app.exit(0);
   } catch (error) {
