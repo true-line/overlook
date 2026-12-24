@@ -30,12 +30,15 @@ Google Drive delivery is tracked in [#491](https://github.com/true-line/overlook
 
 ## Recover without Overlook
 
-Use a private working directory and a current [age client](https://github.com/FiloSottile/age).
-The command prompts interactively for the package password or the saved identity
-file's password. Wait for a successful exit before opening the tar.
-The automated recipient check uses the official Linux amd64 age 1.4.0 client.
-Its key generator defaults to hybrid identities. The saved Overlook v1 identity
-uses the X25519 profile specified in ADR-0039 and opens directly in that client.
+Use a private working directory and the official [age v1.4.0 client](https://github.com/FiloSottile/age/releases/tag/v1.4.0),
+which is pinned for automated Linux amd64 recipient acceptance. The command
+prompts for the package password or the saved identity file's password.
+Wait for a successful exit before opening the tar. The shipped Overlook V1
+sealed identity contains an X25519 key and opens directly in that client.
+
+[The proposed hybrid profile](../adr/ADR-0039-Portable-Encrypted-Photo-Exports.md#proposed-amendment-for-1611-native-hybrid-key-profile)
+requires official age v1.3.0 or later. Hybrid export and recovery through
+Overlook have their own implementation acceptance gates in the proposal.
 
 ```sh
 age --decrypt --output photos.tar 'Overlook export.overlook.tar.age'
