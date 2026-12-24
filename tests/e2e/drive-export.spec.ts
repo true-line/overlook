@@ -266,6 +266,31 @@ test('Drive export from selection verifies the persisted file ID after a lost fi
     expect(drive.metadata.get('fixture-2')?.name).toMatch(/\.overlook\.tar\.age$/u);
     expect(drive.exactReads).toEqual(['fixture-1', 'fixture-2']);
     await protectedRetry.close();
+
+    drive.dropFinal = true;
+    const discard = await launchOverlook({ prefix: 'overlook-drive-discard-package-', env });
+    await selectOne(discard.page, true);
+    const exportButton = discard.page.getByRole('button', { name: 'Export 1 photo', exact: true });
+    await exportButton.click();
+    await discard.page.getByRole('button', { name: 'Retry Drive export' }).click({ timeout: 40_000 });
+    const chooseFolder = discard.page.getByRole('button', { name: 'Choose Drive folder…' });
+    await chooseFolder.click();
+    await expect(discard.page.getByRole('button', { name: 'Test folder', exact: true })).toBeVisible();
+    const discardButton = discard.page.getByRole('button', { name: 'Discard pending Drive export' });
+    await discardButton.click();
+    await discardButton.click();
+    await expect(discardButton).toHaveCount(0);
+    await expect(chooseFolder).toBeVisible();
+    const replacement = 'Replacement-Synthetic-Password_2026';
+    await discard.page.getByLabel('Package password', { exact: true }).fill(replacement);
+    await discard.page.getByLabel('Confirm password', { exact: true }).fill(replacement);
+    await expect(exportButton).toBeDisabled();
+    await chooseFolder.click();
+    await exportButton.click();
+    await expect(discard.page.getByText('1 photo exported to Google Drive.')).toBeVisible({ timeout: 40_000 });
+    expect(drive.creates).toEqual(['fixture-1', 'fixture-1', 'fixture-2', 'fixture-2', 'fixture-3', 'fixture-4']);
+    expect(drive.exactReads).toEqual(['fixture-1', 'fixture-2', 'fixture-4']);
+    await discard.close();
     expect(failures).toEqual([]);
   } finally {
     server.closeAllConnections();

@@ -186,6 +186,7 @@ export function ExportDialog({ open, photoIds, allPhotos = false, onClose }: Exp
   const [driveError, setDriveError] = useState<string | null>(null);
   const [pickingDrive, setPickingDrive] = useState(false);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const [discardingDrive, setDiscardingDrive] = useState(false);
   const pickerRequestRef = useRef(0);
   const [destination, setDestination] = useState<DestinationSelection | null>(null);
   const [bar, setBar] = useState<Bar>({ done: 0, total: allPhotos ? 0 : photoIds.length });
@@ -657,7 +658,7 @@ export function ExportDialog({ open, photoIds, allPhotos = false, onClose }: Exp
                     variant="secondary"
                     icon="folder"
                     size="sm"
-                    disabled={pickingDrive || driveStatus === null}
+                    disabled={pickingDrive || discardingDrive || driveStatus === null}
                     onClick={pickDriveFolder}
                   >
                     {destination?.path ?? intl.formatMessage(messages.chooseDrive)}
@@ -688,11 +689,14 @@ export function ExportDialog({ open, photoIds, allPhotos = false, onClose }: Exp
                   {confirmDiscard ? <p className="prose-note">{intl.formatMessage(messages.driveDiscardConfirm)}</p> : null}
                   <Button
                     variant="ghost"
+                    disabled={discardingDrive}
                     onClick={() => {
                       if (!confirmDiscard) {
                         setConfirmDiscard(true);
                         return;
                       }
+                      discardDestination();
+                      setDiscardingDrive(true);
                       void window.overlook.export
                         .discardDrive({})
                         .then(() => {
@@ -701,7 +705,8 @@ export function ExportDialog({ open, photoIds, allPhotos = false, onClose }: Exp
                           setRetainedPackage(false);
                           setDriveStatus({ phase: 'idle' });
                         })
-                        .catch(() => setRunError(true));
+                        .catch(() => setRunError(true))
+                        .finally(() => setDiscardingDrive(false));
                     }}
                   >
                     {intl.formatMessage(messages.driveDiscard)}
