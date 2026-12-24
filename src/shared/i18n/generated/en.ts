@@ -351,9 +351,23 @@ export const en = {
   "export.copy.destination": "export destination",
   "export.copy.failure": "export failure",
   "export.destination.applePhotos": "Apple Photos",
+  "export.destination.drive": "Google Drive",
   "export.destination.folder": "Folder",
   "export.destination.kind": "Export to",
   "export.destination.label": "Export destination",
+  "export.drive.choose": "Choose Drive folder…",
+  "export.drive.collision": "Overlook adds a numbered suffix when it finds a name collision. Google Drive may hide some existing files.",
+  "export.drive.discard": "Discard pending Drive export",
+  "export.drive.discardConfirm": "Discard the local retry data? Files already uploaded stay in Google Drive.",
+  "export.drive.done": "{count, plural, one {# photo} other {# photos}} exported to Google Drive.",
+  "export.drive.pending": "Retry with the same selection, options, account, and folder to continue this export.",
+  "export.drive.picking": "Finish choosing a folder in your browser.",
+  "export.drive.progress": "Uploading to Google Drive",
+  "export.drive.resumePackage": "Resume encrypted package",
+  "export.drive.retainedCredential": "The existing encrypted package keeps its original password or key file.",
+  "export.drive.retry": "Retry Drive export",
+  "export.drive.unreadable": "Overlook could not open the local retry data. Discard the pending export to start again.",
+  "export.drive.viewReceipt": "View completed Drive export",
   "export.edits.acknowledge": "Export without {count, plural, one {this edit} other {these # edits}}",
   "export.edits.bake": "Bake",
   "export.edits.bakeHint": "Render the saved rotation, flip, and crop into a new JPEG. Embedded metadata is not carried over.",
@@ -1580,6 +1594,7 @@ interface InterpolatedMessageArguments {
   "duplicates.toast.missing": { "name": MessageValue };
   "duplicates.toast.preserved": { "name": MessageValue };
   "duplicates.toast.trashed": { "name": MessageValue };
+  "export.drive.done": { "count": number };
   "export.edits.acknowledge": { "count": number };
   "export.edits.lossItem": { "fileName": MessageValue; "reason": MessageValue };
   "export.edits.lossMore": { "count": MessageValue };

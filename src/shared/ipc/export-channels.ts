@@ -32,6 +32,8 @@ export const exportDisclosureIntentSchema = z
   .strict();
 const selectedExportIntent = z.object({
   operation: z.literal('selected'),
+  destinationKind: z.literal('google-drive').optional(),
+  resumeDrivePackage: z.literal(true).optional(),
   photoIds: z.array(z.string().min(1)).min(1),
   format: z.enum(['original', 'jpeg']).optional(),
   metadata: metadataMode.optional(),
@@ -57,6 +59,9 @@ const result = z.object({
   bakedEdits: z.number().int().nonnegative(),
   editSidecars: z.number().int().nonnegative(),
   packagePath: z.string().optional(),
+  drivePending: z.boolean().optional(),
+  driveResumePackage: z.boolean().optional(),
+  driveReceipt: z.uuid().optional(),
   failures: z.array(
     z.object({ photoId: z.string(), fileName: z.string(), reason: z.string(), custody: photoCustodyStatusSchema.optional() }),
   ),
@@ -66,7 +71,12 @@ export const exportChannels = {
   exportPickDestination: channel(
     'export:pick-destination',
     z.object({ intent: exportDestinationIntentSchema }),
-    z.object({ path: z.string().nullable(), authorization: authorization.nullable() }),
+    z.object({
+      path: z.string().nullable(),
+      authorization: authorization.nullable(),
+      driveAccount: z.string().optional(),
+      driveError: z.string().optional(),
+    }),
   ),
   exportRevokeDestination: channel('export:revoke-destination', z.object({ authorization }), z.object({ revoked: z.boolean() })),
   exportRun: channel(
@@ -76,6 +86,17 @@ export const exportChannels = {
   ),
   exportRunAll: channel('export:run-all', allExportIntent.omit({ operation: true }).extend({ authorization }), result),
   exportRunBoard: channel('export:run-board', boardExportIntentSchema.extend({ authorization }), boardExportResultSchema),
+  exportCancelDrivePicker: channel('export:cancel-drive-picker', z.object({}), z.object({})),
+  exportDriveStatus: channel(
+    'export:drive-status',
+    z.object({}),
+    z.discriminatedUnion('phase', [
+      z.object({ phase: z.enum(['idle', 'pending', 'unreadable']) }),
+      z.object({ phase: z.literal('completed'), receipt: z.uuid(), exported: z.number().int().nonnegative() }),
+    ]),
+  ),
+  exportAcknowledgeDrive: channel('export:acknowledge-drive', z.object({ receipt: z.uuid() }), z.object({})),
+  exportDiscardDrive: channel('export:discard-drive', z.object({}), z.object({})),
   exportCancel: channel('export:cancel', z.object({}), z.object({})),
   /** §6 loss report: absent photoIds = every exportable photo (Export all). */
   exportPreflight: channel(
@@ -88,6 +109,7 @@ export const exportChannels = {
   ),
 } as const;
 
+export type DriveExportStatus = z.output<typeof exportChannels.exportDriveStatus.response>;
 export type ExportPayloadMode = z.output<typeof payloadMode>;
 export type ExportDisclosureIntentWire = z.output<typeof exportDisclosureIntentSchema>;
 

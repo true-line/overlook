@@ -1,10 +1,13 @@
+import type { DriveDestination } from './export/google-drive/authority.js';
+import type { DriveRunGrant } from './export/google-drive/exporter.js';
+import type { DriveExportStatus } from '../shared/ipc/export-channels.js';
 /* eslint-disable max-lines -- IPC registration is intentionally large */
 import { app, BrowserWindow, clipboard, dialog, ipcMain } from 'electron';
 import type { IpcMainInvokeEvent } from 'electron';
 import type { z } from 'zod';
 
 import { channels } from '../shared/ipc/channels.js';
-import type { ExportDisclosureIntentWire } from '../shared/ipc/export-channels.js';
+import type { ExportDisclosureIntent } from './export/export-engine.js';
 import { resolveActiveLocale } from './i18n/locale-resolver.js';
 import { wrapHandler as createValidatedHandler } from '../shared/ipc/registry.js';
 import type { HandlerErrorReport } from '../shared/ipc/registry.js';
@@ -36,7 +39,7 @@ import type { ProtectedLibraryService } from './library/protected-library-servic
 import type { ProtectedExportFacade } from './export/protected-export-runtime.js';
 import { ExportDestinationAuthority } from './export/export-destination-authority.js';
 import type { DisclosureConsentAuthority } from './disclosure/disclosure-consent.js';
-import { registerExportHandlersWith } from './export/export-ipc.js';
+import { registerExportHandlersWith, type DriveExportLifecycle } from './export/export-ipc.js';
 import type { PortableExportRunIntent } from './export/portable/service.js';
 import type { ProtectedWorkflowService } from './library/protected-workflow-service.js';
 import type { OffloadPreflight, OffloadSummary, RestoreOriginalsSummary } from './backup/offload.js';
@@ -979,14 +982,15 @@ export interface ExportFacade {
     format?: 'original' | 'jpeg',
     metadata?: 'original' | 'overlook' | 'none',
     edits?: ExportEditsIntent,
-    disclosure?: ExportDisclosureIntentWire,
+    disclosure?: ExportDisclosureIntent,
     portable?: PortableExportRunIntent,
+    drive?: DriveRunGrant,
   ): Promise<ExportRunResult>;
   runAll(
     destination: string,
     metadata?: 'original' | 'overlook' | 'none',
     edits?: ExportEditsIntent,
-    disclosure?: ExportDisclosureIntentWire,
+    disclosure?: ExportDisclosureIntent,
   ): Promise<ExportRunResult>;
   /** §6 loss report; null photoIds = every exportable photo. */
   preflight(
@@ -996,6 +1000,11 @@ export interface ExportFacade {
   runBoard(request: BoardExportRequest): Promise<BoardExportResult>;
   cancel(): void;
   pickDestination(): Promise<string | null>;
+  pickDriveDestination?(): Promise<DriveDestination | null>;
+  cancelDrivePicker?(): void;
+  discardDrive?(): Promise<void>;
+  acknowledgeDrive?(receipt: string): Promise<void>;
+  driveStatus?(): Promise<DriveExportStatus>;
 }
 
 export interface ExportRunResult {
@@ -1006,6 +1015,9 @@ export interface ExportRunResult {
   readonly bakedEdits: number;
   readonly editSidecars: number;
   readonly packagePath?: string;
+  readonly drivePending?: boolean;
+  readonly driveResumePackage?: boolean;
+  readonly driveReceipt?: string;
   readonly failures: { photoId: string; fileName: string; reason: string }[];
 }
 
@@ -1014,8 +1026,9 @@ export function registerExportHandlers(
   getActivity?: () => ActivityFacade,
   destinationAuthority = new ExportDestinationAuthority(),
   consent?: DisclosureConsentAuthority,
+  driveLifecycle?: DriveExportLifecycle,
 ): void {
-  registerExportHandlersWith(getFacade, getActivity, destinationAuthority, consent, ipcMain, wrapHandler);
+  registerExportHandlersWith(getFacade, getActivity, destinationAuthority, consent, ipcMain, wrapHandler, driveLifecycle);
 }
 
 export interface BackupFacade {

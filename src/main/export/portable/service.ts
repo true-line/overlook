@@ -12,6 +12,7 @@ import { identifyPortableDirectory, type PortableDirectory, type PortableStages 
 
 export interface PortableExportRunIntent {
   readonly protection: PortableProtection;
+  readonly resumeExisting?: boolean | undefined;
   readonly password: PortablePasswordConfirmation | undefined;
   readonly directory: PortableDirectory | undefined;
   readonly destinationSignal: AbortSignal | undefined;

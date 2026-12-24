@@ -1034,6 +1034,9 @@
   "export.destination.applePhotos": {
     "defaultMessage": "Apple Photos"
   },
+  "export.destination.drive": {
+    "defaultMessage": "Google Drive"
+  },
   "export.destination.folder": {
     "defaultMessage": "Folder"
   },
@@ -1042,6 +1045,45 @@
   },
   "export.destination.label": {
     "defaultMessage": "Export destination"
+  },
+  "export.drive.choose": {
+    "defaultMessage": "Choose Drive folder…"
+  },
+  "export.drive.collision": {
+    "defaultMessage": "Overlook adds a numbered suffix when it finds a name collision. Google Drive may hide some existing files."
+  },
+  "export.drive.discard": {
+    "defaultMessage": "Discard pending Drive export"
+  },
+  "export.drive.discardConfirm": {
+    "defaultMessage": "Discard the local retry data? Files already uploaded stay in Google Drive."
+  },
+  "export.drive.done": {
+    "defaultMessage": "{count, plural, one {# photo} other {# photos}} exported to Google Drive."
+  },
+  "export.drive.pending": {
+    "defaultMessage": "Retry with the same selection, options, account, and folder to continue this export."
+  },
+  "export.drive.picking": {
+    "defaultMessage": "Finish choosing a folder in your browser."
+  },
+  "export.drive.progress": {
+    "defaultMessage": "Uploading to Google Drive"
+  },
+  "export.drive.resumePackage": {
+    "defaultMessage": "Resume encrypted package"
+  },
+  "export.drive.retainedCredential": {
+    "defaultMessage": "The existing encrypted package keeps its original password or key file."
+  },
+  "export.drive.retry": {
+    "defaultMessage": "Retry Drive export"
+  },
+  "export.drive.unreadable": {
+    "defaultMessage": "Overlook could not open the local retry data. Discard the pending export to start again."
+  },
+  "export.drive.viewReceipt": {
+    "defaultMessage": "View completed Drive export"
   },
   "export.edits.acknowledge": {
     "defaultMessage": "Export without {count, plural, one {this edit} other {these # edits}}"

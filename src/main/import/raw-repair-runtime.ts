@@ -21,6 +21,7 @@ export interface RawRepairRuntimeOptions {
   readonly currentKey: () => EnvelopeKey;
   readonly resolveKey: KeyResolver;
   readonly changed: (photoIds: readonly string[], membership: 'none' | 'library') => void;
+  readonly metadataChanged: () => void;
 }
 
 export function createRawRepairRuntime(options: RawRepairRuntimeOptions): RawRepairService {
@@ -73,7 +74,11 @@ export function createRawRepairRuntime(options: RawRepairRuntimeOptions): RawRep
       };
     },
     clearPreviewRepairDebt: (photoId) => options.repo.clearPreviewRepairDebt(photoId),
-    repairMetadata: (photoId, metadata) => options.repo.repairPreviewMetadata(photoId, metadata),
+    repairMetadata: (photoId, metadata) => {
+      const repaired = options.repo.repairPreviewMetadata(photoId, metadata);
+      if (repaired) options.metadataChanged();
+      return repaired;
+    },
     repairGeneratedDimensions: (photoId, width, height) => options.repo.repairGeneratedDimensions(photoId, width, height),
     setDimensionStatus: (photoId, status) => options.repo.setDimensionStatus(photoId, status),
     setPreviewFailure: (photoId, failure) => options.repo.setPreviewFailure(photoId, failure),

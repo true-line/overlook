@@ -106,6 +106,7 @@ for (const fileKind of ['jpeg', 'png'] as const) {
         blobsReady: Promise.resolve(),
         thumbnails,
         currentKey: () => key,
+        metadataChanged: () => undefined,
         resolveKey: () => key.key,
         changed: (ids, membership) => {
           changed.push([...ids]);

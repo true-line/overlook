@@ -82,6 +82,19 @@ export class DisclosureConsentAuthority {
     }
   }
 
+  bindCurrentDisclosure(request: DisclosurePreviewRequest): () => void {
+    this.deps.admit();
+    const service = this.deps.getService();
+    const context = this.context();
+    const binding = service.consentBinding(request);
+    return () => {
+      this.deps.admit();
+      if (service !== this.deps.getService() || context !== this.context() || binding !== service.consentBinding(request)) {
+        throw new Error('Disclosure changed. Review the current export before retrying.');
+      }
+    };
+  }
+
   async consume(request: DisclosureRunRequest): Promise<{ photoIds: readonly string[]; disclosure: ExportDisclosureIntent }> {
     const token = request.disclosure?.consent ?? '';
     const grant = this.grants.get(token);

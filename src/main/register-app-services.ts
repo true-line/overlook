@@ -1,3 +1,4 @@
+import { applicationEvents } from './application-events.js';
 import { registerPhotoRepairHandlers } from './library/photo-repair-ipc.js';
 import type { RawRepairService } from './import/raw-repair-service.js';
 import path from 'node:path';
@@ -330,7 +331,13 @@ export function registerAppServices(input: AppServicesOptions): () => void {
     authorizationEpoch: options.authorizationEpoch,
     confirm: confirmDisclosureWidening,
   });
-  registerExportHandlers(options.getExport, options.getActivity, exportDestinationAuthority, disclosureConsent);
+  registerExportHandlers(options.getExport, options.getActivity, exportDestinationAuthority, disclosureConsent, {
+    context: () => {
+      options.requireContentAccess();
+      return JSON.stringify([options.activeLibraryId(), options.authorizationEpoch()]);
+    },
+    onLibraryChanged: applicationEvents.onLibraryChanged,
+  });
   registerPortableHandlers(options.getPortablePackages, options.requireContentAccess);
   registerNativeDragHandlers(options.getNativeDrag, options.requireContentAccess);
   registerPhotoKitHandlers(options.getPhotoKit, options.requireContentAccess, options.onImported, options.getActivity, disclosureConsent);

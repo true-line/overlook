@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 
 import { createActivityFacade } from '../../src/main/activity/activity-publication.js';
+import { run } from '../../src/main/db/sql.js';
+import type { ExportDisclosureIntent } from '../../src/main/export/export-engine.js';
 import { ExportDestinationAuthority } from '../../src/main/export/export-destination-authority.js';
 import { registerExportHandlersWith } from '../../src/main/export/export-ipc.js';
 import type { ExportFacade } from '../../src/main/ipc.js';
@@ -269,4 +271,92 @@ describe('filesystem export consent adapters (#1141)', () => {
       });
     }
   }
+});
+
+test('Drive rejects a picker grant from another library and revokes active uploads after disclosure changes', async (t) => {
+  const fixture = consentFixture(t);
+  const handlers: Handlers = new Map();
+  const listeners = new Set<() => void>();
+  let uploadStarted!: (value: { signal: AbortSignal; disclosure: ExportDisclosureIntent }) => void;
+  fixture.photos.createAlbum('private-collection', 'Private collection');
+  fixture.service.setOverride('collection', 'private-collection', 'captureTime', 'private');
+  let calls = 0;
+  const facade = stubFacade({
+    pickDriveDestination: () =>
+      Promise.resolve({
+        folder: { id: 'drive-folder', name: 'Drive folder' },
+        account: { id: 'test-account', label: 'test@example.test' },
+      }),
+    run: (_ids, _path, _format, _metadata, _edits, disclosure, _portable, drive) => {
+      calls += 1;
+      assert.ok(drive);
+      assert.ok(disclosure);
+      uploadStarted({ signal: drive.signal, disclosure });
+      return new Promise((resolve) => drive.signal.addEventListener('abort', () => resolve(RESULT), { once: true }));
+    },
+  });
+  registerExportHandlersWith(
+    () => facade,
+    undefined,
+    new ExportDestinationAuthority(),
+    fixture.authority,
+    {
+      handle: (channel, handler) => {
+        handlers.set(channel, handler);
+      },
+    },
+    (channel, handler) => wrapHandler(channel, handler, { reportError: () => undefined }),
+    {
+      context: () => JSON.stringify([fixture.state.library, fixture.state.epoch]),
+      onLibraryChanged: (listener) => {
+        listeners.add(listener);
+        return () => {
+          listeners.delete(listener);
+        };
+      },
+    },
+  );
+  const options = { destinationKind: 'google-drive', photoIds: ['P1'], mode: 'original', disclosure: fixture.wire() };
+  const pick = async (): Promise<string> => {
+    const picked = channels.exportPickDestination.response.parse(
+      await invokeExport(handlers, channels.exportPickDestination.name, { intent: { operation: 'selected', ...options } }),
+    );
+    assert.ok(picked.authorization);
+    return picked.authorization;
+  };
+  const stale = await pick();
+  fixture.state.library = 'cloned-library-with-the-same-photo-ids';
+  fixture.state.epoch += 1;
+  assert.deepEqual(await invokeExport(handlers, channels.exportRun.name, { ...options, authorization: stale }), FAILED);
+  assert.equal(calls, 0);
+
+  const start = async () => {
+    const authorization = await pick();
+    const started = new Promise<{ signal: AbortSignal; disclosure: ExportDisclosureIntent }>((resolve) => {
+      uploadStarted = resolve;
+    });
+    const running = invokeExport(handlers, channels.exportRun.name, { ...options, authorization });
+    return { running, ...(await started) };
+  };
+  const { running, signal } = await start();
+  assert.equal(signal.aborted, false);
+  fixture.photos.addToAlbum('private-collection', ['P1']);
+  for (const notify of listeners) notify();
+  assert.equal(signal.aborted, true);
+  assert.deepEqual(await running, RESULT);
+  assert.equal(calls, 1);
+  assert.equal(listeners.size, 0);
+
+  run(fixture.db, "UPDATE photos SET file_kind = 'raw', gps_lat = NULL, gps_lon = NULL WHERE id = 'P1'");
+  const repair = await start();
+  const raw = fixture.photos.get('P1');
+  assert.ok(raw);
+  assert.ok(fixture.photos.repairPreviewMetadata(raw.id, { ...raw, gpsLat: 42, gpsLon: 3 }));
+  // The background repair pass has withheld its batched library event.
+  assert.equal(repair.signal.aborted, false);
+  assert.throws(() => repair.disclosure.assertCurrent?.(), /Disclosure changed/u);
+  assert.equal(repair.signal.aborted, true);
+  assert.deepEqual(await repair.running, RESULT);
+  assert.equal(calls, 2);
+  assert.equal(listeners.size, 0);
 });
