@@ -16,6 +16,7 @@ export const portableCredentialProblem = z.enum([
   'unsupported-profile',
   'credential-profile-mismatch',
   'invalid-package-or-credential',
+  'key-store-unavailable',
   'remembered-key-unusable',
 ]);
 export type PortableCredentialProblem = z.output<typeof portableCredentialProblem>;
@@ -40,7 +41,7 @@ export const portableChannels = {
   portableRemember: channel(
     'portable:remember-key',
     z.strictObject({ password, label: z.string().trim().min(1).max(80) }),
-    z.object({ remembered: z.boolean(), problem: portableCredentialProblem.optional() }),
+    z.object({ remembered: z.boolean(), problem: portableCredentialProblem.optional(), keyId: id.optional() }),
   ),
   portableForget: channel('portable:forget-key', z.strictObject({ id }), z.object({ removed: z.boolean() })),
   portableOpen: channel(
@@ -50,6 +51,7 @@ export const portableChannels = {
       verified: z.boolean(),
       path: z.string().nullable(),
       problem: z.union([portableCredentialProblem, z.literal('insufficient-space')]).optional(),
+      keyId: id.optional(),
     }),
   ),
   portableCancel: channel('portable:cancel', z.strictObject({}), z.object({})),

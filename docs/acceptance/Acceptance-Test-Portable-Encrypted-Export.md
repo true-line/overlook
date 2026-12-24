@@ -78,9 +78,11 @@ TypeScript age library sealed the single identity line at scrypt
    was created by the failed operation.
 4. Import the same key again while the OS can still unlock its saved record.
    Confirm that Keyring reports the key available and the record stays intact.
-   Repeat after a synthetic portable key-store reset. Check that the import
-   reports an unusable remembered key, and that neither failed import nor
-   failed remembered extraction replaces the record or publishes files.
+   Repeat after a synthetic portable key-store reset and check the unlock
+   and retry guidance. Then simulate a record that unseals to a different
+   identity and check that the recovery message identifies the same key
+   fingerprint shown in the Keyring. Neither failed import nor failed
+   remembered extraction replaces the record or publishes files.
    Verify with the saved key file and password, confirm **Forget…** for the
    unusable record, and re-import. Repeat for both identity profiles.
 

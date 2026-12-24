@@ -18,7 +18,11 @@ interface Measurement {
   readonly additionalRssBytes: number;
 }
 
-async function measure<T>(measurements: Measurement[], operation: string, run: () => Promise<T>): Promise<T> {
+export async function measurePortableCustodyOperation<T>(
+  measurements: Measurement[],
+  operation: string,
+  run: () => Promise<T>,
+): Promise<T> {
   const started = performance.now();
   const baseline = process.memoryUsage.rss();
   let peak = baseline;
@@ -26,17 +30,21 @@ async function measure<T>(measurements: Measurement[], operation: string, run: (
     peak = Math.max(peak, process.memoryUsage.rss());
   };
   const timer = setInterval(sample, 10);
+  let value: T;
+  let measurement: Measurement;
   try {
-    return await run();
+    value = await run();
   } finally {
     clearInterval(timer);
     sample();
     const wallMs = Math.round(performance.now() - started);
     const additionalRssBytes = peak - baseline;
-    measurements.push({ operation, wallMs, additionalRssBytes });
-    assert(wallMs <= MAX_OPERATION_MS, `${operation} exceeded its scoped time budget`);
-    assert(additionalRssBytes <= MAX_RSS_INCREASE, `${operation} exceeded its scoped RSS budget`);
+    measurement = { operation, wallMs, additionalRssBytes };
+    measurements.push(measurement);
   }
+  assert(measurement.wallMs <= MAX_OPERATION_MS, `${operation} exceeded its scoped time budget`);
+  assert(measurement.additionalRssBytes <= MAX_RSS_INCREASE, `${operation} exceeded its scoped RSS budget`);
+  return value;
 }
 
 function cancelWorkerOutput(file: string, password: string): Promise<void> {
@@ -95,7 +103,8 @@ async function exerciseFixture(
     saveKeyFile: () => Promise.resolve(null),
     confirmForget: () => Promise.resolve(false),
   });
-  const measured = <T>(operation: string, run: () => Promise<T>): Promise<T> => measure(measurements, `${name}-${operation}`, run);
+  const measured = <T>(operation: string, run: () => Promise<T>): Promise<T> =>
+    measurePortableCustodyOperation(measurements, `${name}-${operation}`, run);
   const remember = () => service.remember(fixture.password, 'Synthetic portable probe key');
   try {
     if (probe.phase === 'remember') {

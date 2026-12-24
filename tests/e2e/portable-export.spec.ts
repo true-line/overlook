@@ -386,13 +386,21 @@ for (const [name, fixtureName, packageField, directoryName] of [
   test(`Settings rejects an unusable remembered ${name} key and permits explicit recovery`, async ({ launchOverlook }) => {
     test.setTimeout(120_000);
     const fixture = frozenPortableFixture<KeyedFixture & Record<typeof packageField, string>>(fixtureName);
+    const otherFixture =
+      name === 'hybrid'
+        ? { name: 'v1.json', field: 'identityPackage', directory: '' }
+        : { name: 'hybrid.json', field: 'hybridPackage', directory: 'hybrid' };
+    const other = frozenPortableFixture<KeyedFixture & Record<string, string>>(otherFixture.name);
     const root = mkE2eTmpDir('overlook-portable-custody-');
     const source = path.join(root, 'input.age');
     const key = path.join(root, 'input.key.age');
     const extraction = path.join(root, 'output');
     mkdirSync(extraction);
-    writeFileSync(source, Buffer.from(fixture[packageField], 'base64'));
-    writeFileSync(key, Buffer.from(fixture.identityFile, 'base64'));
+    const stageFixture = (encoded: string, identityFile: string): void => {
+      writeFileSync(source, Buffer.from(encoded, 'base64'));
+      writeFileSync(key, Buffer.from(identityFile, 'base64'));
+    };
+    stageFixture(fixture[packageField], fixture.identityFile);
     const env = {
       OVERLOOK_SEED: '4',
       OVERLOOK_PORTABLE_PACKAGE_INPUT: source,
@@ -412,29 +420,48 @@ for (const [name, fixtureName, packageField, directoryName] of [
     const original = readFileSync(recordPath);
     await importToSettings(first.page, fixture.password);
     expect(readFileSync(recordPath)).toEqual(original);
+    stageFixture(other[otherFixture.field] ?? '', other.identityFile);
+    await importToSettings(first.page, other.password);
+    stageFixture(fixture[packageField], fixture.identityFile);
+    const otherDirectory = path.join(first.userData, 'portable-keys', otherFixture.directory);
+    const otherRecord = readdirSync(otherDirectory).find((entry) => entry.endsWith('.json'));
+    if (otherRecord === undefined) throw new Error('The second key was not recorded');
+    const otherPath = path.join(otherDirectory, otherRecord);
+    const otherBytes = readFileSync(otherPath);
     await first.close();
 
     const reset = await launchOverlook({ userData: first.userData, env: { ...env, OVERLOOK_E2E_PORTABLE_KEYSTORE_EPOCH: '2' } });
-    const privacy = await privacyPanel(reset.page);
-    const unusable = 'This device cannot open the remembered key.';
-    await importToSettings(reset.page, fixture.password, unusable);
+    await privacyPanel(reset.page);
+    await importToSettings(reset.page, fixture.password, 'Unlock the key store and retry');
+    expect(readFileSync(recordPath)).toEqual(original);
+    await reset.close();
+
+    const entry = JSON.parse(original.toString('utf8')) as { sealed: string };
+    const swapped = JSON.parse(otherBytes.toString('utf8')) as { sealed: string };
+    const misplaced = JSON.stringify({ ...entry, sealed: swapped.sealed });
+    writeFileSync(recordPath, misplaced);
+    const recovered = await launchOverlook({ userData: first.userData, env: { ...env, OVERLOOK_E2E_PORTABLE_KEYSTORE_EPOCH: '1' } });
+    const privacy = await privacyPanel(recovered.page);
+    const shortId = record.slice(0, 12);
+    await importToSettings(recovered.page, fixture.password, `Remembered key ${shortId} is invalid.`);
     const row = privacy.getByRole('listitem').filter({ hasText: record.slice(0, 12) });
     await row.getByRole('button', { name: 'Open encrypted export…' }).click();
-    const dialog = reset.page.getByRole('dialog', { name: 'Open encrypted export', exact: true });
+    const dialog = recovered.page.getByRole('dialog', { name: 'Open encrypted export', exact: true });
     await dialog.getByRole('button', { name: 'Extract files…' }).click();
-    await expect(dialog.getByRole('alert')).toContainText('choose Forget for this key, then import it again.');
+    await expect(dialog.getByRole('alert')).toContainText(`choose Forget for key ${shortId}, then import it again.`);
     await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
     expect(readdirSync(extraction)).toEqual([]);
-    expect(readdirSync(keyDirectory)).toEqual([record]);
-    expect(readFileSync(recordPath)).toEqual(original);
+    expect(readdirSync(keyDirectory).filter((entry) => entry.endsWith('.json'))).toEqual([record]);
+    expect(readFileSync(recordPath, 'utf8')).toBe(misplaced);
 
     await privacy.getByRole('button', { name: 'Open encrypted export…' }).first().click();
-    await verifyToSettings(reset.page, fixture.password);
-    await confirmNativeForget(reset.app);
+    await verifyToSettings(recovered.page, fixture.password);
+    await confirmNativeForget(recovered.app);
     await row.getByRole('button', { name: 'Forget…' }).click();
     await expect(row).toHaveCount(0);
-    await importToSettings(reset.page, fixture.password);
+    await importToSettings(recovered.page, fixture.password);
     await row.getByRole('button', { name: 'Open encrypted export…' }).click();
-    await verifyToSettings(reset.page);
+    await verifyToSettings(recovered.page);
+    expect(readFileSync(otherPath)).toEqual(otherBytes);
   });
 }

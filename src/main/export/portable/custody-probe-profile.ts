@@ -21,28 +21,34 @@ function isPackagedArchive(appPath: string): boolean {
   }
 }
 
-export function portableCustodyProfileIfRequested(app: {
-  readonly isPackaged: boolean;
-  getAppPath?(): string;
-}): PortableCustodyProbe | undefined {
-  if (
-    typeof __OVERLOOK_PORTABLE_CUSTODY_PROBE__ !== 'boolean' ||
-    !__OVERLOOK_PORTABLE_CUSTODY_PROBE__ ||
-    !process.argv.includes('--overlook-portable-custody-probe')
-  )
-    return undefined;
-  if (process.env['GITHUB_ACTIONS'] !== 'true' || process.env['RUNNER_ENVIRONMENT'] !== 'github-hosted') {
+interface ProbeEnvironment {
+  readonly included: boolean;
+  readonly argv: readonly string[];
+  readonly env: NodeJS.ProcessEnv;
+  readonly platform: NodeJS.Platform;
+}
+
+type ProbeApp = { readonly isPackaged: boolean; getAppPath?(): string };
+
+export function portableCustodyProfileIfRequested(app: ProbeApp): PortableCustodyProbe | undefined {
+  if (typeof __OVERLOOK_PORTABLE_CUSTODY_PROBE__ !== 'boolean' || !__OVERLOOK_PORTABLE_CUSTODY_PROBE__) return undefined;
+  return readPortableCustodyProbe(app, { included: true, argv: process.argv, env: process.env, platform: process.platform });
+}
+
+export function readPortableCustodyProbe(
+  app: ProbeApp,
+  { included, argv, env, platform }: ProbeEnvironment,
+): PortableCustodyProbe | undefined {
+  if (!included || !argv.includes('--overlook-portable-custody-probe')) return undefined;
+  if (env['GITHUB_ACTIONS'] !== 'true' || env['RUNNER_ENVIRONMENT'] !== 'github-hosted') {
     throw new Error('Portable custody probe requires a disposable GitHub-hosted runner');
   }
-  const archive = process.platform === 'win32' && process.env['OVERLOOK_PORTABLE_CUSTODY_ARCHIVE'] === '1';
-  if (
-    (process.platform !== 'win32' && process.platform !== 'darwin') ||
-    (!app.isPackaged && !(archive && isPackagedArchive(app.getAppPath?.() ?? '')))
-  ) {
+  const archive = platform === 'win32' && env['OVERLOOK_PORTABLE_CUSTODY_ARCHIVE'] === '1';
+  if ((platform !== 'win32' && platform !== 'darwin') || (!app.isPackaged && !(archive && isPackagedArchive(app.getAppPath?.() ?? '')))) {
     throw new Error('Portable custody probe requires a native macOS or Windows application package');
   }
-  const requested = process.env['OVERLOOK_PORTABLE_CUSTODY_PROFILE'] ?? '';
-  const phase = process.env['OVERLOOK_PORTABLE_CUSTODY_PHASE'];
+  const requested = env['OVERLOOK_PORTABLE_CUSTODY_PROFILE'] ?? '';
+  const phase = env['OVERLOOK_PORTABLE_CUSTODY_PHASE'];
   if (!path.isAbsolute(requested) || (phase !== 'remember' && phase !== 'reopen'))
     throw new Error('Invalid portable custody probe request');
   const profile = realpathSync.native(requested);

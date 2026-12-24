@@ -482,9 +482,18 @@ for (const [fixtureName, packageField, directoryName] of [
     const records = path.join(root, 'keys');
     const sealed = new Map<string, string>();
     let next = 0;
+    let available = true;
     let onUnseal = () => {};
-    const keys = new PortableKeyring(records, {
-      available: () => Promise.resolve(true),
+    let afterCommit = () => {};
+    class ObservableKeyring extends PortableKeyring {
+      override async remember(...args: Parameters<PortableKeyring['remember']>) {
+        const entry = await super.remember(...args);
+        afterCommit();
+        return entry;
+      }
+    }
+    const keys = new ObservableKeyring(records, {
+      available: () => Promise.resolve(available),
       encrypt(identity) {
         const opaque = String(++next);
         sealed.set(opaque, identity);
@@ -509,7 +518,9 @@ for (const [fixtureName, packageField, directoryName] of [
       saveKeyFile: () => Promise.resolve(null),
       confirmForget: () => Promise.resolve(true),
     });
+    afterCommit = () => service.cancel();
     assert.deepEqual(await service.remember(password, 'Original label'), { remembered: true });
+    afterCommit = () => {};
     const [entry] = (await service.list()).keys;
     assert(entry !== undefined);
     const record = path.join(records, directoryName, `${entry.id}.json`);
@@ -521,9 +532,19 @@ for (const [fixtureName, packageField, directoryName] of [
     onUnseal = () => service.cancel();
     await assert.rejects(service.remember(password, 'Cancelled duplicate'), { name: 'AbortError' });
     onUnseal = () => {};
+    available = false;
+    await assert.rejects(service.remember(password, 'Locked store'), { message: 'key-store-unavailable' });
+    await assert.rejects(service.open({ kind: 'remembered', id: entry.id }, true), { message: 'key-store-unavailable' });
+    available = true;
+    assert.deepEqual(await service.remember(password, 'Retry after unlock'), { remembered: true });
     sealed.clear();
-    await assert.rejects(service.remember(password, 'Rejected duplicate'), { message: 'remembered-key-unusable' });
-    await assert.rejects(service.open({ kind: 'remembered', id: entry.id }, true), { message: 'remembered-key-unusable' });
+    await assert.rejects(service.remember(password, 'Rejected unseal'), { message: 'key-store-unavailable' });
+    sealed.set('1', 'invalid decrypted identity');
+    await assert.rejects(service.remember(password, 'Rejected duplicate'), { message: 'remembered-key-unusable', keyId: entry.id });
+    await assert.rejects(service.open({ kind: 'remembered', id: entry.id }, true), {
+      message: 'remembered-key-unusable',
+      keyId: entry.id,
+    });
     assert.deepEqual(await readFile(record), original);
     assert.deepEqual(await readdir(target), []);
     assert.deepEqual(await readdir(path.join(root, 'portable-ciphertext')), []);

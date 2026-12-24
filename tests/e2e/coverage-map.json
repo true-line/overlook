@@ -34,7 +34,7 @@
         { "type": "unit-dom", "paths": ["tests/export/portable-package.test.ts"] },
         {
           "type": "manual",
-          "reason": "Settings tests cover re-import and explicit recovery after a synthetic key-store reset for both profiles. Follow docs/acceptance/Acceptance-Test-Portable-Encrypted-Export.md for native OS custody."
+          "reason": "Settings tests cover retry after a synthetic key-store reset and identify the exact invalid record for both profiles. Follow docs/acceptance/Acceptance-Test-Portable-Encrypted-Export.md for native OS custody."
         }
       ]
     },

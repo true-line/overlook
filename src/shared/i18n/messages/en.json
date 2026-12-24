@@ -3305,6 +3305,9 @@
   "portable.keyring.keyPassword": {
     "defaultMessage": "Key file password"
   },
+  "portable.keyring.keyStoreUnavailable": {
+    "defaultMessage": "The operating system could not unlock the key store or open the remembered key. Unlock the key store and retry, or open the package with your saved key file and password."
+  },
   "portable.keyring.mismatch": {
     "defaultMessage": "Choose a password or key file that matches this package."
   },
@@ -3324,7 +3327,7 @@
     "defaultMessage": "Import package key"
   },
   "portable.keyring.rememberedUnusable": {
-    "defaultMessage": "This device cannot open the remembered key. Open the package with your saved key file and password. To remember it again, choose Forget for this key, then import it again."
+    "defaultMessage": "Remembered key {keyId} is invalid. Open the package with your saved key file and password. To remember it again, choose Forget for key {keyId}, then import it again."
   },
   "portable.keyring.space": {
     "defaultMessage": "There is not enough free space to extract this package. Free up space or choose another folder."

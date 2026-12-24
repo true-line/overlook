@@ -3,8 +3,15 @@ import { ipcMain } from 'electron';
 import { channels } from '../../shared/ipc/channels.js';
 import { wrapHandler } from '../../shared/ipc/registry.js';
 import type { PortablePackageService } from './portable/service.js';
-import { PortableCredentialError } from './portable/credential-problem.js';
+import { PortableCredentialError, RememberedKeyUnusableError } from './portable/credential-problem.js';
 import { PortableSpaceError } from './portable/staging.js';
+
+function credentialFailure(error: PortableCredentialError) {
+  return {
+    problem: error.problem,
+    ...(error instanceof RememberedKeyUnusableError ? { keyId: error.keyId } : {}),
+  };
+}
 
 export function registerPortableHandlers(getService: () => PortablePackageService, admit: () => void): void {
   ipcMain.handle(channels.portableKeys.name, (_event, request: unknown) =>
@@ -19,7 +26,7 @@ export function registerPortableHandlers(getService: () => PortablePackageServic
       try {
         return await getService().remember(password, label);
       } catch (error) {
-        if (error instanceof PortableCredentialError) return { remembered: false, problem: error.problem };
+        if (error instanceof PortableCredentialError) return { remembered: false, ...credentialFailure(error) };
         throw error;
       }
     })(request),
@@ -37,7 +44,7 @@ export function registerPortableHandlers(getService: () => PortablePackageServic
         return await getService().open(credential, extract);
       } catch (error) {
         if (error instanceof PortableSpaceError) return { verified: false, path: null, problem: 'insufficient-space' as const };
-        if (error instanceof PortableCredentialError) return { verified: false, path: null, problem: error.problem };
+        if (error instanceof PortableCredentialError) return { verified: false, path: null, ...credentialFailure(error) };
         throw error;
       }
     })(request),
