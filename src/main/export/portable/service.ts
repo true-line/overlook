@@ -96,6 +96,7 @@ export class PortablePackageService {
       admit();
       if (verified?.kind !== 'identity') return { remembered: false };
       await this.options.keys.remember(verified.value, label, admit);
+      admit();
       return { remembered: true };
     });
   }

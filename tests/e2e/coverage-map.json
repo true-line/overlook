@@ -34,7 +34,7 @@
         { "type": "unit-dom", "paths": ["tests/export/portable-package.test.ts"] },
         {
           "type": "manual",
-          "reason": "Follow docs/acceptance/Acceptance-Test-Portable-Encrypted-Export.md for hybrid recovery and Forget using production OS key storage."
+          "reason": "Settings tests cover re-import and explicit recovery after a synthetic key-store reset for both profiles. Follow docs/acceptance/Acceptance-Test-Portable-Encrypted-Export.md for native OS custody."
         }
       ]
     },

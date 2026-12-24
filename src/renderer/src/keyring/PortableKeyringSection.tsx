@@ -39,7 +39,7 @@ const messages = defineMessages({
   close: { id: 'portable.keyring.close', defaultMessage: 'Close' },
   verified: { id: 'portable.keyring.verified', defaultMessage: 'The encrypted package and its contents verified successfully.' },
   extracted: { id: 'portable.keyring.extracted', defaultMessage: 'Verified files were extracted.' },
-  imported: { id: 'portable.keyring.imported', defaultMessage: 'The verified package key was added to Keyring.' },
+  imported: { id: 'portable.keyring.imported', defaultMessage: 'The verified package key is available in Keyring.' },
   error: { id: 'portable.keyring.error', defaultMessage: 'The package, credential, or destination could not be verified.' },
   unsupported: {
     id: 'portable.keyring.unsupported',
@@ -52,6 +52,11 @@ const messages = defineMessages({
   invalid: {
     id: 'portable.keyring.invalid',
     defaultMessage: 'The package or credential could not be verified. Check the files and password and try again.',
+  },
+  rememberedUnusable: {
+    id: 'portable.keyring.rememberedUnusable',
+    defaultMessage:
+      'This device cannot open the remembered key. Open the package with your saved key file and password. To remember it again, choose Forget for this key, then import it again.',
   },
   space: {
     id: 'portable.keyring.space',
@@ -68,6 +73,7 @@ const problemStatus = {
   'unsupported-profile': 'unsupported',
   'credential-profile-mismatch': 'mismatch',
   'invalid-package-or-credential': 'invalid',
+  'remembered-key-unusable': 'rememberedUnusable',
   'insufficient-space': 'space',
 } as const satisfies Record<PackageProblem, keyof typeof messages>;
 
@@ -245,7 +251,12 @@ function PortablePackageDialog({ mode, onClose }: { readonly mode: DialogMode; r
         ) : null}
         {complete ? <p role="status">{intl.formatMessage(messages[status])}</p> : null}
         {path === null ? null : <CopyableValue value={path} label={intl.formatMessage(messages.extractedPath)} />}
-        {status === 'error' || status === 'space' || status === 'unsupported' || status === 'invalid' || status === 'mismatch' ? (
+        {status === 'error' ||
+        status === 'space' ||
+        status === 'unsupported' ||
+        status === 'invalid' ||
+        status === 'mismatch' ||
+        status === 'rememberedUnusable' ? (
           <p role="alert">{intl.formatMessage(messages[status])}</p>
         ) : null}
       </div>

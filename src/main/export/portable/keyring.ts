@@ -25,6 +25,7 @@ type Entry = z.output<typeof legacyEntry> | z.output<typeof hybridEntry>;
 type StoredEntry =
   { readonly profile: PortableIdentityProfile; readonly entry: Entry } | { readonly profile: 'unsupported'; readonly id: string };
 type LocatedEntry = StoredEntry & { readonly directoryIdentity: string | null };
+type LocatedIdentity = Exclude<LocatedEntry, { readonly profile: 'unsupported' }>;
 export type PortableKeyEntry = {
   readonly id: string;
   readonly label: string;
@@ -79,6 +80,8 @@ export class PortableKeyring {
     admit();
     if (current !== null) {
       if (current.profile !== profile) throw new Error('Conflicting portable Keyring entries');
+      await this.unseal(current, admit);
+      admit();
       return publicEntry(current);
     }
     return publicEntry({ profile, entry: await this.writeIdentity(canonical, { id, label, profile }, admit) });
@@ -93,20 +96,33 @@ export class PortableKeyring {
       throw new PortableCredentialError('credential-profile-mismatch');
     }
     const { entry, profile } = stored;
-    if (!(await this.seal.available())) throw new Error('The operating system key store is unavailable');
+    const restored = await this.unseal(stored, admit);
+    if (restored.shouldReEncrypt) await this.writeIdentity(restored.identity, { id, label: entry.label, profile }, admit);
+    admit();
+    return restored.identity;
+  }
+
+  private async unseal(stored: LocatedIdentity, admit: () => void): Promise<{ identity: string; shouldReEncrypt: boolean }> {
+    const { entry, profile } = stored;
+    const unusable = (): PortableCredentialError => new PortableCredentialError('remembered-key-unusable');
     await this.checkHybridDirectory(stored.directoryIdentity);
     admit();
-    const decrypted = await this.seal.decrypt(Buffer.from(entry.sealed, 'base64'));
-    admit();
-    const restored = await validatedPortableIdentity(decrypted.result);
-    if (restored.profile !== profile || recipientID(restored.recipient) !== id) {
-      throw new PortableCredentialError('invalid-package-or-credential');
+    let result;
+    try {
+      if (!(await this.seal.available())) throw unusable();
+      admit();
+      const decrypted = await this.seal.decrypt(Buffer.from(entry.sealed, 'base64'));
+      admit();
+      const restored = await validatedPortableIdentity(decrypted.result);
+      if (restored.profile !== profile || recipientID(restored.recipient) !== entry.id) throw unusable();
+      result = { identity: restored.identity, shouldReEncrypt: decrypted.shouldReEncrypt };
+    } catch {
+      admit();
+      throw unusable();
     }
     await this.checkHybridDirectory(stored.directoryIdentity);
     admit();
-    if (decrypted.shouldReEncrypt) await this.writeIdentity(restored.identity, { id, label: entry.label, profile }, admit);
-    admit();
-    return restored.identity;
+    return result;
   }
 
   async remove(id: string, admit: () => void): Promise<void> {

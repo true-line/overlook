@@ -12,7 +12,12 @@ function channel<Request extends z.ZodType, Response extends z.ZodType>(
 export const portableProtection = z.enum(['password', 'generated']);
 const password = z.string().max(1024);
 const id = z.string().regex(/^[a-f0-9]{64}$/u);
-export const portableCredentialProblem = z.enum(['unsupported-profile', 'credential-profile-mismatch', 'invalid-package-or-credential']);
+export const portableCredentialProblem = z.enum([
+  'unsupported-profile',
+  'credential-profile-mismatch',
+  'invalid-package-or-credential',
+  'remembered-key-unusable',
+]);
 export type PortableCredentialProblem = z.output<typeof portableCredentialProblem>;
 const keyProfile = z.enum(['x25519', 'mlkem768x25519', 'unsupported']);
 

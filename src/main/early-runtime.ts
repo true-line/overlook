@@ -12,6 +12,7 @@ import { registerSchemePrivileges } from './protocol-privileges.js';
 import { createExternalOpenRuntime, createHeadlessExternalOpenRuntime, type ExternalOpenRuntime } from './import/external-open-runtime.js';
 import { nativeDragProbeProfileIfRequested, type NativeDragProbeProfile } from './native-drag/native-drag-probe-profile.js';
 import { releaseImportSmokeProfileIfRequested } from './release-smoke.js';
+import { portableCustodyProfileIfRequested } from './export/portable/custody-probe-profile.js';
 import { startIntake, type StartupMode } from './startup-intake.js';
 
 export function configureStartupProfile(): {
@@ -31,7 +32,8 @@ export function configureStartupProfile(): {
     process.exit(1);
   }
   if (nativeDragProbe !== undefined) app.once('quit', nativeDragProbe.dispose);
-  const packagedProfile = nativeDragProbe?.path ?? releaseImportSmokeProfileIfRequested(app);
+  const portableCustodyProbe = portableCustodyProfileIfRequested(app);
+  const packagedProfile = portableCustodyProbe?.profile ?? nativeDragProbe?.path ?? releaseImportSmokeProfileIfRequested(app);
   return {
     userDataOverride: configureAppProfile(app, process.env['OVERLOOK_USER_DATA'], packagedProfile),
     nativeDragProbe,

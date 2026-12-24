@@ -166,7 +166,7 @@ test('portable export recovers all three payload modes with standard age and ope
   ).toBeVisible();
   await receivingPage.getByLabel('Key file password', { exact: true }).fill(PASSWORD);
   await receivingPage.getByRole('button', { name: 'Choose key and package…' }).click();
-  await expect(receivingPage.getByText('The verified package key was added to Keyring.')).toBeVisible();
+  await expect(receivingPage.getByText('The verified package key is available in Keyring.')).toBeVisible();
   await receivingPage.getByRole('button', { name: 'Close', exact: true }).last().click();
   const remembered = receivingPage.getByRole('listitem').filter({ hasText: 'Portable export key' });
   await remembered.getByRole('button', { name: 'Open encrypted export…' }).click();
@@ -205,7 +205,7 @@ async function verifyToSettings(page: Page, password?: string) {
   await dialog.getByRole('button', { name: 'Close', exact: true }).last().click();
 }
 
-async function importToSettings(page: Page, password: string, expected = 'The verified package key was added to Keyring.') {
+async function importToSettings(page: Page, password: string, expected = 'The verified package key is available in Keyring.') {
   await page.getByRole('button', { name: 'Import package key…' }).click();
   const dialog = page.getByRole('dialog', { name: 'Import package key', exact: true });
   await dialog.getByLabel('Key file password', { exact: true }).fill(password);
@@ -378,3 +378,63 @@ test('frozen hybrid recipient recovery and Keyring upgrade, downgrade and re-upg
   await upgradedPrivacy.getByRole('button', { name: 'Open encrypted export…' }).click();
   await verifyToSettings(upgraded.page, hybrid.password);
 });
+
+for (const [name, fixtureName, packageField, directoryName] of [
+  ['X25519', 'v1.json', 'identityPackage', ''],
+  ['hybrid', 'hybrid.json', 'hybridPackage', 'hybrid'],
+] as const) {
+  test(`Settings rejects an unusable remembered ${name} key and permits explicit recovery`, async ({ launchOverlook }) => {
+    test.setTimeout(120_000);
+    const fixture = frozenPortableFixture<KeyedFixture & Record<typeof packageField, string>>(fixtureName);
+    const root = mkE2eTmpDir('overlook-portable-custody-');
+    const source = path.join(root, 'input.age');
+    const key = path.join(root, 'input.key.age');
+    const extraction = path.join(root, 'output');
+    mkdirSync(extraction);
+    writeFileSync(source, Buffer.from(fixture[packageField], 'base64'));
+    writeFileSync(key, Buffer.from(fixture.identityFile, 'base64'));
+    const env = {
+      OVERLOOK_SEED: '4',
+      OVERLOOK_PORTABLE_PACKAGE_INPUT: source,
+      OVERLOOK_PORTABLE_KEY_INPUT: key,
+      OVERLOOK_PORTABLE_EXTRACT_DESTINATION: extraction,
+    };
+    const first = await launchOverlook({
+      prefix: 'overlook-portable-before-reset-',
+      env: { ...env, OVERLOOK_E2E_PORTABLE_KEYSTORE_EPOCH: '1' },
+    });
+    await privacyPanel(first.page);
+    await importToSettings(first.page, fixture.password);
+    const keyDirectory = path.join(first.userData, 'portable-keys', directoryName);
+    const record = readdirSync(keyDirectory).find((name) => name.endsWith('.json'));
+    if (record === undefined) throw new Error('Remembering the fixture did not publish a key');
+    const recordPath = path.join(keyDirectory, record);
+    const original = readFileSync(recordPath);
+    await importToSettings(first.page, fixture.password);
+    expect(readFileSync(recordPath)).toEqual(original);
+    await first.close();
+
+    const reset = await launchOverlook({ userData: first.userData, env: { ...env, OVERLOOK_E2E_PORTABLE_KEYSTORE_EPOCH: '2' } });
+    const privacy = await privacyPanel(reset.page);
+    const unusable = 'This device cannot open the remembered key.';
+    await importToSettings(reset.page, fixture.password, unusable);
+    const row = privacy.getByRole('listitem').filter({ hasText: record.slice(0, 12) });
+    await row.getByRole('button', { name: 'Open encrypted export…' }).click();
+    const dialog = reset.page.getByRole('dialog', { name: 'Open encrypted export', exact: true });
+    await dialog.getByRole('button', { name: 'Extract files…' }).click();
+    await expect(dialog.getByRole('alert')).toContainText('choose Forget for this key, then import it again.');
+    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+    expect(readdirSync(extraction)).toEqual([]);
+    expect(readdirSync(keyDirectory)).toEqual([record]);
+    expect(readFileSync(recordPath)).toEqual(original);
+
+    await privacy.getByRole('button', { name: 'Open encrypted export…' }).first().click();
+    await verifyToSettings(reset.page, fixture.password);
+    await confirmNativeForget(reset.app);
+    await row.getByRole('button', { name: 'Forget…' }).click();
+    await expect(row).toHaveCount(0);
+    await importToSettings(reset.page, fixture.password);
+    await row.getByRole('button', { name: 'Open encrypted export…' }).click();
+    await verifyToSettings(reset.page);
+  });
+}

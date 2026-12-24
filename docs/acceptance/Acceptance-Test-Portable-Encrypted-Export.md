@@ -76,6 +76,13 @@ TypeScript age library sealed the single identity line at scrypt
    profile, or a wrong passphrase. Check for the corresponding unsupported,
    mismatch or verification result, and confirm that no entry or extraction
    was created by the failed operation.
+4. Import the same key again while the OS can still unlock its saved record.
+   Confirm that Keyring reports the key available and the record stays intact.
+   Repeat after a synthetic portable key-store reset. Check that the import
+   reports an unusable remembered key, and that neither failed import nor
+   failed remembered extraction replaces the record or publishes files.
+   Verify with the saved key file and password, confirm **Forget…** for the
+   unusable record, and re-import. Repeat for both identity profiles.
 
 - Verify with a wrong password, unrelated key file, corrupted package, and
   truncated package. Each operation fails without publishing an extraction.
@@ -97,3 +104,29 @@ and fresh-profile Keyring import and extraction. The package unit suite covers
 archive bounds, cryptographic failure, stage ownership, and OS-read revocation.
 The checked-in v1 fixtures retain small synthetic packages for both credential
 types so future readers are checked against their existing bytes.
+
+## Packaged native custody evidence
+
+Dispatch the **Package** workflow with **portable_custody_probe** on the
+candidate branch. Record its exact head and the per-platform job links in
+[#1620](https://github.com/true-line/overlook/issues/1620). The probe builds
+disposable application directories without release signing credentials or
+publication. It is compiled out of standard builds. Hosted macOS uses a
+temporary Keychain. Hosted Windows uses native Electron safe storage under
+the runner account. Both use isolated temporary profiles and the frozen
+synthetic portable fixtures.
+
+The packaged probe remembers and re-imports both profiles, then starts a
+new process. Cancel an extraction after the real OS unseal returns and
+check that the key record stays intact and no files or snapshot remain.
+Cancel a real worker operation at its first decrypted output, then extract
+using the remembered key and compare the recovered bytes. Record elapsed
+time and sampled additional process RSS for each operation. The fixture
+budgets are 45 seconds and 384 MiB above that operation's starting RSS.
+These measurements apply to the scoped fixtures on the identified runtime.
+
+The Windows runner can start the exact packaged archive with pinned
+Electron if the branded executable stalls before its entry point. This
+exercises native DPAPI against the packaged code. Record branded executable
+coverage separately. The probe does not qualify an installed, signed build
+or a provisioning profile.

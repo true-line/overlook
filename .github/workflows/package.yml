@@ -23,6 +23,10 @@ on:
         description: 'Build the signed macOS drag-out candidate and initiation probe (#1028)'
         type: boolean
         default: false
+      portable_custody_probe:
+        description: 'Verify native portable Keyring custody in disposable macOS and Windows packages'
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       # Build a specific ref (the Release workflow pins builds to the tag even
@@ -77,6 +81,7 @@ jobs:
 
   package:
     needs: policy
+    if: inputs.portable_custody_probe != true
     strategy:
       # The legs are independent — let one finish even if another fails.
       fail-fast: false
@@ -407,6 +412,58 @@ jobs:
             release/sbom.cyclonedx.json
             THIRD-PARTY-NOTICES.md
           retention-days: 14
+
+  portable-custody:
+    name: Packaged portable custody (${{ matrix.os }})
+    if: github.event_name == 'workflow_dispatch' && inputs.portable_custody_probe == true
+    needs: policy
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - name: Install dependencies
+        uses: true-line/trueline-agent-ci/.github/actions/bounded-command@8ec38da39c9b43af2181d1f5e5b7e09226c0bfad
+        with:
+          task: Install locked portable probe dependencies
+          executable: ${{ runner.os == 'Windows' && 'npm.cmd' || 'npm' }}
+          arguments-json: '["ci"]'
+          timeout-seconds: '900'
+          attempts: '2'
+          retry-delay-seconds: '5'
+      - name: Build isolated packaged probe
+        shell: bash
+        env:
+          OVERLOOK_PORTABLE_CUSTODY_PROBE: '1'
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            node native/windows-interop/install.cjs x64
+          fi
+          npm run build
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            npx --no-install electron-builder --publish never --win --x64 --dir -c.win.azureSignOptions=null
+            node scripts/verify-windows-arch.mjs x64
+          else
+            npx --no-install electron-builder --publish never --mac --dir -c.mac.identity=-
+          fi
+      - name: Verify packaged macOS Keychain custody
+        if: runner.os == 'macOS'
+        shell: bash
+        run: bash scripts/run-macos-portable-custody.sh
+      - name: Verify packaged Windows DPAPI custody
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: node scripts/verify-portable-custody.mjs
 
   installed-windows-import:
     name: Installed Windows ${{ matrix.arch }} import

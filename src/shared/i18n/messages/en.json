@@ -3291,7 +3291,7 @@
     "defaultMessage": "Choose the saved key file and a package it opens to remember this key on this device."
   },
   "portable.keyring.imported": {
-    "defaultMessage": "The verified package key was added to Keyring."
+    "defaultMessage": "The verified package key is available in Keyring."
   },
   "portable.keyring.invalid": {
     "defaultMessage": "The package or credential could not be verified. Check the files and password and try again."
@@ -3322,6 +3322,9 @@
   },
   "portable.keyring.rememberTitle": {
     "defaultMessage": "Import package key"
+  },
+  "portable.keyring.rememberedUnusable": {
+    "defaultMessage": "This device cannot open the remembered key. Open the package with your saved key file and password. To remember it again, choose Forget for this key, then import it again."
   },
   "portable.keyring.space": {
     "defaultMessage": "There is not enough free space to extract this package. Free up space or choose another folder."
