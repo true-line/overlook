@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { createReadStream, existsSync } from 'node:fs';
 import { copyFile, mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
-import { tmpdir } from 'node:os';
+import { release as osRelease, tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 
@@ -20,13 +20,25 @@ assert(platformDirectory, 'Missing packaged application directory');
 const root = path.join(release, platformDirectory);
 const executable = mac ? path.join(root, 'Overlook.app/Contents/MacOS/Overlook') : path.join(root, 'Overlook.exe');
 const archive = mac ? path.join(root, 'Overlook.app/Contents/Resources/app.asar') : path.join(root, 'resources/app.asar');
-const digest = createHash('sha256');
-for await (const bytes of createReadStream(archive)) digest.update(bytes);
+async function sha256(file) {
+  const digest = createHash('sha256');
+  for await (const bytes of createReadStream(file)) digest.update(bytes);
+  return digest.digest('hex');
+}
+
 console.log(
-  `Native portable custody: ${platform}, ${process.arch}, app.asar SHA-256 ${digest.digest('hex')}, ref ${process.env.GITHUB_SHA}`,
+  `Native portable custody: ${platform}, OS ${osRelease()}, ${process.arch}, app.asar SHA-256 ${await sha256(archive)}, ref ${process.env.GITHUB_SHA}`,
 );
+if (mac) {
+  const signature = await run('/usr/bin/codesign', ['--display', '--verbose=4', path.join(root, 'Overlook.app')]);
+  for (const line of signature.stderr.split('\n')) {
+    if (/^(?:Identifier|CDHash|Signature|TeamIdentifier)=/u.test(line)) console.log(line);
+  }
+}
 
 async function probe(exe, mode) {
+  const executableHash = await sha256(exe);
+  console.log(`${mode} executable SHA-256 ${executableHash}. Both launches use this executable and the same runner account.`);
   const profile = await mkdtemp(path.join(tmpdir(), 'overlook-portable-custody-'));
   try {
     for (const fixture of ['v1.json', 'hybrid.json']) {
@@ -66,8 +78,10 @@ async function probe(exe, mode) {
       assert.equal(report.runtime.platform, process.platform);
       assert.equal(report.runtime.arch, process.arch);
       assert.equal(report.runtime.electron, require('../package.json').devDependencies.electron);
+      assert.equal(report.runtime.application, 'Overlook');
       assert.equal(report.runtime.invocation, mode === 'archive' ? 'pinned-electron-archive' : 'packaged-executable');
     }
+    assert.equal(await sha256(exe), executableHash, 'Probe executable changed between launches');
     return true;
   } finally {
     await rm(profile, { recursive: true, force: true, maxRetries: 4, retryDelay: 500 });

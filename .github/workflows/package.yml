@@ -463,7 +463,10 @@ jobs:
       - name: Verify packaged Windows DPAPI custody
         if: runner.os == 'Windows'
         shell: pwsh
-        run: node scripts/verify-portable-custody.mjs
+        run: |
+          $status = (Get-AuthenticodeSignature -LiteralPath release/win-unpacked/Overlook.exe).Status
+          Write-Host "Branded probe Authenticode status: $status"
+          node scripts/verify-portable-custody.mjs
 
   installed-windows-import:
     name: Installed Windows ${{ matrix.arch }} import

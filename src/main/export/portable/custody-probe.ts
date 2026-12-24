@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createReadStream } from 'node:fs';
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { app } from 'electron';
 import { z } from 'zod';
 
 import { portableKeySealer } from '../portable-presentation.js';
@@ -38,6 +39,19 @@ async function measure<T>(measurements: Measurement[], operation: string, run: (
     assert(wallMs <= MAX_OPERATION_MS, `${operation} exceeded its scoped time budget`);
     assert(additionalRssBytes <= MAX_RSS_INCREASE, `${operation} exceeded its scoped RSS budget`);
   }
+}
+
+function cancelWorkerOutput(file: string, password: string): Promise<void> {
+  const controller = new AbortController();
+  return assert.rejects(
+    withAgeStream('decrypt', { kind: 'password', value: password }, createReadStream(file), controller.signal, async (stream) => {
+      for await (const _chunk of stream) {
+        controller.abort();
+        controller.signal.throwIfAborted();
+      }
+    }),
+    { name: 'AbortError' },
+  );
 }
 
 async function exerciseFixture(probe: PortableCustodyProbe, name: 'v1' | 'hybrid', measurements: Measurement[]): Promise<void> {
@@ -110,24 +124,7 @@ async function exerciseFixture(probe: PortableCustodyProbe, name: 'v1' | 'hybrid
     assert.deepEqual(await readdir(output), [], 'Cancelled extraction published files');
     assert.deepEqual(await readdir(path.join(root, 'portable-ciphertext')), [], 'Cancelled extraction left a snapshot');
     assert(before.equals(await readFile(record)), 'Cancellation rewrote the native record');
-    const workerAbort = new AbortController();
-    await assert.rejects(
-      measured('cancel-worker-output', () =>
-        withAgeStream(
-          'decrypt',
-          { kind: 'password', value: fixture.password },
-          createReadStream(keyFile),
-          workerAbort.signal,
-          async (stream) => {
-            for await (const _chunk of stream) {
-              workerAbort.abort();
-              workerAbort.signal.throwIfAborted();
-            }
-          },
-        ),
-      ),
-      { name: 'AbortError' },
-    );
+    await measured('cancel-worker-output', () => cancelWorkerOutput(keyFile, fixture.password));
 
     const recovered = await measured('extract-after-restart', extract);
     assert(recovered.verified && recovered.path !== null, 'Remembered extraction failed after restart');
@@ -139,13 +136,16 @@ async function exerciseFixture(probe: PortableCustodyProbe, name: 'v1' | 'hybrid
   }
 }
 
-export async function runPortableCustodyProbe(
-  app: { getPath(name: 'userData'): string; exit(code: number): void },
-  probe: PortableCustodyProbe,
-): Promise<void> {
+export async function runPortableCustodyProbe(probe: PortableCustodyProbe): Promise<void> {
   const measurements: Measurement[] = [];
   const result = path.join(probe.profile, `${probe.phase}.json`);
-  const runtime = { platform: process.platform, arch: process.arch, electron: process.versions.electron, invocation: probe.runtime };
+  const runtime = {
+    platform: process.platform,
+    arch: process.arch,
+    electron: process.versions.electron,
+    application: app.getName(),
+    invocation: probe.runtime,
+  };
   try {
     assert.equal(app.getPath('userData'), probe.profile, 'Probe profile did not become Electron userData');
     assert(process.env['OVERLOOK_INSECURE_KEYSTORE'] !== '1', 'Native probe cannot use the test sealer');

@@ -155,7 +155,7 @@ export async function exitForReleaseSmokeIfRequested(
   if (typeof __OVERLOOK_PORTABLE_CUSTODY_PROBE__ === 'boolean' && __OVERLOOK_PORTABLE_CUSTODY_PROBE__) {
     const portableProbe = portableCustodyProfileIfRequested(app);
     if (portableProbe !== undefined) {
-      await runPortableCustodyProbe(app, portableProbe);
+      await runPortableCustodyProbe(portableProbe);
       return true;
     }
   }
