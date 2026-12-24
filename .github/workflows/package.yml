@@ -451,7 +451,16 @@ jobs:
           fi
           npm run build
           if [ "$RUNNER_OS" = "Windows" ]; then
-            npx --no-install electron-builder --publish never --win --x64 --dir -c.win.azureSignOptions=null
+            # The CLI treats a null override as text. Remove the signing
+            # provider only from this disposable probe configuration.
+            probe_config="$RUNNER_TEMP/overlook-portable-probe-builder.json"
+            node -e '
+              const { readFileSync, writeFileSync } = require("node:fs");
+              const config = require("yaml").parse(readFileSync("electron-builder.yml", "utf8"));
+              delete config.win.azureSignOptions;
+              writeFileSync(process.argv[1], JSON.stringify(config), { flag: "wx" });
+            ' "$probe_config"
+            npx --no-install electron-builder --publish never --win --x64 --dir --config "$probe_config"
             node scripts/verify-windows-arch.mjs x64
           else
             npx --no-install electron-builder --publish never --mac --dir -c.mac.identity=-
