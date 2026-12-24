@@ -246,15 +246,11 @@ Only the specified single recipient is allowed. Reject additional or
 mixed stanzas, including a simultaneous X25519 stanza that would let the
 same package open with a legacy key. Reject unsupported version lines
 and unknown stanza names as unsupported. Reject truncation, extra
-arguments, invalid encodings, and over-budget headers as invalid. Check
-the package profile on the selected open handle or extraction snapshot
-before opening a sealed identity or releasing a remembered one. For a
-recognized profile, a wrong credential type or key profile gets an
-explicit mismatch result. An identity of the right profile that fails
-authentication follows the existing wrong-key or damaged-file path.
-Do not retry as another profile or pass unrecognized input to a
-different decryptor. No unsupported or failed open may publish
-plaintext or add an entry to Keyring.
+arguments, invalid encodings, and over-budget headers as invalid. For a
+recognized profile, a wrong credential type or key profile gets a mismatch
+result. An identity of the right profile that fails authentication follows
+the wrong-key or damaged-file path. Each operation attempts only its admitted
+profile. A failed open publishes no plaintext or Keyring entry.
 
 Both `.key.age` files use the existing binary age scrypt envelope. Keep
 the 4 KiB input file ceiling, 1 KiB header ceiling, exact scrypt work factor
@@ -264,11 +260,57 @@ one canonical uppercase Bech32 identity with an optional LF. The existing
 identity starts with `AGE-SECRET-KEY-1` and is 74 bytes without LF. A
 hybrid identity starts with `AGE-SECRET-KEY-PQ-1` and is 77 bytes without
 LF. Check the exact format and validate the identity through the library's
-public API. Reject a well-framed unknown identity prefix as unsupported
-and malformed, multi-line or over-budget plaintext as invalid. A `.key.age`
+public API. For rejection routing, an unknown native or plugin identity
+has one uppercase ASCII token, an `AGE-SECRET-KEY-<TYPE>-1` or
+`AGE-PLUGIN-<NAME>-1` prefix, and at least seven characters from the
+Bech32 data alphabet, within the same 128-byte bound. TYPE and NAME
+are one or more hyphen-separated segments starting with A–Z and
+followed by zero or more A–Z or 0–9 characters. Classify those unknown
+native and plugin tokens as unsupported from their framing alone.
+Checksum and key validation apply to recognized profiles. Invalid
+framing, multiple lines and over-budget plaintext are invalid. A `.key.age`
 file containing only that identity plus LF remains directly usable with
 the reference CLI's `--identity` option. Keep the existing scope for
 Overlook-generated files, including the strict scrypt parameters.
+
+### Opening order and failure results
+
+- In [`PortablePackageService`](../../src/main/export/portable/service.ts),
+  keep authorization bound to the current library and lock session. After
+  the user selects a package, let [`open-package.ts`](../../src/main/export/portable/open-package.ts)
+  own the source handle for the operation. Verification and Keyring import
+  classify the bounded header on that handle and replay the same bytes
+  into decryption from the same stream. The opener calls a service-supplied
+  credential resolver only after a supported package header is admitted.
+  Resolve the password, open the sealed identity or release from the OS
+  keystore under the same operation admission. Recheck after each picker,
+  KDF and OS read. Compare the identity's authenticated profile with the
+  admitted package before attempting package decryption. Import stores the
+  identity only after whole-package verification succeeds.
+- For extraction, select the destination, preflight space and make the
+  existing journaled ciphertext snapshot from the one source handle.
+  Recheck admission after the copy and before opening any credential.
+  Classify and verify from the same open snapshot handle. Rewind that
+  read-only snapshot for extraction and apply the same profile gate.
+  Never reopen the source pathname between classification and decryption.
+  Close handles and clean up operation staging on cancellation, lock,
+  library switch or refusal. Keep the verified-before-plaintext rule.
+- The [crypto worker](../../src/main/export/portable/portable-crypto-worker.ts)
+  and its main-process adapter carry only an allowlisted failure code for
+  profile admission and authentication failures. Main maps its own
+  sealed-identity admission and credential checks to the same codes. Add a
+  typed `problem` to the checked `portableOpen` and `portableRemember`
+  IPC results. A problem returns `verified: false, path: null` or
+  `remembered: false` respectively. Keep the existing open-only
+  `insufficient-space` problem. Cancellation retains its separate result.
+  Unexpected faults keep the generic error. Neither the typed result nor
+  diagnostics expose parser text, names, paths, labels or credentials.
+
+| Failure code                    | Settings message for open and import                                                                  |
+| ------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `unsupported-profile`           | This package or key uses an unsupported encryption profile. Check which Overlook version supports it. |
+| `credential-profile-mismatch`   | Choose a password or key file that matches this package.                                              |
+| `invalid-package-or-credential` | The package or credential could not be verified. Check the files and password and try again.          |
 
 ### Library, reference CLI and compatibility
 
@@ -280,8 +322,7 @@ defaults to hybrid in this version. The 1,959-character hybrid public
 recipient is derived in main and passed to the library. This export flow
 does not accept arbitrary recipient text or store it in Keyring.
 
-Use the existing [portable package service](../../src/main/export/portable/service.ts)
-for selected-photo export, opening and Keyring import. Extend
+Use the existing portable package service for selected-photo export. Extend
 the [age admission gate](../../src/main/export/portable/age-profile.ts)
 and [sealed identity reader](../../src/main/export/portable/identity-file.ts)
 at the same main-process boundary. Keep the existing worker boundary
@@ -289,12 +330,28 @@ and the exact scrypt parameter checks before KDF work.
 The implementation must verify packaging and memory/cancellation behavior
 on the pinned Electron runtime through the shipped entry points.
 
+The hybrid path uses the shipped [`@noble/post-quantum@0.8.1`](https://unpkg.com/@noble/post-quantum@0.8.1/README.md#security).
+Its maintainers report a self-audit of 0.6.1 and no independent audit,
+and make no constant-time guarantee for the JavaScript implementation.
+Record this dependency and runtime limitation for owner approval.
+Require an independent security review of the pinned dependency and the
+integration, including worker isolation, key handling, supported Electron
+runtimes and the threat model, before shipping either hybrid reader or writer.
+
 [Official age v1.3.0](https://github.com/FiloSottile/age/releases/tag/v1.3.0)
 is the minimum native CLI version for the hybrid profile. It has explicit
 `age-keygen -pq`. [Official age v1.4.0](https://github.com/FiloSottile/age/releases/tag/v1.4.0)
 defaults to hybrid generation and warns about legacy keys. Pin v1.4.0 for
 end-user instructions and hosted acceptance, with v1.3.0 covered as the
-minimum. Use the existing v1.4.0 CI asset and SHA-256 pin. The CLI can also
+minimum. Use these official Linux amd64 release asset pins in the
+implementation's hosted acceptance:
+
+| Official CLI asset                                                                                                         | SHA-256                                                            |
+| -------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| [age-v1.3.0-linux-amd64.tar.gz](https://github.com/FiloSottile/age/releases/download/v1.3.0/age-v1.3.0-linux-amd64.tar.gz) | `2635f17e469b8c829055151dcbf77effe1fbefe182cb7b308aee5d0e5d923aae` |
+| [age-v1.4.0-linux-amd64.tar.gz](https://github.com/FiloSottile/age/releases/download/v1.4.0/age-v1.4.0-linux-amd64.tar.gz) | `63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd` |
+
+The v1.2.1 refusal is a one-off observation. The CLI can also
 accept age files outside Overlook's bounded subset. Those files remain
 outside the Overlook import contract.
 
@@ -306,8 +363,8 @@ outside the Overlook import contract.
 | Hybrid package with password or V1 key, or V1 X25519 package with hybrid key | Hybrid package or identity gate refuses       | Reports profile mismatch                            | Cannot decrypt with the supplied credential                                                   |
 | Future age version, recipient stanza or authenticated identity prefix        | Refuses under existing strict parser          | Reports unsupported profile within the bounds above | Depends on the CLI version and extension support                                              |
 
-The shipped app can show a generic invalid-key or unsupported/oversized-header
-error on a hybrid file. It cannot provide a new diagnosis retroactively. Show
+The shipped Settings surface reports the generic message “The package,
+credential, or destination could not be verified.” Show
 the compatibility requirement before someone creates or shares a hybrid package.
 
 ### Keyring and generation policy
@@ -322,10 +379,16 @@ Store hybrid records in a fixed `hybrid/` subdirectory of the portable
 Keyring with a strict V2 record and a `mlkem768x25519` profile field. Keep the
 existing 8,192-character sealed field and 12 KiB record limits. The V1 app
 only enumerates top-level ID-shaped JSON names, so it can still list and open
-its V1 entries after a downgrade. The new reader lists both supported record
-types. Unsupported record versions in the hybrid directory stay on disk and
-out of the selectable list. Reject a request to use or mutate an unsupported
-record. Keep the 64-lowercase-hex ID as SHA-256 of the canonical public
+its V1 entries after a downgrade. The older app cannot list or forget hybrid
+entries. Warn before remembering a hybrid key that it must be forgotten in
+a compatible version, either before downgrade or after reinstalling one.
+The new reader lists both supported record types. List a bounded,
+ID-named hybrid record with an unsupported version as “Unsupported
+portable key”, without exposing record labels or decrypting the record.
+Offer only the confirmed Forget action for that entry. Constrain deletion
+to the exact ID-named record in the app-owned hybrid directory and preserve
+the normal operation admission and durability checks. Keep the
+64-lowercase-hex ID as SHA-256 of the canonical public
 recipient in each profile. Deduplicate repeated imports by that ID and fail
 closed on conflicting entries for one ID. Check that the released identity
 matches the record's profile and recipient ID before using or resealing it.
@@ -334,8 +397,10 @@ Keep OS-backed sealing, lock and library-session admission, atomic writes,
 and deletion of only the selected local record. One-time recovery uses the
 sealed file even when OS sealing is unavailable.
 
-The proposed rollout adds read/import capability first and validates upgrades
-and downgrades. A separately reviewed writer change can then present a
+The proposed rollout ships read/import capability first. Its release
+requires the frozen fixtures and reader acceptance below. A separately
+reviewed writer can be enabled after that reader release and after it
+passes writer acceptance. It can then present a
 hybrid generated key as an explicit choice, with a fresh key per package and
 the CLI compatibility requirement in the save/share flow. Existing generated
 X25519 and password choices keep their behavior. A later default change needs
@@ -368,15 +433,27 @@ keeps the original artifact and credential.
   using its sealed X25519 file directly. These probes exercised the library,
   shipped age-profile module and CLI. The hybrid app reader, export UI,
   worker lifecycle and Keyring are implementation acceptance work.
-- **V1 recovery on upgrade.** Keep immutable app-generated V1 password
+- **Reader gate: V1 recovery, upgrade and downgrade.** Keep immutable app-generated V1 password
   and X25519 fixtures plus their sealed identity and a synthetic V1
   remembered record. Through Settings → Privacy → Encrypted photo
   exports, verify and extract with all three credential paths, import
   and reopen after restart, then downgrade the profile and repeat V1
-  recovery. Compare exact artifact bytes before and after and exercise
-  deletion, duplicate import, OS-sealing failure, and lock or a library
-  switch during a remembered-key read.
-- **Hybrid end-to-end and independent recovery.** Extend the
+  recovery. Before downgrading, also remember a hybrid key. In the V1 app
+  list, open and forget V1 keys and verify that the hybrid record is
+  invisible. After re-upgrade, compare its stored bytes before opening
+  it and recover the matching hybrid package from that remembered key.
+  Recheck one-time recovery after forgetting it. Include unsupported
+  record listing and Forget without OS unsealing, duplicate import,
+  OS-sealing failure, and lock or a library switch during a key read.
+- **Reader gate: frozen hybrid recovery.** Commit a frozen synthetic hybrid
+  package and matching sealed identity before adding a writer. Generate
+  the package with the pinned official CLI and seal the single identity
+  line at `logN=17` with the published age library API. Record the tooling,
+  artifact digests and expected member bytes. In a fresh Overlook profile,
+  verify and extract via one-time and remembered Keyring recovery including
+  restart. Confirm the same pair also recovers through direct
+  `--identity` with both pinned official CLI versions.
+- **Writer gate: hybrid end-to-end and independent recovery.** Extend the
   [selected-photo Electron acceptance](../../tests/e2e/portable-export.spec.ts)
   to export Baked, Original plus sidecars and Original only, through the
   regular export dialog. With a clean app profile, exercise one-time and
@@ -389,7 +466,7 @@ keeps the original artifact and credential.
   authentication before accepting recovered output. Reuse the hosted
   V1 regression and confirm Drive sends or retries the same finalized
   ciphertext.
-- **Rejection and bounds.** Test the shipped app with hybrid package
+- **Reader gate: rejection and bounds.** Test the shipped app with hybrid package
   and identity separately, and the new reader with an unknown age
   version, stanza, and authenticated identity prefix. Exercise profile
   mismatch, wrong credential, unrelated package, tampering,
@@ -398,6 +475,9 @@ keeps the original artifact and credential.
   hybrid header and final age block at stream boundaries and test cap
   edges. Assert that malformed admission inputs cause no library
   decrypt/KDF call for the affected stream, and that no failed
-  operation creates a remembered key or publishes plaintext. Verify
+  operation creates a remembered key or publishes plaintext. In Settings,
+  exercise each typed problem and its message through both open and
+  import. Check that an unsupported package stops before KDF or OS key
+  release, and a changed source path never swaps in unclassified bytes. Verify
   cancellation, lock, restart cleanup and OS-sealing unavailability
   through the app's existing worker and publication paths.
