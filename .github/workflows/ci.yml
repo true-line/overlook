@@ -547,11 +547,8 @@ jobs:
       ((needs.policy.outputs.run_full == 'true' && needs.preflight-evidence.outputs.validated != 'true') ||
       (needs.policy.outputs.run_post_merge == 'true' && needs.merge-evidence.outputs.validated != 'true'))
     runs-on: ubuntu-latest
-    # The only bound on this job. This job runs test:e2e:inner directly, without the
-    # guard's --timeout-s 1800 (30 min). 45 keeps headroom over the test step's 30 —
-    # checkout/npm ci/Electron system deps run before the test step and the report
-    # upload runs after it.
-    timeout-minutes: 93
+    # Include the V1 baseline build and the runtime policy's headroom in the E2E job budget.
+    timeout-minutes: 108
     env:
       OVERLOOK_E2E_WORKERS: ${{ github.event_name == 'workflow_dispatch' && inputs.e2e_workers || '1' }}
       OVERLOOK_E2E_RETRIES: ${{ github.event_name == 'workflow_dispatch' && inputs.e2e_retries || '0' }}
@@ -632,14 +629,23 @@ jobs:
           path: portable-v1-baseline
           persist-credentials: false
 
+      - name: Install locked dependencies for the V1 portable reader baseline
+        uses: true-line/trueline-agent-ci/.github/actions/bounded-command@8ec38da39c9b43af2181d1f5e5b7e09226c0bfad
+        with:
+          task: Install locked dependencies for the V1 portable reader baseline
+          executable: npm
+          arguments-json: '["ci"]'
+          working-directory: portable-v1-baseline
+          timeout-seconds: '600'
+          attempts: '1'
+
       - name: Build the V1 portable reader baseline
-        timeout-minutes: 15
+        timeout-minutes: 5
         run: |
           set -euo pipefail
           baseline="$(mktemp -d "$RUNNER_TEMP/portable-v1-baseline.XXXXXX")"
           mv "$GITHUB_WORKSPACE/portable-v1-baseline" "$baseline/source"
           cd "$baseline/source"
-          npm ci
           npm run build
           echo "OVERLOOK_PORTABLE_V1_APP=$baseline/source" >> "$GITHUB_ENV"
 

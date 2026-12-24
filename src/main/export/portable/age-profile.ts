@@ -28,25 +28,35 @@ function invalidCredential(): PortableCredentialError {
   return new PortableCredentialError('invalid-package-or-credential');
 }
 
+function genericStanzaBody(lines: readonly string[]): boolean {
+  const last = lines.at(-1);
+  return (
+    last !== undefined &&
+    last.length < 64 &&
+    canonicalBase64(last, Math.floor((last.length * 3) / 4)) &&
+    lines.slice(0, -1).every((line) => line.length === 64 && canonicalBase64(line, 48))
+  );
+}
+
 function profileOfHeader(header: string): PortableAgeProfile {
-  const [version, recipient, wrapped, mac, end] = header.split('\n');
+  const [version, recipient, ...body] = header.split('\n');
   if (version !== AGE_VERSION) {
     if (version !== undefined && /^age-encryption\.org\/v[0-9]+$/u.test(version)) {
       throw new PortableCredentialError('unsupported-profile');
     }
     throw invalidCredential();
   }
-  if (
-    recipient === undefined ||
-    wrapped === undefined ||
-    !/^[A-Za-z0-9+/]{43}$/u.test(wrapped) ||
-    mac === undefined ||
-    !/^--- [A-Za-z0-9+/]{43}$/u.test(mac) ||
-    end !== '' ||
-    header.split('\n').length !== 5
-  ) {
-    throw invalidCredential();
+  if (body.pop() !== '') throw invalidCredential();
+  const mac = body.pop();
+  if (recipient === undefined || mac === undefined || !/^--- [A-Za-z0-9+/]{43}$/u.test(mac)) throw invalidCredential();
+  const stanza = /^-> ([!-~]+)(?: [!-~]+)*$/u.exec(recipient)?.[1];
+  if (stanza === undefined) throw invalidCredential();
+  if (stanza !== 'scrypt' && stanza !== 'X25519' && stanza !== 'mlkem768x25519') {
+    if (!genericStanzaBody(body) || !canonicalBase64(mac.slice(4), 32)) throw invalidCredential();
+    throw new PortableCredentialError('unsupported-profile');
   }
+  const [wrapped] = body;
+  if (body.length !== 1 || wrapped === undefined || !/^[A-Za-z0-9+/]{43}$/u.test(wrapped)) throw invalidCredential();
   if (header.length <= LEGACY_HEADER_BYTES) {
     if (/^-> scrypt [A-Za-z0-9+/]{22} 17$/u.test(recipient)) return 'scrypt';
     if (/^-> X25519 [A-Za-z0-9+/]{43}$/u.test(recipient)) return 'x25519';
@@ -54,10 +64,6 @@ function profileOfHeader(header: string): PortableAgeProfile {
   const hybrid = /^-> mlkem768x25519 ([A-Za-z0-9+/]{1494})$/u.exec(recipient)?.[1];
   if (hybrid !== undefined && canonicalBase64(hybrid, 1120) && canonicalBase64(wrapped, 32) && canonicalBase64(mac.slice(4), 32)) {
     return 'mlkem768x25519';
-  }
-  const stanza = /^-> ([!-~]+)(?: [!-~]+)*$/u.exec(recipient)?.[1];
-  if (stanza !== undefined && stanza !== 'scrypt' && stanza !== 'X25519' && stanza !== 'mlkem768x25519') {
-    throw new PortableCredentialError('unsupported-profile');
   }
   throw invalidCredential();
 }
@@ -71,7 +77,7 @@ export async function admitAgeInput(input: ReadableStream<Uint8Array>): Promise<
   const reader = input.getReader();
   const header = Buffer.alloc(MAX_HEADER_BYTES);
   let length = 0;
-  let lines = 0;
+  let lineStart = 0;
   try {
     for (;;) {
       const read = await reader.read();
@@ -80,7 +86,10 @@ export async function admitAgeInput(input: ReadableStream<Uint8Array>): Promise<
       for (const [index, byte] of chunk.entries()) {
         if (length === header.length) throw invalidCredential();
         header[length++] = byte;
-        if (byte === 10 && ++lines === 4) {
+        if (byte === 10) {
+          const closesHeader = header.toString('latin1', lineStart, Math.min(lineStart + 4, length - 1)) === '--- ';
+          lineStart = length;
+          if (!closesHeader) continue;
           const profile = profileOfHeader(header.subarray(0, length).toString('latin1'));
           const replay = new ReadableStream<Uint8Array>({
             start(controller) {

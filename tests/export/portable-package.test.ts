@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
-import { mkdtemp, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, readdir, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
@@ -9,7 +9,7 @@ import { buffer } from 'node:stream/consumers';
 import { pipeline } from 'node:stream/promises';
 import test from 'node:test';
 
-import { Decrypter, Encrypter, generateX25519Identity } from 'age-encryption';
+import { Decrypter, Encrypter, generateHybridIdentity, generateX25519Identity } from 'age-encryption';
 import { withAgeStream } from '../../src/main/export/portable/age-worker.js';
 import { packageMemberHeader, ArchiveInput } from '../../src/main/export/portable/archive-profile.js';
 import { openIdentityFile, saveIdentityFile } from '../../src/main/export/portable/identity-file.js';
@@ -205,8 +205,13 @@ test('admits the frozen hybrid profile across chunk boundaries and rejects unkno
   const identity = await openIdentityFile(identityPath, fixture.password, SIGNAL);
   await verifyPortablePackage(packagePath, { kind: 'identity', value: identity }, SIGNAL);
 
+  const encoded = ciphertext.toString('latin1');
+  const genericBody = 'A'.repeat(64) + '\nYQ';
+  const unknown = Buffer.from(encoded.replace(/-> mlkem768x25519 [^\n]+\n[^\n]+/u, `-> future-stanza arg\n${genericBody}`), 'latin1');
   for (const [bytes, problem] of [
     [Buffer.from(ciphertext.toString('latin1').replace('mlkem768x25519', 'future-stanza'), 'latin1'), 'unsupported-profile'],
+    [unknown, 'unsupported-profile'],
+    [Buffer.from(unknown.toString('latin1').replace(genericBody, 'YQ\nYQ'), 'latin1'), 'invalid-package-or-credential'],
     [Buffer.from(ciphertext.toString('latin1').replace('age-encryption.org/v1', 'age-encryption.org/v9'), 'latin1'), 'unsupported-profile'],
     [Buffer.from('age-encryption.org/v1\n' + 'A'.repeat(2048)), 'invalid-package-or-credential'],
     [Buffer.from(ciphertext.toString('latin1').replace('\n--- ', '\n-> X25519 extra\n--- '), 'latin1'), 'invalid-package-or-credential'],
@@ -216,6 +221,49 @@ test('admits the frozen hybrid profile across chunk boundaries and rejects unkno
     await assert.rejects(verifyPortablePackage(packagePath, resolver, SIGNAL), { message: problem });
     assert.equal(resolver.mock.callCount(), 0);
   }
+});
+
+test('hybrid final-block corruption and truncation refuse extraction and Keyring import', async (t) => {
+  const { root, target, stages } = await world(t);
+  const fixture = JSON.parse(await readFile('tests/fixtures/portable-export/hybrid.json', 'utf8')) as Record<
+    'hybridPackage' | 'identityFile' | 'password',
+    string
+  >;
+  const identityPath = path.join(root, 'fixture.key.age');
+  const packagePath = path.join(root, 'fixture.age');
+  await writeFile(identityPath, Buffer.from(fixture.identityFile, 'base64'));
+  const good = Buffer.from(fixture.hybridPackage, 'base64');
+  const altered = Buffer.from(good);
+  altered[altered.length - 1] = (altered.at(-1) ?? 0) ^ 1;
+
+  const seal = t.mock.fn(() => Promise.resolve(Buffer.from('unused')));
+  const keys = new PortableKeyring(path.join(root, 'keys'), {
+    available: () => Promise.resolve(true),
+    encrypt: seal,
+    decrypt: () => Promise.reject(new Error('No remembered keys in this fixture')),
+  });
+  const service = new PortablePackageService({
+    allowed: () => true,
+    blocked: [],
+    profile: root,
+    stages,
+    keys,
+    pickPackage: () => Promise.resolve(packagePath),
+    pickKeyFile: () => Promise.resolve(identityPath),
+    pickExtraction: () => Promise.resolve(target),
+    saveKeyFile: () => Promise.resolve(null),
+    confirmForget: () => Promise.resolve(false),
+  });
+  for (const damaged of [good.subarray(0, -1), altered]) {
+    await writeFile(packagePath, damaged);
+    await assert.rejects(service.open({ kind: 'file', password: fixture.password }, true), {
+      message: 'invalid-package-or-credential',
+    });
+    await assert.rejects(service.remember(fixture.password, 'No record'), { message: 'invalid-package-or-credential' });
+    assert.deepEqual(await readdir(target), []);
+    assert.deepEqual(await readdir(path.join(root, 'portable-ciphertext')), []);
+  }
+  assert.equal(seal.mock.callCount(), 0);
 });
 
 test('classifies bounded authenticated future identities and rejects invalid plaintext', async (t) => {
@@ -417,6 +465,77 @@ test('a late OS key read cannot release a remembered identity after admission is
   admit = false;
   finishDecrypt();
   await assert.rejects(released, /Locked/u);
+});
+
+test('hybrid Keyring custody keeps V1 records usable and handles unsupported records without OS unsealing', async (t) => {
+  const { root } = await world(t);
+  const directory = path.join(root, 'keys');
+  const hybridDirectory = path.join(directory, 'hybrid');
+  const identities = new Map<string, string>();
+  const admit = () => {};
+  let resealRequested = false;
+  const unseal = t.mock.fn((bytes: Buffer) => {
+    const result = identities.get(bytes.toString());
+    assert(result !== undefined);
+    return Promise.resolve({ result, shouldReEncrypt: resealRequested });
+  });
+  const store = new PortableKeyring(directory, {
+    available: () => Promise.resolve(true),
+    encrypt(identity) {
+      const token = 'test-opaque-ciphertext-' + identities.size;
+      identities.set(token, identity);
+      return Promise.resolve(Buffer.from(token));
+    },
+    decrypt: unseal,
+  });
+  const legacyIdentity = await generateX25519Identity();
+  const hybridIdentity = await generateHybridIdentity();
+  const legacy = await store.remember(legacyIdentity, 'Legacy package', admit);
+  const legacyPath = path.join(directory, legacy.id + '.json');
+  const legacyBytes = await readFile(legacyPath);
+  const hybrid = await store.remember(hybridIdentity, 'Hybrid package', admit);
+  const hybridPath = path.join(hybridDirectory, hybrid.id + '.json');
+  assert.deepEqual(await store.remember(hybridIdentity, 'Different label', admit), hybrid);
+  assert.deepEqual(await readFile(legacyPath), legacyBytes);
+  assert.deepEqual(await store.list(admit), [legacy, hybrid]);
+
+  await assert.rejects(store.release(legacy.id, admit, 'mlkem768x25519'), { message: 'credential-profile-mismatch' });
+  assert.equal(unseal.mock.callCount(), 0);
+  assert.equal(await store.release(legacy.id, admit, 'x25519'), legacyIdentity);
+  assert.equal(await store.release(hybrid.id, admit, 'mlkem768x25519'), hybridIdentity);
+
+  const future = 'a'.repeat(64);
+  const futurePath = path.join(hybridDirectory, future + '.json');
+  await writeFile(futurePath, JSON.stringify({ version: 99, supplierLabel: 'Private label' }));
+  assert((await store.list(admit)).some((entry) => entry.id === future && entry.profile === 'unsupported' && entry.label === ''));
+  await assert.rejects(store.release(future, admit), { message: 'unsupported-profile' });
+  await store.remove(future, admit);
+  await assert.rejects(stat(futurePath), { code: 'ENOENT' });
+  assert.equal(unseal.mock.callCount(), 2);
+
+  const record = JSON.parse(await readFile(hybridPath, 'utf8')) as { sealed: string };
+  const replaced = JSON.parse(legacyBytes.toString()) as { sealed: string };
+  const otherHybrid = await store.remember(await generateHybridIdentity(), 'Other hybrid package', admit);
+  const otherRecord = JSON.parse(await readFile(path.join(hybridDirectory, otherHybrid.id + '.json'), 'utf8')) as { sealed: string };
+  resealRequested = true;
+  const seals = identities.size;
+  for (const sealed of [replaced.sealed, otherRecord.sealed]) {
+    const misplaced = JSON.stringify({ ...record, sealed });
+    await writeFile(hybridPath, misplaced);
+    await assert.rejects(store.release(hybrid.id, admit, 'mlkem768x25519'), { message: 'invalid-package-or-credential' });
+    assert.equal(await readFile(hybridPath, 'utf8'), misplaced);
+    assert.equal(identities.size, seals);
+  }
+  assert.deepEqual(await readFile(legacyPath), legacyBytes);
+
+  if (process.platform !== 'win32') {
+    const redirected = path.join(root, 'other-directory');
+    await rename(hybridDirectory, redirected);
+    await symlink(redirected, hybridDirectory, 'dir');
+    assert.deepEqual(await store.list(admit), [legacy]);
+    await store.remove(hybrid.id, admit);
+    assert((await stat(path.join(redirected, hybrid.id + '.json'))).isFile());
+  }
 });
 
 test('an incomplete age stream fails instead of authenticating its prefix', async () => {
