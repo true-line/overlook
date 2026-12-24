@@ -7,6 +7,7 @@ import { buffer } from 'node:stream/consumers';
 import type { Page } from '@playwright/test';
 import { z } from 'zod';
 
+import type { OverlookApi } from '../../src/shared/ipc/api.js';
 import { expect, test } from './support/app.js';
 import { referenceAge } from './support/reference-age.js';
 import { mkE2eTmpDir } from './support/tmp-dir.js';
@@ -345,9 +346,11 @@ test('Drive retries an opt-in hybrid package with the same file ID, ciphertext a
   try {
     const sender = await launchOverlook({ prefix: 'overlook-hybrid-drive-sender-', env });
     const photoId = await selectOne(sender.page, 'hybrid');
-    const expectedSourceHash = await sender.page.evaluate<string | undefined>(
-      `window.overlook.library.page({ source: 'all', limit: 10 }).then(({ photos }) => photos.find((photo) => photo.id === ${JSON.stringify(photoId)})?.contentHash)`,
-    );
+    const expectedSourceHash = await sender.page.evaluate(async (selectedId) => {
+      const api = (globalThis as unknown as { overlook: OverlookApi }).overlook;
+      const { photos } = await api.library.page({ source: 'all', limit: 10 });
+      return photos.find((photo) => photo.id === selectedId)?.contentHash;
+    }, photoId);
     expect(expectedSourceHash).toMatch(/^[a-f0-9]{64}$/u);
     await sender.page.getByRole('button', { name: 'Export 1 photo', exact: true }).click();
     await expect(sender.page.getByRole('button', { name: 'Retry Drive export' })).toBeVisible({ timeout: 40_000 });
