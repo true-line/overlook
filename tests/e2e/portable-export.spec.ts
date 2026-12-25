@@ -1,10 +1,11 @@
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { ElectronApplication, Page } from '@playwright/test';
 
 import { test, expect } from './support/app.js';
+import { referenceAge } from './support/reference-age.js';
 import { mkE2eTmpDir } from './support/tmp-dir.js';
 
 const PASSWORD = 'Synthetic-Portable-E2E_2026';
@@ -12,7 +13,7 @@ const SOURCE_XMP =
   '<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:dc="http://purl.org/dc/elements/1.1/"><rdf:Description><dc:subject><rdf:Bag><rdf:li>Portable export fixture</rdf:li></rdf:Bag></dc:subject></rdf:Description></rdf:RDF></x:xmpmeta>';
 const digest = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
 
-async function exportSelection(page: Page, mode: string, protection?: 'password' | 'key'): Promise<void> {
+async function exportSelection(page: Page, mode: string, protection?: 'password' | 'key' | 'hybrid'): Promise<void> {
   const lightbox = page.getByTestId('lightbox');
   await lightbox.hover({ position: { x: 24, y: 120 } });
   await lightbox.hover({ position: { x: 44, y: 140 } });
@@ -21,7 +22,14 @@ async function exportSelection(page: Page, mode: string, protection?: 'password'
   await page.getByRole('radio', { name: mode, exact: true }).click();
   if (protection !== undefined) {
     await page.getByRole('switch', { name: 'Decrypt originals' }).click();
+    await expect(page.getByRole('radio', { name: 'Password', exact: true })).toHaveAttribute('aria-checked', 'true');
     if (protection === 'key') await page.getByRole('radio', { name: 'Generated key' }).click();
+    if (protection === 'hybrid') {
+      await page.getByRole('radio', { name: 'Hybrid key', exact: true }).click();
+      await expect(
+        page.getByText('Recipients need a version of Overlook with hybrid recovery support or age v1.3.0 or later.'),
+      ).toBeVisible();
+    }
     await page.getByLabel(protection === 'password' ? 'Package password' : 'Key file password', { exact: true }).fill(PASSWORD);
     await page.getByLabel('Confirm password', { exact: true }).fill(PASSWORD);
   }
@@ -45,12 +53,7 @@ function newPackage(directory: string, before: ReadonlySet<string>): string {
 function recoverWithReference(age: string, recipient: string, encrypted: string, filename: string, key?: string, password = PASSWORD) {
   const output = path.join(recipient, filename + '.tar');
   const args = ['-d', '-o', output, ...(key === undefined ? [] : ['-i', key]), encrypted];
-  execFileSync('python3', [path.join(import.meta.dirname, 'support/age-recovery.py'), age, ...args], {
-    input: password + '\n',
-    cwd: recipient,
-    env: { PATH: '/usr/bin:/bin', HOME: recipient, LC_ALL: 'C.UTF-8' },
-    timeout: 40_000,
-  });
+  referenceAge(age, recipient, password, args);
   const filenames = execFileSync('tar', ['-tf', output], { cwd: recipient, encoding: 'utf8' }).trim().split('\n');
   return {
     filenames,
@@ -58,32 +61,24 @@ function recoverWithReference(age: string, recipient: string, encrypted: string,
   };
 }
 
-test('portable export recovers all three payload modes with standard age and opens from a fresh Keyring', async ({ launchOverlook }) => {
-  test.setTimeout(210_000);
-  const age = process.env['OVERLOOK_REFERENCE_AGE'];
-  test.skip(process.platform !== 'linux', 'The independently pinned reference CLI is installed on hosted Linux');
-  test.skip(
-    age === undefined && process.env['GITHUB_ACTIONS'] !== 'true',
-    'Set OVERLOOK_REFERENCE_AGE to run recipient interoperability locally',
-  );
-  if (age === undefined) throw new Error('Hosted portable export acceptance requires the pinned reference age client');
-
-  const work = mkE2eTmpDir('overlook-portable-e2e-');
+function makeSenderFiles(work: string) {
   const source = path.join(work, 'sender');
   const card = path.join(work, 'card');
-  const recipient = path.join(work, 'recipient');
-  const extraction = path.join(work, 'extracted');
-  for (const directory of [source, card, recipient, extraction]) mkdirSync(directory);
+  mkdirSync(source);
+  mkdirSync(card);
   const input = path.join(card, 'IMG_4028.JPG');
   copyFileSync(path.join(import.meta.dirname, '../fixtures/exif/exif-stripped.jpg'), input);
   writeFileSync(path.join(card, 'IMG_4028.xmp'), SOURCE_XMP);
   const keyFile = path.join(source, 'package.key.age');
-  const first = await launchOverlook({
-    prefix: 'overlook-portable-sender-',
-    readyTestId: null,
+  return {
+    source,
+    input,
+    keyFile,
     env: { OVERLOOK_SEED: '0', OVERLOOK_IMPORT_SOURCE: card, OVERLOOK_EXPORT_DESTINATION: source, OVERLOOK_PORTABLE_KEY_OUTPUT: keyFile },
-  });
-  const { page } = first;
+  };
+}
+
+async function openEditedFixture(page: Page): Promise<void> {
   await page.getByRole('button', { name: 'Start a new library' }).click();
   await page.getByRole('button', { name: 'Import', exact: true }).click();
   await expect(page.getByText(/JPG · 1 sidecar$/u)).toBeVisible();
@@ -98,6 +93,30 @@ test('portable export recovers all three payload modes with standard age and ope
   await expect(page.getByTestId('lightbox-viewport')).toHaveAttribute('data-orientation-turns', '1');
   await page.keyboard.press('ControlOrMeta+s');
   await expect(page.getByTestId('lightbox-viewport')).toHaveAttribute('data-edit-dirty', 'false');
+}
+
+test('portable export recovers all three payload modes with standard age and opens from a fresh Keyring', async ({ launchOverlook }) => {
+  test.setTimeout(210_000);
+  const age = process.env['OVERLOOK_REFERENCE_AGE'];
+  test.skip(process.platform !== 'linux', 'The independently pinned reference CLI is installed on hosted Linux');
+  test.skip(
+    age === undefined && process.env['GITHUB_ACTIONS'] !== 'true',
+    'Set OVERLOOK_REFERENCE_AGE to run recipient interoperability locally',
+  );
+  if (age === undefined) throw new Error('Hosted portable export acceptance requires the pinned reference age client');
+
+  const work = mkE2eTmpDir('overlook-portable-e2e-');
+  const { source, input, keyFile, env } = makeSenderFiles(work);
+  const recipient = path.join(work, 'recipient');
+  const extraction = path.join(work, 'extracted');
+  for (const directory of [recipient, extraction]) mkdirSync(directory);
+  const first = await launchOverlook({
+    prefix: 'overlook-portable-sender-',
+    readyTestId: null,
+    env,
+  });
+  const { page } = first;
+  await openEditedFixture(page);
 
   // Explicit plain controls give byte-for-byte references for both rendering paths.
   await exportSelection(page, 'Original + XMP');
@@ -116,6 +135,7 @@ test('portable export recovers all three payload modes with standard age and ope
   const originals = await emit('Original only', 'password');
   const withSidecar = await emit('Original + XMP', 'password');
   const generated = await emit('Bake', 'key');
+  expect(readFileSync(generated).subarray(0, 150).toString('latin1')).toContain('\n-> X25519 ');
   await first.close();
 
   // Only the portable files are copied into the receiving directory.
@@ -216,6 +236,128 @@ async function importToSettings(page: Page, password: string, expected = 'The ve
     .last()
     .click();
 }
+
+async function extractFromSettings(page: Page, directory: string, member: string, password?: string): Promise<Buffer> {
+  const prior = new Set(readdirSync(directory));
+  const dialog = page.getByRole('dialog', { name: 'Open encrypted export', exact: true });
+  if (password !== undefined) {
+    await dialog.getByRole('radio', { name: 'Key file', exact: true }).click();
+    await dialog.getByLabel('Key file password', { exact: true }).fill(password);
+  }
+  await dialog.getByRole('button', { name: 'Extract files…' }).click();
+  await expect(dialog.getByText('Verified files were extracted.')).toBeVisible();
+  const created = readdirSync(directory).filter((entry) => !prior.has(entry));
+  expect(created).toHaveLength(1);
+  await dialog.getByRole('button', { name: 'Close', exact: true }).last().click();
+  return readFileSync(path.join(directory, created[0] ?? '', member));
+}
+
+function assertHybridArchive(
+  age: string,
+  recipient: string,
+  encrypted: string,
+  savedKey: string,
+  mode: string,
+  members: readonly { readonly name: string; readonly role: string; readonly bytes: Buffer }[],
+): void {
+  mkdirSync(recipient);
+  copyFileSync(encrypted, path.join(recipient, 'photos.overlook.tar.age'));
+  copyFileSync(savedKey, path.join(recipient, 'identity.key.age'));
+  const unpacked = recoverWithReference(age, recipient, 'photos.overlook.tar.age', 'recovered', 'identity.key.age');
+  expect(unpacked.filenames).toEqual([...members.map(({ name }) => 'files/' + name), 'manifest.json']);
+  const manifest = JSON.parse(unpacked.read('manifest.json').toString('utf8')) as { mode: string; members: unknown[] };
+  expect(manifest.mode).toBe(mode);
+  expect(manifest.members).toEqual(
+    members.map(({ name, role, bytes }) => expect.objectContaining({ path: 'files/' + name, role, sha256: digest(bytes) })),
+  );
+  for (const member of members) expect(unpacked.read('files/' + member.name)).toEqual(member.bytes);
+}
+
+test('opt-in hybrid writer recovers all three export modes with both reference clients and a fresh Keyring', async ({ launchOverlook }) => {
+  test.setTimeout(240_000);
+  const minimum = process.env['OVERLOOK_MINIMUM_HYBRID_AGE'];
+  const reference = process.env['OVERLOOK_REFERENCE_AGE'];
+  test.skip(process.platform !== 'linux', 'The pinned reference CLI versions are installed on hosted Linux');
+  test.skip(
+    (minimum === undefined || reference === undefined) && process.env['GITHUB_ACTIONS'] !== 'true',
+    'Set both reference age clients locally',
+  );
+  if (minimum === undefined || reference === undefined) throw new Error('Hybrid writer acceptance requires both pinned reference clients');
+
+  const work = mkE2eTmpDir('overlook-hybrid-writer-');
+  const { source, input, keyFile, env } = makeSenderFiles(work);
+  const sender = await launchOverlook({ prefix: 'overlook-hybrid-sender-', readyTestId: null, env });
+  await openEditedFixture(sender.page);
+  await exportSelection(sender.page, 'Original + XMP');
+  await exportSelection(sender.page, 'Bake');
+  const original = readFileSync(input);
+  const authored = readFileSync(path.join(source, 'IMG_4028.xmp'));
+  const baked = readFileSync(path.join(source, 'IMG_4028.jpg'));
+  expect(authored.toString()).toContain('tiff:Orientation="6"');
+  expect(baked).not.toEqual(original);
+  const cases = [
+    { label: 'Original only', mode: 'original', members: [{ name: 'IMG_4028.JPG', bytes: original, role: 'photo' }] },
+    {
+      label: 'Original + XMP',
+      mode: 'original-sidecars',
+      members: [
+        { name: 'IMG_4028.JPG', bytes: original, role: 'photo' },
+        { name: 'IMG_4028.xmp', bytes: authored, role: 'authored-xmp' },
+        { name: 'IMG_4028 (1).xmp', bytes: Buffer.from(SOURCE_XMP), role: 'source-companion' },
+      ],
+    },
+    { label: 'Bake', mode: 'baked', members: [{ name: 'IMG_4028.jpg', bytes: baked, role: 'photo' }] },
+  ] as const;
+  const priorKeys: string[] = [];
+  let bakedPair: { readonly key: string; readonly package: string } | undefined;
+  for (const entry of cases) {
+    const before = new Set(readdirSync(source));
+    await exportSelection(sender.page, entry.label, 'hybrid');
+    const encrypted = newPackage(source, before);
+    expect(readFileSync(encrypted).subarray(0, 140).toString('latin1')).toContain('\n-> mlkem768x25519 ');
+    const savedKey = path.join(work, entry.mode + '.key.age');
+    renameSync(keyFile, savedKey);
+    for (const [name, age] of [
+      ['minimum', minimum],
+      ['reference', reference],
+    ] as const) {
+      const recipient = path.join(work, entry.mode + '-' + name);
+      assertHybridArchive(age, recipient, encrypted, savedKey, entry.mode, entry.members);
+    }
+    for (const [index, previous] of priorKeys.entries()) {
+      expect(() =>
+        referenceAge(minimum, work, PASSWORD, ['-d', '-i', previous, '-o', `${entry.mode}-wrong-${index}.tar`, encrypted]),
+      ).toThrow('Reference age found no matching identity');
+    }
+    priorKeys.push(savedKey);
+    if (entry.mode === 'baked') bakedPair = { key: savedKey, package: encrypted };
+  }
+  await sender.close();
+  if (bakedPair === undefined) throw new Error('The baked hybrid package did not publish');
+
+  const extraction = path.join(work, 'extracted');
+  mkdirSync(extraction);
+  const recipientEnv = {
+    OVERLOOK_SEED: '4',
+    OVERLOOK_PORTABLE_PACKAGE_INPUT: bakedPair.package,
+    OVERLOOK_PORTABLE_KEY_INPUT: bakedPair.key,
+    OVERLOOK_PORTABLE_EXTRACT_DESTINATION: extraction,
+  };
+  const first = await launchOverlook({ prefix: 'overlook-hybrid-recipient-', env: recipientEnv });
+  const firstPrivacy = await privacyPanel(first.page);
+  await firstPrivacy.getByRole('button', { name: 'Open encrypted export…' }).click();
+  expect(await extractFromSettings(first.page, extraction, 'IMG_4028.jpg', PASSWORD)).toEqual(baked);
+  await importToSettings(first.page, PASSWORD);
+  await first.close();
+  const restarted = await launchOverlook({ userData: first.userData, env: recipientEnv });
+  const restartedPrivacy = await privacyPanel(restarted.page);
+  await restartedPrivacy
+    .getByRole('listitem')
+    .filter({ hasText: 'Portable export key' })
+    .getByRole('button', { name: 'Open encrypted export…' })
+    .click();
+  expect(await extractFromSettings(restarted.page, extraction, 'IMG_4028.jpg')).toEqual(baked);
+});
 
 async function confirmNativeForget(app: ElectronApplication): Promise<void> {
   await app.evaluate(({ dialog }) => {
