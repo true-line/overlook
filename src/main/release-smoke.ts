@@ -9,6 +9,10 @@ import { createReleaseImportSmokeRunner } from './release-import-smoke.js';
 import type { ImportService } from './import/import-runtime.js';
 import type { LibraryParts } from './library/library-parts.js';
 import { createNativeDragBridge } from './native-drag/native-drag-bridge.js';
+import { portableCustodyProfileIfRequested } from './export/portable/custody-probe-profile.js';
+import { runPortableCustodyProbe } from './export/portable/custody-probe.js';
+
+declare const __OVERLOOK_PORTABLE_CUSTODY_PROBE__: boolean;
 
 export const RELEASE_SMOKE_ARGUMENT = '--overlook-release-smoke';
 export const RELEASE_SMOKE_NATIVE_DRAG_ARGUMENT = '--overlook-release-smoke-native-drag';
@@ -148,6 +152,14 @@ export async function exitForReleaseSmokeIfRequested(
   write: (value: string) => unknown = (value) => writeSync(process.stdout.fd, value),
   runImportSmoke: (request: ReleaseImportSmokeRequest) => Promise<void> = releaseImportSmokeRunner,
 ): Promise<boolean> {
+  if (typeof __OVERLOOK_PORTABLE_CUSTODY_PROBE__ === 'boolean' && __OVERLOOK_PORTABLE_CUSTODY_PROBE__) {
+    const portableProbe = portableCustodyProfileIfRequested(app);
+    if (portableProbe !== undefined) {
+      const { portableKeySealer } = await import('./export/portable-presentation.js');
+      await runPortableCustodyProbe(app, portableProbe, portableKeySealer());
+      return true;
+    }
+  }
   if (argv.includes(ICLOUD_LIVE_CONTRACT_ARGUMENT)) {
     return runICloudLiveContractIfRequested(app, { argv, write });
   }

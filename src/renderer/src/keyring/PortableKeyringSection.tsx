@@ -39,7 +39,7 @@ const messages = defineMessages({
   close: { id: 'portable.keyring.close', defaultMessage: 'Close' },
   verified: { id: 'portable.keyring.verified', defaultMessage: 'The encrypted package and its contents verified successfully.' },
   extracted: { id: 'portable.keyring.extracted', defaultMessage: 'Verified files were extracted.' },
-  imported: { id: 'portable.keyring.imported', defaultMessage: 'The verified package key was added to Keyring.' },
+  imported: { id: 'portable.keyring.imported', defaultMessage: 'The verified package key is available in Keyring.' },
   error: { id: 'portable.keyring.error', defaultMessage: 'The package, credential, or destination could not be verified.' },
   unsupported: {
     id: 'portable.keyring.unsupported',
@@ -52,6 +52,16 @@ const messages = defineMessages({
   invalid: {
     id: 'portable.keyring.invalid',
     defaultMessage: 'The package or credential could not be verified. Check the files and password and try again.',
+  },
+  rememberedUnusable: {
+    id: 'portable.keyring.rememberedUnusable',
+    defaultMessage:
+      'Remembered key {keyId} is invalid. Open the package with your saved key file and password. To remember it again, choose Forget for key {keyId}, then import it again.',
+  },
+  keyStoreUnavailable: {
+    id: 'portable.keyring.keyStoreUnavailable',
+    defaultMessage:
+      'The operating system could not unlock the key store or open the remembered key. Unlock the key store and retry, or open the package with your saved key file and password.',
   },
   space: {
     id: 'portable.keyring.space',
@@ -68,6 +78,8 @@ const problemStatus = {
   'unsupported-profile': 'unsupported',
   'credential-profile-mismatch': 'mismatch',
   'invalid-package-or-credential': 'invalid',
+  'key-store-unavailable': 'keyStoreUnavailable',
+  'remembered-key-unusable': 'rememberedUnusable',
   'insufficient-space': 'space',
 } as const satisfies Record<PackageProblem, keyof typeof messages>;
 
@@ -146,6 +158,7 @@ function PortablePackageDialog({ mode, onClose }: { readonly mode: DialogMode; r
     'idle',
   );
   const [path, setPath] = useState<string | null>(null);
+  const [problemKeyId, setProblemKeyId] = useState<string | undefined>();
   const remembered = mode.kind === 'open' ? mode.id : undefined;
   const busy = status === 'busy' || status === 'cancelling';
   const complete = status === 'verified' || status === 'extracted' || status === 'imported';
@@ -157,11 +170,13 @@ function PortablePackageDialog({ mode, onClose }: { readonly mode: DialogMode; r
     const run = async (): Promise<void> => {
       if (mode.kind === 'remember') {
         const result = await api.remember({ password, label: intl.formatMessage(messages.key) });
+        setProblemKeyId(result.keyId);
         setStatus(result.problem === undefined ? (result.remembered ? 'imported' : 'idle') : problemStatus[result.problem]);
         return;
       }
       const credential = remembered === undefined ? { kind: method, password } : { kind: 'remembered' as const, id: remembered };
       const result = await api.open({ credential, extract });
+      setProblemKeyId(result.keyId);
       setPath(result.path);
       setStatus(
         result.problem !== undefined
@@ -245,8 +260,18 @@ function PortablePackageDialog({ mode, onClose }: { readonly mode: DialogMode; r
         ) : null}
         {complete ? <p role="status">{intl.formatMessage(messages[status])}</p> : null}
         {path === null ? null : <CopyableValue value={path} label={intl.formatMessage(messages.extractedPath)} />}
-        {status === 'error' || status === 'space' || status === 'unsupported' || status === 'invalid' || status === 'mismatch' ? (
-          <p role="alert">{intl.formatMessage(messages[status])}</p>
+        {status === 'error' ||
+        status === 'space' ||
+        status === 'unsupported' ||
+        status === 'invalid' ||
+        status === 'mismatch' ||
+        status === 'keyStoreUnavailable' ||
+        status === 'rememberedUnusable' ? (
+          <p role="alert">
+            {status === 'rememberedUnusable' && problemKeyId === undefined
+              ? intl.formatMessage(messages.error)
+              : intl.formatMessage(messages[status], { keyId: problemKeyId?.slice(0, 12) ?? '' })}
+          </p>
         ) : null}
       </div>
     </Dialog>

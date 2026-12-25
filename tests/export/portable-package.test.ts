@@ -467,6 +467,96 @@ test('a late OS key read cannot release a remembered identity after admission is
   await assert.rejects(released, /Locked/u);
 });
 
+for (const [fixtureName, packageField, directoryName] of [
+  ['v1.json', 'identityPackage', ''],
+  ['hybrid.json', 'hybridPackage', 'hybrid'],
+] as const) {
+  test(`duplicate portable import validates existing custody for ${packageField}`, async (t) => {
+    const { root, target, stages } = await world(t);
+    const fixture = JSON.parse(await readFile(`tests/fixtures/portable-export/${fixtureName}`, 'utf8')) as Record<string, string>;
+    const packagePath = path.join(root, 'fixture.age');
+    const keyPath = path.join(root, 'fixture.key.age');
+    const password = fixture['password'] ?? '';
+    await writeFile(packagePath, Buffer.from(fixture[packageField] ?? '', 'base64'));
+    await writeFile(keyPath, Buffer.from(fixture['identityFile'] ?? '', 'base64'));
+    const records = path.join(root, 'keys');
+    const sealed = new Map<string, string>();
+    let next = 0;
+    let available = true;
+    let onUnseal = () => {};
+    let afterCommit = () => {};
+    class ObservableKeyring extends PortableKeyring {
+      override async remember(...args: Parameters<PortableKeyring['remember']>) {
+        const entry = await super.remember(...args);
+        afterCommit();
+        return entry;
+      }
+    }
+    const keys = new ObservableKeyring(records, {
+      available: () => Promise.resolve(available),
+      encrypt(identity) {
+        const opaque = String(++next);
+        sealed.set(opaque, identity);
+        return Promise.resolve(Buffer.from(opaque));
+      },
+      decrypt(bytes) {
+        onUnseal();
+        const result = sealed.get(bytes.toString());
+        if (result === undefined) return Promise.reject(new Error('Synthetic OS key store reset'));
+        return Promise.resolve({ result, shouldReEncrypt: true });
+      },
+    });
+    const service = new PortablePackageService({
+      allowed: () => true,
+      blocked: [],
+      profile: root,
+      stages,
+      keys,
+      pickPackage: () => Promise.resolve(packagePath),
+      pickKeyFile: () => Promise.resolve(keyPath),
+      pickExtraction: () => Promise.resolve(target),
+      saveKeyFile: () => Promise.resolve(null),
+      confirmForget: () => Promise.resolve(true),
+    });
+    afterCommit = () => service.cancel();
+    assert.deepEqual(await service.remember(password, 'Original label'), { remembered: true });
+    afterCommit = () => {};
+    const [entry] = (await service.list()).keys;
+    assert(entry !== undefined);
+    const record = path.join(records, directoryName, `${entry.id}.json`);
+    const original = await readFile(record);
+    assert.deepEqual(await service.remember(password, 'Ignored duplicate label'), { remembered: true });
+    assert.deepEqual(await readFile(record), original);
+    assert.equal(next, 1);
+
+    onUnseal = () => service.cancel();
+    await assert.rejects(service.remember(password, 'Cancelled duplicate'), { name: 'AbortError' });
+    onUnseal = () => {};
+    available = false;
+    await assert.rejects(service.remember(password, 'Locked store'), { message: 'key-store-unavailable' });
+    await assert.rejects(service.open({ kind: 'remembered', id: entry.id }, true), { message: 'key-store-unavailable' });
+    available = true;
+    assert.deepEqual(await service.remember(password, 'Retry after unlock'), { remembered: true });
+    sealed.clear();
+    await assert.rejects(service.remember(password, 'Rejected unseal'), { message: 'key-store-unavailable' });
+    sealed.set('1', 'invalid decrypted identity');
+    await assert.rejects(service.remember(password, 'Rejected duplicate'), { message: 'remembered-key-unusable', keyId: entry.id });
+    await assert.rejects(service.open({ kind: 'remembered', id: entry.id }, true), {
+      message: 'remembered-key-unusable',
+      keyId: entry.id,
+    });
+    assert.deepEqual(await readFile(record), original);
+    assert.deepEqual(await readdir(target), []);
+    assert.deepEqual(await readdir(path.join(root, 'portable-ciphertext')), []);
+    assert.equal(next, 1);
+
+    assert.deepEqual(await service.open({ kind: 'file', password }, false), { verified: true, path: null });
+    assert.deepEqual(await service.forget(entry.id), { removed: true });
+    assert.deepEqual(await service.remember(password, 'Recovered key'), { remembered: true });
+    assert.deepEqual(await service.open({ kind: 'remembered', id: entry.id }, false), { verified: true, path: null });
+  });
+}
+
 test('hybrid Keyring custody keeps V1 records usable and handles unsupported records without OS unsealing', async (t) => {
   const { root } = await world(t);
   const directory = path.join(root, 'keys');
@@ -500,7 +590,7 @@ test('hybrid Keyring custody keeps V1 records usable and handles unsupported rec
   assert.deepEqual(await store.list(admit), [legacy, hybrid]);
 
   await assert.rejects(store.release(legacy.id, admit, 'mlkem768x25519'), { message: 'credential-profile-mismatch' });
-  assert.equal(unseal.mock.callCount(), 0);
+  assert.equal(unseal.mock.callCount(), 1);
   assert.equal(await store.release(legacy.id, admit, 'x25519'), legacyIdentity);
   assert.equal(await store.release(hybrid.id, admit, 'mlkem768x25519'), hybridIdentity);
 
@@ -511,7 +601,7 @@ test('hybrid Keyring custody keeps V1 records usable and handles unsupported rec
   await assert.rejects(store.release(future, admit), { message: 'unsupported-profile' });
   await store.remove(future, admit);
   await assert.rejects(stat(futurePath), { code: 'ENOENT' });
-  assert.equal(unseal.mock.callCount(), 2);
+  assert.equal(unseal.mock.callCount(), 3);
 
   const record = JSON.parse(await readFile(hybridPath, 'utf8')) as { sealed: string };
   const replaced = JSON.parse(legacyBytes.toString()) as { sealed: string };
@@ -522,7 +612,8 @@ test('hybrid Keyring custody keeps V1 records usable and handles unsupported rec
   for (const sealed of [replaced.sealed, otherRecord.sealed]) {
     const misplaced = JSON.stringify({ ...record, sealed });
     await writeFile(hybridPath, misplaced);
-    await assert.rejects(store.release(hybrid.id, admit, 'mlkem768x25519'), { message: 'invalid-package-or-credential' });
+    await assert.rejects(store.release(hybrid.id, admit, 'mlkem768x25519'), { message: 'remembered-key-unusable' });
+    await assert.rejects(store.remember(hybridIdentity, 'Duplicate hybrid package', admit), { message: 'remembered-key-unusable' });
     assert.equal(await readFile(hybridPath, 'utf8'), misplaced);
     assert.equal(identities.size, seals);
   }
