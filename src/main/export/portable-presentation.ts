@@ -6,10 +6,16 @@ import type { PortableKeySealer } from './portable/keyring.js';
 export function portableKeySealer(): PortableKeySealer {
   if (!app.isPackaged && process.env['OVERLOOK_E2E'] === '1' && process.env['OVERLOOK_INSECURE_KEYSTORE'] === '1') {
     const fixture = pickSafeStorage();
+    const epoch = process.env['OVERLOOK_E2E_PORTABLE_KEYSTORE_EPOCH'];
+    const prefix = epoch === undefined ? '' : `${epoch}\0`;
     return {
       available: () => Promise.resolve(fixture.isEncryptionAvailable()),
-      encrypt: (identity) => Promise.resolve(fixture.encryptString(identity)),
-      decrypt: (sealed) => Promise.resolve({ result: fixture.decryptString(sealed), shouldReEncrypt: false }),
+      encrypt: (identity) => Promise.resolve(fixture.encryptString(prefix + identity)),
+      decrypt(sealed) {
+        const value = fixture.decryptString(sealed);
+        if (!value.startsWith(prefix)) return Promise.reject(new Error('The synthetic portable key store was reset'));
+        return Promise.resolve({ result: value.slice(prefix.length), shouldReEncrypt: false });
+      },
     };
   }
   return {

@@ -5,7 +5,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { syncDirectoryEntry, syncFileData } from '../../filesystem/durability.js';
 import { validatedPortableIdentity, type PortableIdentityProfile } from './age-profile.js';
-import { PortableCredentialError } from './credential-problem.js';
+import { PortableCredentialError, RememberedKeyUnusableError } from './credential-problem.js';
 
 export interface PortableKeySealer {
   available(): Promise<boolean>;
@@ -25,6 +25,7 @@ type Entry = z.output<typeof legacyEntry> | z.output<typeof hybridEntry>;
 type StoredEntry =
   { readonly profile: PortableIdentityProfile; readonly entry: Entry } | { readonly profile: 'unsupported'; readonly id: string };
 type LocatedEntry = StoredEntry & { readonly directoryIdentity: string | null };
+type LocatedIdentity = Exclude<LocatedEntry, { readonly profile: 'unsupported' }>;
 export type PortableKeyEntry = {
   readonly id: string;
   readonly label: string;
@@ -46,6 +47,12 @@ export class PortableKeyring {
 
   available(): Promise<boolean> {
     return this.seal.available();
+  }
+
+  async requireAvailable(admit: () => void): Promise<void> {
+    const available = await this.seal.available().catch(() => false);
+    admit();
+    if (!available) throw new PortableCredentialError('key-store-unavailable');
   }
 
   async list(admit: () => void): Promise<readonly PortableKeyEntry[]> {
@@ -79,6 +86,8 @@ export class PortableKeyring {
     admit();
     if (current !== null) {
       if (current.profile !== profile) throw new Error('Conflicting portable Keyring entries');
+      await this.unseal(current, admit);
+      admit();
       return publicEntry(current);
     }
     return publicEntry({ profile, entry: await this.writeIdentity(canonical, { id, label, profile }, admit) });
@@ -93,20 +102,36 @@ export class PortableKeyring {
       throw new PortableCredentialError('credential-profile-mismatch');
     }
     const { entry, profile } = stored;
-    if (!(await this.seal.available())) throw new Error('The operating system key store is unavailable');
-    await this.checkHybridDirectory(stored.directoryIdentity);
-    admit();
-    const decrypted = await this.seal.decrypt(Buffer.from(entry.sealed, 'base64'));
-    admit();
-    const restored = await validatedPortableIdentity(decrypted.result);
-    if (restored.profile !== profile || recipientID(restored.recipient) !== id) {
-      throw new PortableCredentialError('invalid-package-or-credential');
-    }
-    await this.checkHybridDirectory(stored.directoryIdentity);
-    admit();
-    if (decrypted.shouldReEncrypt) await this.writeIdentity(restored.identity, { id, label: entry.label, profile }, admit);
+    const restored = await this.unseal(stored, admit);
+    if (restored.shouldReEncrypt) await this.writeIdentity(restored.identity, { id, label: entry.label, profile }, admit);
     admit();
     return restored.identity;
+  }
+
+  private async unseal(stored: LocatedIdentity, admit: () => void): Promise<{ identity: string; shouldReEncrypt: boolean }> {
+    const { entry, profile } = stored;
+    await this.checkHybridDirectory(stored.directoryIdentity);
+    admit();
+    await this.requireAvailable(admit);
+    let decrypted;
+    try {
+      admit();
+      decrypted = await this.seal.decrypt(Buffer.from(entry.sealed, 'base64'));
+    } catch {
+      admit();
+      // Electron does not distinguish lost custody from a temporarily locked store.
+      throw new PortableCredentialError('key-store-unavailable');
+    }
+    admit();
+    const restored = await validatedPortableIdentity(decrypted.result).catch(() => {
+      admit();
+      throw new RememberedKeyUnusableError(entry.id);
+    });
+    admit();
+    if (restored.profile !== profile || recipientID(restored.recipient) !== entry.id) throw new RememberedKeyUnusableError(entry.id);
+    await this.checkHybridDirectory(stored.directoryIdentity);
+    admit();
+    return { identity: restored.identity, shouldReEncrypt: decrypted.shouldReEncrypt };
   }
 
   async remove(id: string, admit: () => void): Promise<void> {
@@ -185,7 +210,7 @@ export class PortableKeyring {
     { id, label, profile }: { readonly id: string; readonly label: string; readonly profile: PortableIdentityProfile },
     admit: () => void,
   ): Promise<Entry> {
-    if (!(await this.seal.available())) throw new Error('The operating system key store is unavailable');
+    await this.requireAvailable(admit);
     admit();
     const sealed = await this.seal.encrypt(identity);
     admit();

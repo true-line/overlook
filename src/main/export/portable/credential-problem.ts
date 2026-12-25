@@ -6,6 +6,12 @@ export class PortableCredentialError extends Error {
   }
 }
 
+export class RememberedKeyUnusableError extends PortableCredentialError {
+  constructor(readonly keyId: string) {
+    super('remembered-key-unusable');
+  }
+}
+
 export function portableProblemCode(problem: unknown): PortableCredentialProblem | undefined {
   const parsed = portableCredentialProblem.safeParse(problem);
   return parsed.success ? parsed.data : undefined;

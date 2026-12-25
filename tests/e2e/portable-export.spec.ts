@@ -166,7 +166,7 @@ test('portable export recovers all three payload modes with standard age and ope
   ).toBeVisible();
   await receivingPage.getByLabel('Key file password', { exact: true }).fill(PASSWORD);
   await receivingPage.getByRole('button', { name: 'Choose key and package…' }).click();
-  await expect(receivingPage.getByText('The verified package key was added to Keyring.')).toBeVisible();
+  await expect(receivingPage.getByText('The verified package key is available in Keyring.')).toBeVisible();
   await receivingPage.getByRole('button', { name: 'Close', exact: true }).last().click();
   const remembered = receivingPage.getByRole('listitem').filter({ hasText: 'Portable export key' });
   await remembered.getByRole('button', { name: 'Open encrypted export…' }).click();
@@ -205,7 +205,7 @@ async function verifyToSettings(page: Page, password?: string) {
   await dialog.getByRole('button', { name: 'Close', exact: true }).last().click();
 }
 
-async function importToSettings(page: Page, password: string, expected = 'The verified package key was added to Keyring.') {
+async function importToSettings(page: Page, password: string, expected = 'The verified package key is available in Keyring.') {
   await page.getByRole('button', { name: 'Import package key…' }).click();
   const dialog = page.getByRole('dialog', { name: 'Import package key', exact: true });
   await dialog.getByLabel('Key file password', { exact: true }).fill(password);
@@ -378,3 +378,90 @@ test('frozen hybrid recipient recovery and Keyring upgrade, downgrade and re-upg
   await upgradedPrivacy.getByRole('button', { name: 'Open encrypted export…' }).click();
   await verifyToSettings(upgraded.page, hybrid.password);
 });
+
+for (const [name, fixtureName, packageField, directoryName] of [
+  ['X25519', 'v1.json', 'identityPackage', ''],
+  ['hybrid', 'hybrid.json', 'hybridPackage', 'hybrid'],
+] as const) {
+  test(`Settings rejects an unusable remembered ${name} key and permits explicit recovery`, async ({ launchOverlook }) => {
+    test.setTimeout(120_000);
+    const fixture = frozenPortableFixture<KeyedFixture & Record<typeof packageField, string>>(fixtureName);
+    const otherFixture =
+      name === 'hybrid'
+        ? { name: 'v1.json', field: 'identityPackage', directory: '' }
+        : { name: 'hybrid.json', field: 'hybridPackage', directory: 'hybrid' };
+    const other = frozenPortableFixture<KeyedFixture & Record<string, string>>(otherFixture.name);
+    const root = mkE2eTmpDir('overlook-portable-custody-');
+    const source = path.join(root, 'input.age');
+    const key = path.join(root, 'input.key.age');
+    const extraction = path.join(root, 'output');
+    mkdirSync(extraction);
+    const stageFixture = (encoded: string, identityFile: string): void => {
+      writeFileSync(source, Buffer.from(encoded, 'base64'));
+      writeFileSync(key, Buffer.from(identityFile, 'base64'));
+    };
+    stageFixture(fixture[packageField], fixture.identityFile);
+    const env = {
+      OVERLOOK_SEED: '4',
+      OVERLOOK_PORTABLE_PACKAGE_INPUT: source,
+      OVERLOOK_PORTABLE_KEY_INPUT: key,
+      OVERLOOK_PORTABLE_EXTRACT_DESTINATION: extraction,
+    };
+    const first = await launchOverlook({
+      prefix: 'overlook-portable-before-reset-',
+      env: { ...env, OVERLOOK_E2E_PORTABLE_KEYSTORE_EPOCH: '1' },
+    });
+    await privacyPanel(first.page);
+    await importToSettings(first.page, fixture.password);
+    const keyDirectory = path.join(first.userData, 'portable-keys', directoryName);
+    const record = readdirSync(keyDirectory).find((name) => name.endsWith('.json'));
+    if (record === undefined) throw new Error('Remembering the fixture did not publish a key');
+    const recordPath = path.join(keyDirectory, record);
+    const original = readFileSync(recordPath);
+    await importToSettings(first.page, fixture.password);
+    expect(readFileSync(recordPath)).toEqual(original);
+    stageFixture(other[otherFixture.field] ?? '', other.identityFile);
+    await importToSettings(first.page, other.password);
+    stageFixture(fixture[packageField], fixture.identityFile);
+    const otherDirectory = path.join(first.userData, 'portable-keys', otherFixture.directory);
+    const otherRecord = readdirSync(otherDirectory).find((entry) => entry.endsWith('.json'));
+    if (otherRecord === undefined) throw new Error('The second key was not recorded');
+    const otherPath = path.join(otherDirectory, otherRecord);
+    const otherBytes = readFileSync(otherPath);
+    await first.close();
+
+    const reset = await launchOverlook({ userData: first.userData, env: { ...env, OVERLOOK_E2E_PORTABLE_KEYSTORE_EPOCH: '2' } });
+    await privacyPanel(reset.page);
+    await importToSettings(reset.page, fixture.password, 'Unlock the key store and retry');
+    expect(readFileSync(recordPath)).toEqual(original);
+    await reset.close();
+
+    const entry = JSON.parse(original.toString('utf8')) as { sealed: string };
+    const swapped = JSON.parse(otherBytes.toString('utf8')) as { sealed: string };
+    const misplaced = JSON.stringify({ ...entry, sealed: swapped.sealed });
+    writeFileSync(recordPath, misplaced);
+    const recovered = await launchOverlook({ userData: first.userData, env: { ...env, OVERLOOK_E2E_PORTABLE_KEYSTORE_EPOCH: '1' } });
+    const privacy = await privacyPanel(recovered.page);
+    const shortId = record.slice(0, 12);
+    await importToSettings(recovered.page, fixture.password, `Remembered key ${shortId} is invalid.`);
+    const row = privacy.getByRole('listitem').filter({ hasText: record.slice(0, 12) });
+    await row.getByRole('button', { name: 'Open encrypted export…' }).click();
+    const dialog = recovered.page.getByRole('dialog', { name: 'Open encrypted export', exact: true });
+    await dialog.getByRole('button', { name: 'Extract files…' }).click();
+    await expect(dialog.getByRole('alert')).toContainText(`choose Forget for key ${shortId}, then import it again.`);
+    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+    expect(readdirSync(extraction)).toEqual([]);
+    expect(readdirSync(keyDirectory).filter((entry) => entry.endsWith('.json'))).toEqual([record]);
+    expect(readFileSync(recordPath, 'utf8')).toBe(misplaced);
+
+    await privacy.getByRole('button', { name: 'Open encrypted export…' }).first().click();
+    await verifyToSettings(recovered.page, fixture.password);
+    await confirmNativeForget(recovered.app);
+    await row.getByRole('button', { name: 'Forget…' }).click();
+    await expect(row).toHaveCount(0);
+    await importToSettings(recovered.page, fixture.password);
+    await row.getByRole('button', { name: 'Open encrypted export…' }).click();
+    await verifyToSettings(recovered.page);
+    expect(readFileSync(otherPath)).toEqual(otherBytes);
+  });
+}

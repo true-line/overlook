@@ -83,7 +83,7 @@ export class PortablePackageService {
 
   remember(password: string, label: string): Promise<{ remembered: boolean }> {
     return this.perform(async (signal, admit) => {
-      if (!(await this.options.keys.available())) throw new Error('Remembering keys requires a secure operating system key store');
+      await this.options.keys.requireAvailable(admit);
       admit();
       const source = await waitForPicker(signal, this.options.pickPackage);
       admit();

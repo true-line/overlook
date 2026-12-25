@@ -1103,17 +1103,19 @@ export const en = {
   "portable.keyring.hybridDowngrade": "Older Overlook versions cannot list or forget a remembered hybrid key. Forget it before downgrading or return to a compatible version to remove it.",
   "portable.keyring.importAction": "Choose key and package…",
   "portable.keyring.importHint": "Choose the saved key file and a package it opens to remember this key on this device.",
-  "portable.keyring.imported": "The verified package key was added to Keyring.",
+  "portable.keyring.imported": "The verified package key is available in Keyring.",
   "portable.keyring.invalid": "The package or credential could not be verified. Check the files and password and try again.",
   "portable.keyring.key": "Portable export key",
   "portable.keyring.keyMode": "Key file",
   "portable.keyring.keyPassword": "Key file password",
+  "portable.keyring.keyStoreUnavailable": "The operating system could not unlock the key store or open the remembered key. Unlock the key store and retry, or open the package with your saved key file and password.",
   "portable.keyring.mismatch": "Choose a password or key file that matches this package.",
   "portable.keyring.open": "Open encrypted export…",
   "portable.keyring.openTitle": "Open encrypted export",
   "portable.keyring.passwordMode": "Package password",
   "portable.keyring.remember": "Import package key…",
   "portable.keyring.rememberTitle": "Import package key",
+  "portable.keyring.rememberedUnusable": "Remembered key {keyId} is invalid. Open the package with your saved key file and password. To remember it again, choose Forget for key {keyId}, then import it again.",
   "portable.keyring.space": "There is not enough free space to extract this package. Free up space or choose another folder.",
   "portable.keyring.title": "Encrypted photo exports",
   "portable.keyring.unsupported": "This package or key uses an unsupported encryption profile. Check which Overlook version supports it.",
@@ -1742,6 +1744,7 @@ interface InterpolatedMessageArguments {
   "originalDelete.target": { "count": number };
   "originalDelete.title.confirm": { "target": MessageValue };
   "photo.context.actions": { "target": MessageValue };
+  "portable.keyring.rememberedUnusable": { "keyId": MessageValue };
   "purge.keptLocal.all": { "count": number };
   "purge.keptLocal.some": { "count": number };
   "purge.removalPending": { "count": number };
