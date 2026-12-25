@@ -58,6 +58,32 @@ SHA-256 values before extracting into a new private directory. The manifest
 describes associations and export compatibility. It cannot attest to the
 sender's identity. XMP instructions can appear differently across editors.
 
+## Hybrid writer verification
+
+The hybrid writer test recovers all three modes through both official
+CLI versions and checks one-time and remembered extraction after restart.
+The [Drive acceptance](./Acceptance-Test-Google-Drive-Export.md) checks that
+retry preserves the original hybrid package, persisted file ID, and key file.
+
+## Hybrid writer release review
+
+Keep the writer PR in draft until a reader-only release is published and
+the independent security assessment clears the exact writer head. Record
+the published reader tag and verify that it contains the reader and
+excludes the writer before marking the writer PR ready.
+
+Record an independent security assessment of the pinned
+`age-encryption@0.4.0` and `@noble/post-quantum@0.8.1` versions and their
+Overlook integration before release, as required by ADR-0039. The record
+should identify the reviewer, release candidate commit, dependency versions
+and integrity pins, and disposition of findings. Cover the public API and
+runtime boundaries, key generation and custody, authenticated parsing,
+worker isolation, and retry behavior. Include the shared Keyring custody
+fix from [#1622](https://github.com/true-line/overlook/pull/1622) and the
+same-account packaged recovery checks. Account for the dependency maintainers’
+stated audit and JavaScript constant-time limitations. Keep the assessment
+separate from ordinary code-review and interoperability receipts.
+
 ## Failure and lifecycle cases
 
 For hybrid reader acceptance, use the frozen fixture under
@@ -99,26 +125,5 @@ Hosted Electron coverage exercises synthetic selected-photo exports, all three
 payload modes, recovery with an independently pinned reference age client,
 and fresh-profile Keyring import and extraction. The package unit suite covers
 archive bounds, cryptographic failure, stage ownership, and OS-read revocation.
-The checked-in V1 fixtures retain small synthetic packages for both
-credential types so future readers are checked against their existing
-bytes. The hybrid writer test recovers all three modes through both official
-CLI versions and checks one-time and remembered extraction after restart.
-The [Drive acceptance](./Acceptance-Test-Google-Drive-Export.md) checks that
-retry preserves the original hybrid package, persisted file ID, and key file.
-
-## Hybrid writer release review
-
-Keep the writer PR in draft until a reader-only release is published. Record
-the published tag and verify that it contains the reader and excludes the
-writer before marking the writer PR ready. This keeps the version cut from
-bundling both stages into the same release.
-
-Record an independent security assessment of the pinned
-`age-encryption@0.4.0` and `@noble/post-quantum@0.8.1` versions and their
-Overlook integration before release, as required by ADR-0039. The record
-should identify the reviewer, release candidate commit, dependency versions
-and integrity pins, and disposition of findings. Cover the public API and
-runtime boundaries, key generation and custody, authenticated parsing,
-worker isolation, and retry behavior. Account for the dependency maintainers’
-stated audit and JavaScript constant-time limitations. Keep the assessment
-separate from ordinary code-review and interoperability receipts.
+The checked-in v1 fixtures retain small synthetic packages for both credential
+types so future readers are checked against their existing bytes.
