@@ -170,46 +170,43 @@ jobs:
               echo "This ref predates the optional Windows interop component; skipping its bootstrap."
             fi
           fi
-          if [ "$RUNNER_OS" = "Windows" ] && [ -n "$WIN_ARCH" ] && [ "$WIN_ARCH" != "x64" ]; then
-            # sharp ships its native binary as per-arch @img/sharp-win32-<arch>
-            # optional deps; the x64 runner installs only its host
-            # (x64) one, so a cross-compiled arm64 build would bundle the x64
-            # sharp binary (caught by verify-windows-arch). Fetch ONLY the
-            # target-arch binary and swap it in. A target-flagged registry install of
-            # sharp re-resolves the whole tree's optional deps for the target
-            # and prunes the x64 build toolchain (@rollup/rollup-win32-x64-msvc,
-            # swc, …) that must run natively on this x64 runner. npm pack +
-            # extract touches nothing else. better-sqlite3 v13 bundles both
-            # Windows Node-API prebuilds; afterPack keeps only $WIN_ARCH before
-            # verify-windows-arch inspects every shipped .node (#683, #1020).
-            sharp_ver=$(node -p "require('./node_modules/sharp/package.json').version")
-            pkg="sharp-win32-$WIN_ARCH"
-            tgz="img-$pkg-$sharp_ver.tgz"
-            # Pack/extract with relative paths only: git-bash tar reads a
-            # Windows $RUNNER_TEMP path (D:\...) as an rsync host:path spec and
-            # fails with "Cannot connect to D:", so keep everything cwd-relative.
-            npm pack "@img/$pkg@$sharp_ver" >/dev/null
-            # npm pack trusts live registry metadata, so independently bind the
-            # downloaded native binary to the artifact reviewed in the lockfile.
-            node -e '
-              const { createHash } = require("node:crypto");
-              const { readFileSync } = require("node:fs");
-              const [pkg, version, tgz] = process.argv.slice(1);
-              const locked = require("./package-lock.json").packages[`node_modules/@img/${pkg}`];
-              if (!locked || locked.version !== version || !locked.integrity?.startsWith("sha512-")) {
-                throw new Error(`Missing exact sha512 lock entry for @img/${pkg}@${version}`);
-              }
-              const actual = `sha512-${createHash("sha512").update(readFileSync(tgz)).digest("base64")}`;
-              if (actual !== locked.integrity) throw new Error(`Lockfile integrity mismatch for @img/${pkg}@${version}`);
-            ' "$pkg" "$sharp_ver" "$tgz"
-            dest="node_modules/@img/$pkg"
-            rm -rf "$dest" && mkdir -p "$dest"
-            tar -xzf "$tgz" -C "$dest" --strip-components=1
-            rm -f "$tgz"
-            # Drop the host-arch sharp binaries so only the target payload ships.
-            find node_modules/@img -maxdepth 1 -type d -name 'sharp-win32-*' ! -name "$pkg" -exec rm -rf {} +
-          fi
           npm run build
+          if [ "$RUNNER_OS" = "Windows" ] && [ "$WIN_ARCH" = "arm64" ]; then
+            # Dependency setup selects the x64 host's optional packages. After the
+            # host build, replace only Sharp and Koffi with lockfile-verified ARM64
+            # packages. Reinstalling for the target would re-resolve the full
+            # dependency tree and prune the host toolchain (#683, #1623).
+            install_target_binary() {
+              local scope="$1" name="$2" version="$3"
+              local target="$name-win32-$WIN_ARCH"
+              local pkg="$scope/$target" tgz dest
+              # Keep paths relative for Git Bash tar on Windows.
+              tgz=$(npm pack --ignore-scripts "$pkg@$version")
+              node -e '
+                const { createHash } = require("node:crypto");
+                const { readFileSync } = require("node:fs");
+                const [pkg, version, tgz] = process.argv.slice(1);
+                const locked = require("./package-lock.json").packages[`node_modules/${pkg}`];
+                if (!locked || locked.version !== version || !locked.integrity?.startsWith("sha512-")) {
+                  throw new Error(`Missing exact sha512 lock entry for ${pkg}@${version}`);
+                }
+                const actual = `sha512-${createHash("sha512").update(readFileSync(tgz)).digest("base64")}`;
+                if (actual !== locked.integrity) throw new Error(`Lockfile integrity mismatch for ${pkg}@${version}`);
+              ' "$pkg" "$version" "$tgz"
+              dest="node_modules/$pkg"
+              rm -rf "$dest"
+              mkdir -p "$dest"
+              tar -xzf "$tgz" -C "$dest" --strip-components=1
+              rm -f "$tgz"
+              find "node_modules/$scope" -maxdepth 1 -type d -name "$name-win32-*" ! -name "$target" -exec rm -rf {} +
+              echo "Prepared locked $pkg@$version for packaging."
+            }
+            install_target_binary @img sharp "$(node -p "require('./node_modules/sharp/package.json').version")"
+            # Historical release recoveries may predate the Koffi dependency.
+            if node -e 'process.exit(Object.hasOwn(require("./package.json").dependencies, "koffi") ? 0 : 1)'; then
+              install_target_binary @koromix koffi "$(node -p "require('./node_modules/koffi/package.json').version")"
+            fi
+          fi
 
       - name: Package
         shell: bash
