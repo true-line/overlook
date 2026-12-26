@@ -73,6 +73,20 @@ export async function runReleaseImportSmoke(
   }
 }
 
+export async function verifyNativePublication(
+  profilePath: string,
+  publish: (source: string, target: string) => Promise<void> = publishStagedDirectory,
+): Promise<void> {
+  const staged = await mkdtemp(join(profilePath, 'native-publish-'));
+  const published = `${staged}-published`;
+  const witness = 'installed native directory publication';
+  await writeFile(join(staged, 'witness'), witness);
+  await publish(staged, published);
+  if ((await readFile(join(published, 'witness'), 'utf8')) !== witness) {
+    throw new Error('atomic publication did not preserve the smoke fixture');
+  }
+}
+
 export function createReleaseImportSmokeRunner(
   getImportService: () => ImportService,
   requireParts: (what: string) => LibraryParts,
@@ -94,14 +108,7 @@ export function createReleaseImportSmokeRunner(
         readOriginal: (record) => parts.blobStore.getStream(record.contentHash, parts.keyStore.resolver(), record.id),
       });
       if (process.platform === 'win32') {
-        const staged = await mkdtemp(join(profilePath, 'native-publish-'));
-        const published = `${staged}-published`;
-        const witness = 'installed native directory publication';
-        await writeFile(join(staged, 'witness'), witness);
-        await publishStagedDirectory(staged, published);
-        if ((await readFile(join(published, 'witness'), 'utf8')) !== witness) {
-          throw new Error('atomic publication did not preserve the smoke fixture');
-        }
+        await verifyNativePublication(profilePath);
         report('native-publication-verified');
       }
       report('verified');
