@@ -32,6 +32,13 @@ describe('Windows ARM64 dependency closure (#683)', () => {
     assert.ok(names.has('@img/sharp-win32-x64'), 'x64 sharp payload must remain in the closure');
   });
 
+  test('the shipped closure includes both Windows Koffi payloads', async () => {
+    const { resolveShippedClosure } = await dependencyClosureModule();
+    const names = new Set(resolveShippedClosure().map((record) => record.name));
+    assert.ok(names.has('@koromix/koffi-win32-arm64'));
+    assert.ok(names.has('@koromix/koffi-win32-x64'));
+  });
+
   test('the encrypted SQLite package is shipped (its per-arch prebuild is arch-verified at package time)', async () => {
     const { resolveShippedClosure } = await dependencyClosureModule();
     const names = new Set(resolveShippedClosure().map((record) => record.name));

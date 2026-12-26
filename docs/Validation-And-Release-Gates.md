@@ -160,11 +160,11 @@ The following overrides have explicit removal conditions:
   decodes the checked-in iPhone fixture. Keep
   `scripts/verify-macos-heic-preview.mjs` and its readiness marker current when
   changing the native bridge, package layout, Electron ABI, or HEIC fixtures.
-- The Windows arm64 leg re-resolves the target-arch sharp binary with `npm pack`
-  and **verifies the downloaded tarball's sha512 against the exact
-  `package-lock.json` integrity entry before extraction** — registry metadata is
-  never trusted on its own. `tests/tooling/windows-signing.test.ts` locks the
-  gate; keep both in step when changing sharp packaging or the lockfile shape.
+- The Windows arm64 leg fetches the target-arch Sharp and Koffi packages after
+  the host build. It verifies each tarball's SHA-512 against its exact
+  `package-lock.json` integrity entry before extraction and removes their x64
+  counterparts before packaging. `tests/tooling/windows-signing.test.ts`
+  checks this gate.
 - Windows source validation is architecture-aware: complete-suite PR, queue, and
   manual runs execute unit/DOM plus a real copy import on `windows-latest`; every
   main push executes that import on `windows-latest` and native
@@ -177,8 +177,9 @@ The following overrides have explicit removal conditions:
   SHA-256, to explicitly load the installed archive and adjacent unpacked native modules in dedicated
   packaged-only import mode. This avoids the hosted service session's desktop
   bootstrap stall while still verifying the database record, decrypted content
-  hash, no plaintext-at-rest leak, and copy-source preservation before a
-  `finally` uninstall. The executable verifier is checked out from the trusted
+  hash, no plaintext-at-rest leak, copy-source preservation, and atomic folder
+  publication through the installed Koffi binding before a `finally`
+  uninstall. The executable verifier is checked out from the trusted
   workflow revision, never the selectable package ref; historical artifacts
   declare the smoke unsupported and skip it without blocking release recovery.
 
