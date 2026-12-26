@@ -1,5 +1,11 @@
 # photos
 
+## 0.84.1
+
+### Patch Changes
+
+- 2919c95: Package the correct Koffi native module in the Windows ARM64 installer so portable photo export recovery can publish extracted files.
+
 ## 0.84.0
 
 ### Minor Changes
