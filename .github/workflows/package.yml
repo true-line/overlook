@@ -172,9 +172,9 @@ jobs:
           fi
           npm run build
           if [ "$RUNNER_OS" = "Windows" ] && [ "$WIN_ARCH" = "arm64" ]; then
-            # npm ci selects the x64 host's optional native packages. After the
+            # Dependency setup selects the x64 host's optional packages. After the
             # host build, replace only Sharp and Koffi with lockfile-verified ARM64
-            # packages. A target-arch npm install would re-resolve the full
+            # packages. Reinstalling for the target would re-resolve the full
             # dependency tree and prune the host toolchain (#683, #1623).
             install_target_binary() {
               local scope="$1" name="$2" version="$3"
