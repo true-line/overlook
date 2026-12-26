@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { describe, test } from 'node:test';
 
-import { createReleaseImportSmokeRunner, runReleaseImportSmoke } from '../../src/main/release-import-smoke.js';
+import { createReleaseImportSmokeRunner, runReleaseImportSmoke, verifyNativePublication } from '../../src/main/release-import-smoke.js';
 
 describe('packaged release import smoke (#1083)', () => {
   test('proves the record, decrypted custody, source preservation, and no plaintext at rest', async () => {
@@ -48,6 +48,22 @@ describe('packaged release import smoke (#1083)', () => {
       );
     } finally {
       await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  test('requires the published directory to preserve the native smoke fixture', async () => {
+    const profile = await mkdtemp(join(tmpdir(), 'overlook-release-import-smoke-test-'));
+    try {
+      await verifyNativePublication(profile, rename);
+      await assert.rejects(
+        verifyNativePublication(profile, async (source, target) => {
+          await rename(source, target);
+          await writeFile(join(target, 'witness'), 'changed bytes');
+        }),
+        /atomic publication did not preserve the smoke fixture/u,
+      );
+    } finally {
+      await rm(profile, { recursive: true, force: true });
     }
   });
 

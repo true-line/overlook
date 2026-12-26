@@ -142,20 +142,19 @@ describe('Windows ARM64 packaging + signing (#683)', () => {
     assert.match(workflow, /export ELECTRON_BUILDER_7Z_FILTER=BCJ2/u);
   });
 
-  test('cross-compiled legs lock, verify, and isolate the target sharp binary', () => {
+  test('cross-compiled packaging replaces only the locked Sharp and Koffi payloads after the host build', () => {
     const workflow = source('.github/workflows/package.yml');
-    // npm ci installs only the host sharp binary; the arm64 leg must pull the
-    // target-arch @img/sharp-win32-<arch> and prune the rest, or a mixed
-    // payload would ship (and fail verify-windows-arch). Uses npm pack + extract
-    // (not `npm install --cpu/--os`, which would prune the host build toolchain).
-    assert.match(workflow, /npm pack "@img\/\$pkg@\$sharp_ver"/u);
+    assert.match(workflow, /npm run build\s+if \[ "\$RUNNER_OS" = "Windows" \] && \[ "\$WIN_ARCH" = "arm64" \]/u);
+    assert.match(workflow, /npm pack --ignore-scripts "\$pkg@\$version"/u);
+    assert.match(workflow, /install_target_binary @img sharp /u);
+    assert.match(workflow, /install_target_binary @koromix koffi /u);
     assert.match(workflow, /require\("\.\/package-lock\.json"\)\.packages/u);
     assert.match(workflow, /locked\.version !== version/u);
     assert.match(workflow, /createHash\("sha512"\)/u);
     assert.match(workflow, /actual !== locked\.integrity/u);
     assert.ok(workflow.indexOf('actual !== locked.integrity') < workflow.indexOf('tar -xzf "$tgz"'));
-    assert.doesNotMatch(workflow, /npm install --no-save --cpu="\$WIN_ARCH" --os=win32 sharp/u);
-    assert.match(workflow, /find node_modules\/@img .* -name 'sharp-win32-\*' ! -name "\$pkg"/u);
+    assert.doesNotMatch(workflow, /npm install .*--cpu/u);
+    assert.match(workflow, /find "node_modules\/\$scope" .* -name "\$name-win32-\*" ! -name "\$target"/u);
   });
 
   test('Windows signing uses Azure Trusted Signing, isolated from the mac certificate', () => {

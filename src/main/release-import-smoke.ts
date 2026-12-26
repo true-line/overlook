@@ -1,10 +1,11 @@
 import { createHash } from 'node:crypto';
-import { readFile, readdir } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Readable } from 'node:stream';
 import { buffer } from 'node:stream/consumers';
 
 import { PhotosRepository } from './db/photos-repository.js';
+import { publishStagedDirectory } from './filesystem/exclusive-directory.js';
 import type { ImportService } from './import/import-runtime.js';
 import type { LibraryParts } from './library/library-parts.js';
 import type { ReleaseImportSmokeRequest } from './release-smoke.js';
@@ -72,6 +73,20 @@ export async function runReleaseImportSmoke(
   }
 }
 
+export async function verifyNativePublication(
+  profilePath: string,
+  publish: (source: string, target: string) => Promise<void> = publishStagedDirectory,
+): Promise<void> {
+  const staged = await mkdtemp(join(profilePath, 'native-publish-'));
+  const published = `${staged}-published`;
+  const witness = 'installed native directory publication';
+  await writeFile(join(staged, 'witness'), witness);
+  await publish(staged, published);
+  if ((await readFile(join(published, 'witness'), 'utf8')) !== witness) {
+    throw new Error('atomic publication did not preserve the smoke fixture');
+  }
+}
+
 export function createReleaseImportSmokeRunner(
   getImportService: () => ImportService,
   requireParts: (what: string) => LibraryParts,
@@ -92,6 +107,10 @@ export function createReleaseImportSmokeRunner(
         record: (photoId) => repo.get(photoId),
         readOriginal: (record) => parts.blobStore.getStream(record.contentHash, parts.keyStore.resolver(), record.id),
       });
+      if (process.platform === 'win32') {
+        await verifyNativePublication(profilePath);
+        report('native-publication-verified');
+      }
       report('verified');
     } finally {
       report('closing');

@@ -1,5 +1,22 @@
 # photos
 
+## 0.84.1
+
+### Patch Changes
+
+- 2919c95: Package the correct Koffi native module in the Windows ARM64 installer so portable photo export recovery can publish extracted files.
+
+## 0.84.0
+
+### Minor Changes
+
+- 3e63481: Recover supported hybrid age photo packages with a sealed identity or a
+  remembered Keyring entry.
+
+### Patch Changes
+
+- d781591: Verify that a remembered export key still works before reporting a successful re-import. Show how to recover from the saved key file if the device can no longer open its remembered copy.
+
 ## 0.83.0
 
 ### Minor Changes
