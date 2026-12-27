@@ -97,6 +97,20 @@ describe('governed CI lifecycle (ENG-0004)', () => {
     assert.match(ci, /arguments-json: '\["playwright","install","--with-deps","chromium"\]'/u);
   });
 
+  test('limits the Dependabot exemption to the changesets check', () => {
+    const classification = ci.indexOf('- name: Classify Dependabot npm update');
+    assert.ok(classification > 0 && classification < ci.indexOf('- name: Install dependencies', classification));
+    assert.match(
+      ci.slice(classification),
+      /id: dependabot-npm-update\s+if: github\.event_name == 'pull_request' && github\.actor == 'dependabot\[bot\]'\s+run: node scripts\/classify-dependabot-npm-update\.mjs/u,
+    );
+    assert.match(
+      ci,
+      /- name: Check changesets\s+if: >-\s+needs\.policy\.outputs\.release_gate_mode != 'generated-projection' &&\s+steps\.dependabot-npm-update\.outputs\.exempt != 'true'\s+run: npm run check:changesets/u,
+    );
+    assert.equal(ci.match(/steps\.dependabot-npm-update\.outputs\./gu)?.length, 1);
+  });
+
   test('requires native Windows import evidence at each lifecycle boundary (#1083)', () => {
     const gate = ci.slice(ci.indexOf('\n  gate:\n'));
     assert.match(ci, /^ {2}windows-tests:\n {4}name: Windows x64 tests and import$/mu);
