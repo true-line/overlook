@@ -1,5 +1,11 @@
 # photos
 
+## 0.86.0
+
+### Minor Changes
+
+- 41e9378: Suggest existing albums in the photo Inspector and review matches for a gallery selection in batches. Suggestions use local tags and capture metadata, and each confirmed addition can be undone.
+
 ## 0.85.0
 
 ### Minor Changes
