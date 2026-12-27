@@ -29,7 +29,7 @@ function isVersionAdvance(next, previous) {
   return false;
 }
 
-export function validateChangedEntries(entries, pendingChangesets) {
+export function validateChangedEntries(entries, pendingChangesets, generatedInputs = []) {
   const errors = [];
   const seen = new Set();
   const deletedChangesets = new Set();
@@ -52,7 +52,7 @@ export function validateChangedEntries(entries, pendingChangesets) {
   for (const path of VERSIONED_FILES) {
     if (!seen.has(path)) errors.push(`version patch must modify ${path}`);
   }
-  if (pendingChangesets.length === 0) errors.push('version cut requires at least one pending changeset');
+  if (pendingChangesets.length === 0 && generatedInputs.length === 0) errors.push('version cut requires at least one pending changeset');
   for (const path of pendingChangesets) {
     if (!deletedChangesets.has(path)) errors.push(`version patch must consume pending changeset ${path}`);
   }
@@ -62,7 +62,15 @@ export function validateChangedEntries(entries, pendingChangesets) {
   return errors;
 }
 
-export function validateVersionDocuments({ basePackage, nextPackage, baseLock, nextLock, baseChangelog, nextChangelog }) {
+export function validateVersionDocuments({
+  basePackage,
+  nextPackage,
+  baseLock,
+  nextLock,
+  baseChangelog,
+  nextChangelog,
+  generatedInputs = [],
+}) {
   const errors = [];
   const nextVersion = String(nextPackage.version ?? '');
   const baseVersion = String(basePackage.version ?? '');
@@ -96,6 +104,19 @@ export function validateVersionDocuments({ basePackage, nextPackage, baseLock, n
       nextChangelog.length <= expectedPrefix.length + oldEntries.length
     ) {
       errors.push(`CHANGELOG.md must prepend exactly one ${nextVersion} section before the prior entries`);
+    }
+    const addedLines = nextChangelog.slice(expectedPrefix.length, nextChangelog.length - oldEntries.length).split('\n');
+    for (const input of generatedInputs) {
+      const wanted = `- ${input.summary}`;
+      const matches = addedLines.filter((line) => (input.authored ? line.replace(/^- [0-9a-f]{7,40}: /u, '- ') : line) === wanted);
+      if (matches.length !== 1) {
+        errors.push(`CHANGELOG.md must include the generated note for PR #${input.pull} exactly once in ${nextVersion}`);
+      }
+      const before = semverParts(baseVersion);
+      const after = semverParts(nextVersion);
+      if (input.bump === 'minor' && before && after && after[0] === before[0] && after[1] <= before[1]) {
+        errors.push(`PR #${input.pull} requires at least a minor version increase`);
+      }
     }
   }
 
@@ -133,10 +154,10 @@ function pendingChangesets(rootDir) {
     .filter((path) => CHANGESET_PATH.test(path));
 }
 
-export function validateStagedVersionCut({ rootDir = process.cwd() } = {}) {
+export function validateStagedVersionCut({ rootDir = process.cwd(), generatedInputs = [] } = {}) {
   const entries = stagedEntries(rootDir);
   const pending = pendingChangesets(rootDir);
-  const errors = validateChangedEntries(entries, pending);
+  const errors = validateChangedEntries(entries, pending, generatedInputs);
 
   for (const path of VERSIONED_FILES) {
     if (!lstatSync(join(rootDir, path)).isFile()) errors.push(`${path} must remain a regular file`);
@@ -158,15 +179,20 @@ export function validateStagedVersionCut({ rootDir = process.cwd() } = {}) {
       nextLock: readJson(rootDir, 'package-lock.json'),
       baseChangelog: gitOutput(rootDir, ['show', 'HEAD:CHANGELOG.md']),
       nextChangelog: readFileSync(join(rootDir, 'CHANGELOG.md'), 'utf8'),
+      generatedInputs,
     }),
   );
   if (errors.length > 0) throw new Error(`Unsafe version cut:\n- ${errors.join('\n- ')}`);
 
   const version = String(readJson(rootDir, 'package.json').version);
-  process.stdout.write(`Validated version cut ${version}: ${entries.length} staged paths, ${pending.length} changesets consumed.\n`);
+  const syntheticCount = generatedInputs.filter((input) => !input.authored).length;
+  process.stdout.write(
+    `Validated version cut ${version}: ${entries.length} staged paths, ${pending.length + syntheticCount} changesets consumed.\n`,
+  );
   return version;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  validateStagedVersionCut();
+  const plan = process.argv[2];
+  validateStagedVersionCut({ generatedInputs: plan ? JSON.parse(readFileSync(plan, 'utf8')) : [] });
 }

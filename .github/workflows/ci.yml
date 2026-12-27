@@ -184,6 +184,18 @@ jobs:
         if: github.event_name == 'pull_request' && github.actor == 'dependabot[bot]'
         run: node scripts/classify-dependabot-npm-update.mjs
 
+      - name: Verify Dependabot runtime release input
+        id: dependabot-runtime-input
+        if: >-
+          github.event_name == 'pull_request' && github.event.pull_request.user.id == 49699333 &&
+          steps.dependabot-npm-update.outputs.exempt != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          plan="$RUNNER_TEMP/dependabot-pr-release-input.json"
+          node scripts/dependabot-release-inputs.mjs pr "$plan"
+          echo "digest=$(sha256sum "$plan" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+
       - name: Install dependencies
         uses: true-line/trueline-agent-ci/.github/actions/bounded-command@8ec38da39c9b43af2181d1f5e5b7e09226c0bfad
         with:
@@ -230,7 +242,16 @@ jobs:
         if: >-
           needs.policy.outputs.release_gate_mode != 'generated-projection' &&
           steps.dependabot-npm-update.outputs.exempt != 'true'
-        run: npm run check:changesets
+        env:
+          DEPENDABOT_PLAN_DIGEST: ${{ steps.dependabot-runtime-input.outputs.digest }}
+        run: |
+          plan="$RUNNER_TEMP/dependabot-pr-release-input.json"
+          if [ -n "$DEPENDABOT_PLAN_DIGEST" ]; then
+            test "$(sha256sum "$plan" | cut -d ' ' -f 1)" = "$DEPENDABOT_PLAN_DIGEST"
+            node scripts/dependabot-release-inputs.mjs materialize "$plan"
+            trap 'node scripts/dependabot-release-inputs.mjs remove "$plan"' EXIT
+          fi
+          npm run check:changesets
 
       # Acceptance-coverage gates (#82): the map validator (every spec mapped,
       # every path exists) + the diff gate (renderer changes must account for

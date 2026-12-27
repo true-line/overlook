@@ -2,11 +2,12 @@ import { execFileSync } from 'node:child_process';
 import { appendFileSync, readFileSync } from 'node:fs';
 import { posix } from 'node:path';
 import process from 'node:process';
+import { pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 
-const DEPENDABOT_ID = 49699333;
-const COMMIT_SHA = /^[0-9a-f]{40}$/u;
-const EXACT_PIN = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/u;
+export const DEPENDABOT_ID = 49699333;
+export const COMMIT_SHA = /^[0-9a-f]{40}$/u;
+export const EXACT_PIN = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/u;
 // Keep the exemption tied to known tooling. Dev dependencies can also be
 // bundled into the app (e.g. React) or own release behavior (e.g. Changesets).
 const TOOLING_DEPENDENCIES = new Set([
@@ -47,11 +48,11 @@ const TOOLING_DEPENDENCIES = new Set([
   'wait-on',
 ]);
 
-function git(...args) {
+export function git(...args) {
   return execFileSync('git', args, { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
 }
 
-function isObject(value) {
+export function isObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
@@ -72,7 +73,7 @@ function onlyToolingPinsChanged(before, after) {
   });
 }
 
-function readJsonAt(sha, path) {
+export function readJsonAt(sha, path) {
   return JSON.parse(git('show', `${sha}:${path}`));
 }
 
@@ -91,6 +92,10 @@ function protectedLockPaths(packages) {
     ...Object.keys({ ...dependencies, ...optionalDependencies, ...peerDependencies }),
     ...Object.keys(devDependencies ?? {}).filter((name) => !TOOLING_DEPENDENCIES.has(name)),
   ];
+  return resolveLockPaths(packages, roots);
+}
+
+export function resolveLockPaths(packages, roots) {
   const pending = roots.map((name) => `node_modules/${name}`);
   const paths = new Set();
   for (const path of pending) {
@@ -133,50 +138,66 @@ function onlyLockfileToolingChanged(before, after) {
   });
 }
 
-function isDependabotNpmUpdate(event, merge) {
+export function sameRepositoryPrMerge(event, merge) {
   const pr = event.pull_request;
   const repoId = event.repository?.id;
   const base = pr?.base?.sha;
   const head = pr?.head?.sha;
   if (
-    pr?.user?.id !== DEPENDABOT_ID ||
-    event.sender?.id !== DEPENDABOT_ID ||
     !Number.isSafeInteger(repoId) ||
-    pr.base?.repo?.id !== repoId ||
-    pr.head?.repo?.id !== repoId ||
-    pr.base?.ref !== 'main' ||
+    pr?.base?.repo?.id !== repoId ||
+    pr?.head?.repo?.id !== repoId ||
+    pr?.base?.ref !== 'main' ||
     ![base, head, merge].every((sha) => typeof sha === 'string' && COMMIT_SHA.test(sha))
   ) {
-    return false;
+    return null;
   }
 
   // Inspect the exact merge tree selected by pull_request CI. The parent check
   // prevents stale event metadata from classifying a different checkout.
-  if (git('rev-list', '--parents', '-n', '1', merge).trim() !== `${merge} ${base} ${head}`) return false;
+  if (git('rev-list', '--parents', '-n', '1', merge).trim() !== `${merge} ${base} ${head}`) return null;
+  return { base, head, merge };
+}
+
+export function dependabotPrMerge(event, merge) {
+  if (event.pull_request?.user?.id !== DEPENDABOT_ID || event.sender?.id !== DEPENDABOT_ID) return null;
+  return sameRepositoryPrMerge(event, merge);
+}
+
+export function npmUpdatePaths(base, merge) {
   const entries = git('diff', '--raw', '--no-renames', '-z', base, merge).split('\0');
   entries.pop();
   const paths = new Set();
   for (let i = 0; i < entries.length; i += 2) {
     const [change, path] = entries.slice(i, i + 2);
-    if (!/^:100644 100644 [0-9a-f]+ [0-9a-f]+ M$/u.test(change)) return false;
-    if (path !== 'package.json' && path !== 'package-lock.json') return false;
+    if (!/^:100644 100644 [0-9a-f]+ [0-9a-f]+ M$/u.test(change)) return null;
+    if (path !== 'package.json' && path !== 'package-lock.json') return null;
     paths.add(path);
   }
+  return paths.has('package-lock.json') ? paths : null;
+}
 
+function isDependabotNpmUpdate(event, merge) {
+  const pr = dependabotPrMerge(event, merge);
+  if (!pr) return false;
+  const { base } = pr;
+  const paths = npmUpdatePaths(base, merge);
   return (
-    paths.has('package-lock.json') &&
+    paths !== null &&
     (!paths.has('package.json') || onlyToolingPinsChanged(readJsonAt(base, 'package.json'), readJsonAt(merge, 'package.json'))) &&
     onlyLockfileToolingChanged(readJsonAt(base, 'package-lock.json'), readJsonAt(merge, 'package-lock.json'))
   );
 }
 
-try {
-  if (process.env.GITHUB_EVENT_NAME === 'pull_request' && process.env.GITHUB_EVENT_PATH && process.env.GITHUB_OUTPUT) {
-    const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'));
-    if (isDependabotNpmUpdate(event, process.env.GITHUB_SHA)) {
-      appendFileSync(process.env.GITHUB_OUTPUT, 'exempt=true\n');
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  try {
+    if (process.env.GITHUB_EVENT_NAME === 'pull_request' && process.env.GITHUB_EVENT_PATH && process.env.GITHUB_OUTPUT) {
+      const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'));
+      if (isDependabotNpmUpdate(event, process.env.GITHUB_SHA)) {
+        appendFileSync(process.env.GITHUB_OUTPUT, 'exempt=true\n');
+      }
     }
+  } catch {
+    console.warn('Could not classify the Dependabot npm update. The changesets check still applies.');
   }
-} catch {
-  console.warn('Could not classify the Dependabot npm update. The changesets check still applies.');
 }
