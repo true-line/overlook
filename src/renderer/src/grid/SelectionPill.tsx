@@ -35,6 +35,7 @@ export interface SelectionPillProps {
   /** Inside Trash the pill flips to restore mode (#120). */
   readonly onRestore?: (() => void) | undefined;
   /** Adds the selection to the picked album (#118). */
+  readonly reviewPhotoIds?: (() => readonly string[]) | undefined;
   readonly onAddToAlbum?: ((album: AlbumSummary) => void) | undefined;
   /** Active-album mode: removes membership without deleting photos (#282). */
   readonly onRemoveFromAlbum?: (() => void) | undefined;
@@ -165,6 +166,7 @@ export function SelectionPill(props: SelectionPillProps): ReactElement {
               props.onAddToAlbum?.(album);
             }}
             onClose={closePicker}
+            reviewPhotoIds={props.reviewPhotoIds}
           />
         ) : null}
         {props.exportDisabledReason === undefined ? null : (

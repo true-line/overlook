@@ -16,12 +16,23 @@ interface RecommendationOptions {
   readonly getLibrary: () => LibraryService;
   readonly getActivity: () => ActivityFacade;
   readonly getHistory: () => HistoryService;
+  readonly detachedInspector?: (event: unknown) => DetachedInspectorScope | undefined;
+}
+
+interface DetachedInspectorScope {
+  readonly photoId: string | null;
+  readonly sender: object;
+}
+
+function inspectorAllows(inspector: DetachedInspectorScope | undefined, ids: readonly string[]): boolean {
+  return inspector === undefined || (ids.length === 1 && ids[0] === inspector.photoId);
 }
 
 export function registerAlbumRecommendationHandlers(
   options: RecommendationOptions,
   registrar: IpcHandlerRegistrar = electron.ipcMain,
 ): void {
+  const inspectorUndo = new WeakMap<object, string>();
   function current(libraryId: string, expected?: AlbumRecommendationScope): AlbumRecommendationScope | null {
     if (options.activeLibraryId() !== libraryId) return null;
     const epoch = options.authorizationEpoch();
@@ -29,19 +40,22 @@ export function registerAlbumRecommendationHandlers(
     options.requireContentAccess();
     return { libraryId, epoch };
   }
-  registrar.handle(channels.albumRecommendations.name, (_event, request: unknown) =>
+  registrar.handle(channels.albumRecommendations.name, (event, request: unknown) =>
     wrapHandler(channels.albumRecommendations, ({ libraryId, scope: expected, photoIds }) => {
-      const scope = current(libraryId, expected);
+      const scope = inspectorAllows(options.detachedInspector?.(event), photoIds) ? current(libraryId, expected) : null;
       return {
         scope,
         results: scope === null ? [] : options.getLibrary().albumRecommendations.list(photoIds, photoIds.length === 1),
       };
     })(request),
   );
-  registrar.handle(channels.albumRecommendationAdd.name, (_event, request: unknown) =>
+  registrar.handle(channels.albumRecommendationAdd.name, (event, request: unknown) =>
     wrapHandler(channels.albumRecommendationAdd, ({ scope, albumId, name, photoIds }) => {
       const ids = [...new Set(photoIds)];
-      if (current(scope.libraryId, scope) === null) return { added: 0, skipped: ids.length, undoId: null };
+      const inspector = options.detachedInspector?.(event);
+      if (!inspectorAllows(inspector, ids) || current(scope.libraryId, scope) === null) {
+        return { added: 0, skipped: ids.length, undoId: null };
+      }
       const library = options.getLibrary();
       // Rerank under current metadata, visibility and custody. No await separates
       // these reads and the mutation, so lock or switch cannot intervene.
@@ -64,23 +78,30 @@ export function registerAlbumRecommendationHandlers(
               },
         ({ changedPhotoIds }) => albumMembershipCommand(albumId, changedPhotoIds, 'add'),
       );
-      return {
-        added: result.added,
-        skipped: ids.length - result.added,
-        undoId: result.added === 0 ? null : options.getHistory().status().undo.recordId,
-      };
+      const undoId = result.added === 0 ? null : options.getHistory().status().undo.recordId;
+      if (inspector !== undefined && undoId !== null) inspectorUndo.set(inspector.sender, undoId);
+      return { added: result.added, skipped: ids.length - result.added, undoId };
     })(request),
   );
-  registrar.handle(channels.albumRecommendationDismiss.name, (_event, request: unknown) =>
+  registrar.handle(channels.albumRecommendationDismiss.name, (event, request: unknown) =>
     wrapHandler(channels.albumRecommendationDismiss, ({ scope, photoId, albumId, dismissed }) => ({
       changed:
-        current(scope.libraryId, scope) !== null && options.getLibrary().albumRecommendations.setDismissed(photoId, albumId, dismissed),
+        inspectorAllows(options.detachedInspector?.(event), [photoId]) &&
+        current(scope.libraryId, scope) !== null &&
+        options.getLibrary().albumRecommendations.setDismissed(photoId, albumId, dismissed),
     }))(request),
   );
-  registrar.handle(channels.albumRecommendationUndo.name, (_event, request: unknown) =>
+  registrar.handle(channels.albumRecommendationUndo.name, (event, request: unknown) =>
     wrapHandler(channels.albumRecommendationUndo, async ({ scope, recordId }) => {
-      if (current(scope.libraryId, scope) === null) return { applied: false };
-      const result = await options.getHistory().undo(ulid(), recordId);
+      const inspector = options.detachedInspector?.(event);
+      if ((inspector !== undefined && inspectorUndo.get(inspector.sender) !== recordId) || current(scope.libraryId, scope) === null) {
+        return { applied: false };
+      }
+      const history = options.getHistory();
+      const top = history.status().undo;
+      if (top.recordId !== recordId || top.commandId !== 'album.membership.add') return { applied: false };
+      const result = await history.undo(ulid(), recordId);
+      if (result.applied && inspector !== undefined) inspectorUndo.delete(inspector.sender);
       return { applied: result.applied };
     })(request),
   );

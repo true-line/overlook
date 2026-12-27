@@ -1,4 +1,5 @@
 import { registerAlbumRecommendationHandlers } from './library/album-recommendation-ipc.js';
+import { inspectorWindowSnapshot, isInspectorWindow } from './app-window.js';
 import { applicationEvents } from './application-events.js';
 import { registerPhotoRepairHandlers } from './library/photo-repair-ipc.js';
 import type { RawRepairService } from './import/raw-repair-service.js';
@@ -6,8 +7,7 @@ import path from 'node:path';
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 
-import { app, dialog } from 'electron';
-import type { BrowserWindow } from 'electron';
+import { app, BrowserWindow, dialog, type IpcMainInvokeEvent } from 'electron';
 
 import { events } from '../shared/ipc/channels.js';
 import { destructiveActions } from '../shared/destructive-actions.js';
@@ -287,7 +287,15 @@ export function registerAppServices(input: AppServicesOptions): () => void {
   });
   registerLibraryHandlers(options.getLibrary, options.onManifestChanged, options.getActivity, () => getSearchEmbeddings(options));
   registerAlbumHandlers(options.getLibrary, ulid, options.getActivity, options.onManifestChanged);
-  registerAlbumRecommendationHandlers(options);
+  registerAlbumRecommendationHandlers({
+    ...options,
+    detachedInspector: (event) => {
+      // The global IPC sender guard admits only trusted main frames.
+      const sender = (event as IpcMainInvokeEvent).sender;
+      const window = BrowserWindow.fromWebContents(sender);
+      return window !== null && isInspectorWindow(window) ? { photoId: inspectorWindowSnapshot().photoId, sender } : undefined;
+    },
+  });
   registerBoardHandlers(options.getLibrary, options.getActivity, options.onManifestChanged);
   registerPhotoEditHandlers(options.getEdits, options.requireContentAccess, options.getActivity, options.onManifestChanged);
   registerProvenanceHandlers(options.getProvenance, options.requireContentAccess, options.onManifestChanged);

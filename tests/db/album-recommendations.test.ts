@@ -7,6 +7,7 @@ import { test, type TestContext } from 'node:test';
 
 import { createActivityFacade } from '../../src/main/activity/activity-publication.js';
 import { openLibraryDatabase } from '../../src/main/db/database.js';
+import { ProtectedPhotoMigrationRepository } from '../../src/main/db/protected-photo-migration-repository.js';
 import { PhotosRepository } from '../../src/main/db/photos-repository.js';
 import { HistoryService } from '../../src/main/history/history-service.js';
 import { registerAlbumRecommendationHandlers } from '../../src/main/library/album-recommendation-ipc.js';
@@ -200,4 +201,39 @@ test('recommendation IPC rejects stale scope and target, and exact Undo leaves o
   assert.deepEqual(await undo({ scope: next.scope, recordId: changed.undoId }), { applied: true });
   assert.deepEqual([...(library.albumMembership('target', ['one', 'two'])?.values() ?? [])], [false, true]);
   assert.deepEqual([...(library.albumMembership('source', ['one'])?.values() ?? [])], [true]);
+});
+
+test('protection removes dismissal state and suppresses the source and its evidence immediately', (t) => {
+  const { db, library, add, first, tagAlbum, recommendations } = setup(t);
+  library.createAlbum('wildflowers', 'Wildflowers');
+  library.createAlbum('prints', 'Prints');
+  tagAlbum('prints', ['Print me']);
+  add('wild-one', { userTags: ['Spring orchid', 'Print me'], contentHash: 'a'.repeat(64) });
+  add('wild-two', { userTags: ['Spring orchid'] });
+  add('loose', { userTags: ['Spring orchid'] });
+  library.addToAlbum('wildflowers', ['wild-one', 'wild-two']);
+  assert.equal(first('loose')?.albumId, 'wildflowers');
+  assert.equal(recommendations.setDismissed('wild-one', 'prints', true), true);
+  db.prepare(
+    "INSERT INTO protected_album_records (album_id, record_version, migration_state, credential_generation, metadata_generation, credential_record, sealed_metadata, created_at, updated_at) VALUES ('p', 1, 'active', 1, 1, x'01', x'02', ?, ?)",
+  ).run(date, date);
+  new ProtectedPhotoMigrationRepository(db).prepare({
+    migrationId: 'migration',
+    operation: 'protect',
+    sourceAlbumId: null,
+    targetAlbumId: 'p',
+    items: [
+      {
+        photoId: 'wild-one',
+        sourceBlobRef: 'a'.repeat(64),
+        targetBlobRef: 'b'.repeat(64),
+        sealedTargetMetadata: Buffer.from('sealed'),
+        hasThumb: false,
+        hasMid: false,
+      },
+    ],
+  });
+  assert.deepEqual(recommendations.list(['wild-one'], true), []);
+  assert.equal(first('loose'), undefined);
+  assert.deepEqual(db.prepare('SELECT album_id FROM album_recommendation_dismissals').all(), []);
 });

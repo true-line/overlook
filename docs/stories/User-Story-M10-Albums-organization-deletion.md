@@ -55,3 +55,19 @@ was pending, completion must preserve that focus instead.
 ## Definition of done
 
 See the epic issue [#45](https://github.com/qwts/photos/issues/45) — the epic body is canonical; this page is the planning index entry.
+
+## Album recommendations
+
+Inspect a photo to see a reason and an **Add** action when local tags or capture
+metadata support a match. Use **Add to album → Review album suggestions…** on a
+selection to confirm groups by destination and uncheck individual photos. A
+confirmation adds memberships and preserves existing memberships. The in-app
+Undo action targets that exact addition and refuses it if a newer command is on
+top of the history stack. Edit → Undo and Redo still follow normal history order.
+
+Recommendations use the active library’s visible, writable ordinary albums.
+Protected, hidden-only, trashed and unavailable-key photos are excluded. The
+ranker can abstain and the Inspector has no empty recommendation section. A
+dismissal is stored in the encrypted library database on this device and can
+be undone. Metadata lookup and ranking work offline with semantic search disabled.
+The existing membership backup rules apply after an explicit Add.
