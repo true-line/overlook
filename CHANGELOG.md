@@ -1,5 +1,15 @@
 # photos
 
+## 0.85.0
+
+### Minor Changes
+
+- a29f540: Offer hybrid keys as an explicit protection option for portable photo exports.
+
+### Patch Changes
+
+- f8ae69d: Make sidebar album reordering reliable by keeping rows in place during a drag and marking the insertion point until drop.
+
 ## 0.84.1
 
 ### Patch Changes
