@@ -1,3 +1,4 @@
+import { registerAlbumRecommendationHandlers } from './library/album-recommendation-ipc.js';
 import { applicationEvents } from './application-events.js';
 import { registerPhotoRepairHandlers } from './library/photo-repair-ipc.js';
 import type { RawRepairService } from './import/raw-repair-service.js';
@@ -286,6 +287,7 @@ export function registerAppServices(input: AppServicesOptions): () => void {
   });
   registerLibraryHandlers(options.getLibrary, options.onManifestChanged, options.getActivity, () => getSearchEmbeddings(options));
   registerAlbumHandlers(options.getLibrary, ulid, options.getActivity, options.onManifestChanged);
+  registerAlbumRecommendationHandlers(options);
   registerBoardHandlers(options.getLibrary, options.getActivity, options.onManifestChanged);
   registerPhotoEditHandlers(options.getEdits, options.requireContentAccess, options.getActivity, options.onManifestChanged);
   registerProvenanceHandlers(options.getProvenance, options.requireContentAccess, options.onManifestChanged);

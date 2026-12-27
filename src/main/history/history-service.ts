@@ -49,8 +49,8 @@ export class HistoryService {
     return { undo: this.revalidate('undo', now), redo: this.revalidate('redo', now) };
   }
 
-  undo(requestId: string): Promise<HistoryExecutionResult> {
-    return this.execute('undo', requestId);
+  undo(requestId: string, expectedRecordId?: string): Promise<HistoryExecutionResult> {
+    return this.execute('undo', requestId, expectedRecordId);
   }
 
   redo(requestId: string): Promise<HistoryExecutionResult> {
@@ -123,13 +123,16 @@ export class HistoryService {
     }
   }
 
-  private async execute(direction: 'undo' | 'redo', requestId: string): Promise<HistoryExecutionResult> {
+  private async execute(direction: 'undo' | 'redo', requestId: string, expectedRecordId?: string): Promise<HistoryExecutionResult> {
     const existing = this.commands.execution(requestId);
     if (existing !== undefined) return existing;
     const now = new Date();
     const record = this.commands.top(direction === 'undo' ? 'undo' : 'redo');
     const capability = this.revalidate(direction === 'undo' ? 'undo' : 'redo', now);
     if (record === undefined) return { applied: false, direction, capability };
+    if (expectedRecordId !== undefined && record.recordId !== expectedRecordId) {
+      return { applied: false, direction, capability: unavailable(capability, 'state-changed') };
+    }
 
     if (record.inverse.kind === 'move-compensation') {
       if (direction === 'redo') {

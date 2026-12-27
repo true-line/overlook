@@ -244,6 +244,10 @@ const overlook: OverlookApi = {
     redo: createInvoker(channels.historyRedo, invokeTransport),
   }),
   albums: Object.freeze({
+    recommendations: createInvoker(channels.albumRecommendations, invokeTransport),
+    addRecommendation: createInvoker(channels.albumRecommendationAdd, invokeTransport),
+    dismissRecommendation: createInvoker(channels.albumRecommendationDismiss, invokeTransport),
+    undoRecommendation: createInvoker(channels.albumRecommendationUndo, invokeTransport),
     create: createInvoker(channels.albumCreate, invokeTransport),
     rename: createInvoker(channels.albumRename, invokeTransport),
     delete: createInvoker(channels.albumDelete, invokeTransport),
