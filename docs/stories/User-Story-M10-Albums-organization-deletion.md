@@ -64,6 +64,7 @@ selection to confirm groups by destination and uncheck individual photos. A
 confirmation adds memberships and preserves existing memberships. The in-app
 Undo action targets that exact addition and refuses it if a newer command is on
 top of the history stack. Edit → Undo and Redo still follow normal history order.
+Undoing a suggested addition hides that pair for the active library session.
 
 Recommendations use the active library’s visible, writable ordinary albums.
 Protected, hidden-only, trashed and unavailable-key photos are excluded. The

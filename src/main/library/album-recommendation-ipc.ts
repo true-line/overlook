@@ -50,17 +50,22 @@ export function registerAlbumRecommendationHandlers(
     })(request),
   );
   registrar.handle(channels.albumRecommendationAdd.name, (event, request: unknown) =>
-    wrapHandler(channels.albumRecommendationAdd, ({ scope, albumId, name, photoIds }) => {
+    wrapHandler(channels.albumRecommendationAdd, ({ scope, albumId, name, photoIds, mode }) => {
       const ids = [...new Set(photoIds)];
       const inspector = options.detachedInspector?.(event);
-      if (!inspectorAllows(inspector, ids) || current(scope.libraryId, scope) === null) {
+      if (
+        !inspectorAllows(inspector, ids) ||
+        (inspector !== undefined && mode !== 'inspector') ||
+        (mode === 'inspector' && ids.length !== 1) ||
+        current(scope.libraryId, scope) === null
+      ) {
         return { added: 0, skipped: ids.length, undoId: null };
       }
       const library = options.getLibrary();
       // Rerank under current metadata, visibility and custody. No await separates
       // these reads and the mutation, so lock or switch cannot intervene.
       const accepted = library.albumRecommendations
-        .list(ids, true)
+        .list(ids, mode === 'inspector')
         .filter(({ matches }) => matches.some((match) => match.albumId === albumId && match.name === name))
         .map(({ photoId }) => photoId);
       if (accepted.length === 0) return { added: 0, skipped: ids.length, undoId: null };
@@ -79,7 +84,10 @@ export function registerAlbumRecommendationHandlers(
         ({ changedPhotoIds }) => albumMembershipCommand(albumId, changedPhotoIds, 'add'),
       );
       const undoId = result.added === 0 ? null : options.getHistory().status().undo.recordId;
-      if (inspector !== undefined && undoId !== null) inspectorUndo.set(inspector.sender, undoId);
+      if (undoId !== null) {
+        library.albumRecommendations.recordAcceptance(undoId);
+        if (inspector !== undefined) inspectorUndo.set(inspector.sender, undoId);
+      }
       return { added: result.added, skipped: ids.length - result.added, undoId };
     })(request),
   );

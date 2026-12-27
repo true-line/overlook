@@ -156,6 +156,7 @@ export function AlbumRecommendationReview({
     act(async (current) => {
       const { added, skipped, undoId } = await window.overlook.albums.addRecommendation({
         scope: current,
+        mode: 'review',
         albumId: match.albumId,
         name: match.name,
         photoIds: ids,

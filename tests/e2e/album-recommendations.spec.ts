@@ -8,9 +8,11 @@ const tag = 'Winter print run';
 const password = 'Winter print run test password!';
 const firstName = 'IMG_4021.RAF';
 const secondName = 'IMG_4028.JPG';
-const noMatchName = 'IMG_4035.JPG';
+const thirdName = 'IMG_4035.JPG';
+const noMatchName = 'IMG_4042.JPG';
 const firstId = '01J8SEEDPHOTO0000';
 const secondId = '01J8SEEDPHOTO0001';
+const thirdId = '01J8SEEDPHOTO0002';
 
 async function seed(page: Page): Promise<{ albumId: string; libraryId: string }> {
   return page.evaluate(
@@ -22,7 +24,7 @@ async function seed(page: Page): Promise<{ albumId: string; libraryId: string }>
       await overlook.library.updateMetadata({ photoIds, addTags: [tag] });
       return { albumId: album.id, libraryId: (await overlook.libraries.current()).library.id };
     },
-    { albumName, tag, photoIds: [firstId, secondId] },
+    { albumName, tag, photoIds: [firstId, secondId, thirdId] },
   );
 }
 
@@ -61,6 +63,17 @@ test('Inspector explains Add, undoes only new membership, and remembers dismissa
 
   await page.keyboard.press('ArrowRight');
   await expect(inspector).toContainText(secondName);
+  await inspector.getByRole('button', { name: 'Add to Print queue' }).click();
+  await expect.poll(() => albumCount(page, albumId)).toBe(1);
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect.poll(() => albumCount(page, albumId)).toBe(0);
+  await page.keyboard.press('ArrowLeft');
+  await expect(inspector).toContainText(firstName);
+  await page.keyboard.press('ArrowRight');
+  await expect(inspector).toContainText(secondName);
+  await expect(inspector.getByRole('button', { name: 'Add to Print queue' })).toHaveCount(0);
+  await page.keyboard.press('ArrowRight');
+  await expect(inspector).toContainText(thirdName);
   await inspector.getByRole('button', { name: 'Dismiss suggestion for Print queue' }).click();
   await expect(inspector.getByText('Suggestion dismissed.')).toBeVisible();
   await inspector.getByRole('button', { name: 'Undo dismissal' }).click();
@@ -70,7 +83,7 @@ test('Inspector explains Add, undoes only new membership, and remembers dismissa
   await first.close();
 
   const second = await launchOverlook({ userData: first.userData });
-  await openInfo(second.page, secondName);
+  await openInfo(second.page, thirdName);
   const reopened = second.page.getByTestId('inspector');
   await expect(reopened.getByRole('heading', { name: 'Suggested albums' })).toHaveCount(0);
   await second.page.keyboard.press('ArrowRight');
@@ -115,7 +128,7 @@ test('selection review groups photos, supports opt-out and rejects stale scope a
       const { overlook } = globalThis as unknown as { overlook: OverlookApi };
       return overlook.albums.recommendations({ libraryId, photoIds: [photoId] });
     },
-    { libraryId: fixture.libraryId, photoId: firstId },
+    { libraryId: fixture.libraryId, photoId: secondId },
   );
   expect(before.results[0]?.matches[0]?.albumId).toBe(fixture.albumId);
   const scope = before.scope;
@@ -129,7 +142,7 @@ test('selection review groups photos, supports opt-out and rejects stale scope a
       if (!/context|destroyed|navigation|Target/iu.test(String(error))) throw error;
     });
   await expect(page.getByTestId('lock-screen')).toBeVisible();
-  const stale = { scope, albumId: fixture.albumId, name: albumName, photoIds: [firstId] };
+  const stale = { scope, mode: 'inspector' as const, albumId: fixture.albumId, name: albumName, photoIds: [secondId] };
   const tryStale = (target: Page) =>
     target.evaluate(async (request) => {
       const { overlook } = globalThis as unknown as { overlook: OverlookApi };
@@ -154,7 +167,7 @@ test('selection review groups photos, supports opt-out and rejects stale scope a
       if (!/context|destroyed|navigation|Target/iu.test(String(error))) throw error;
     });
   await page.getByTestId('virtual-grid').waitFor();
-  const secondId = await page.evaluate(async () => {
+  const secondLibraryId = await page.evaluate(async () => {
     const { overlook } = globalThis as unknown as { overlook: OverlookApi };
     return (await overlook.libraries.create({ name: 'Other library', path: null })).library.id;
   });
@@ -162,7 +175,7 @@ test('selection review groups photos, supports opt-out and rejects stale scope a
     .evaluate(async (id) => {
       const { overlook } = globalThis as unknown as { overlook: OverlookApi };
       await overlook.libraries.open({ id });
-    }, secondId)
+    }, secondLibraryId)
     .catch((error: unknown) => {
       if (!/context|destroyed|navigation|Target/iu.test(String(error))) throw error;
     });
@@ -175,7 +188,7 @@ test('selection review groups photos, supports opt-out and rejects stale scope a
         return (await overlook.libraries.current()).library.id;
       }),
     )
-    .toBe(secondId);
+    .toBe(secondLibraryId);
   expect(await tryStale(switched)).toBe(0);
   await expect(switched.getByRole('heading', { name: 'Suggested albums' })).toHaveCount(0);
 });

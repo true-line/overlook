@@ -10,7 +10,7 @@ import './album-recommendations.css';
 
 interface Status {
   readonly text: string;
-  readonly undo?: { readonly scope: AlbumRecommendationScope; readonly recordId: string; readonly albumId: string } | undefined;
+  readonly undo?: { readonly scope: AlbumRecommendationScope; readonly recordId: string } | undefined;
   readonly restore?: { readonly scope: AlbumRecommendationScope; readonly albumId: string } | undefined;
 }
 
@@ -28,7 +28,6 @@ export function InspectorAlbumRecommendations({ photoId }: { readonly photoId: s
   const [pending, setPending] = useState(false);
   const [revision, setRevision] = useState(0);
   const [status, setStatus] = useState<Status | null>(null);
-  const [undone, setUndone] = useState<ReadonlySet<string>>(() => new Set());
 
   useEffect(() => {
     mountedRef.current = true;
@@ -97,6 +96,7 @@ export function InspectorAlbumRecommendations({ photoId }: { readonly photoId: s
     perform(async () => {
       const { added, undoId } = await window.overlook.albums.addRecommendation({
         scope: requestScope,
+        mode: 'inspector',
         albumId: match.albumId,
         name: match.name,
         photoIds: [photoId],
@@ -108,7 +108,7 @@ export function InspectorAlbumRecommendations({ photoId }: { readonly photoId: s
       setMatches((current) => current.filter((item) => item.albumId !== match.albumId));
       report({
         text: intl.formatMessage(messages.added, { count: added, name: match.name }),
-        undo: undoId === null ? undefined : { scope: requestScope, recordId: undoId, albumId: match.albumId },
+        undo: undoId === null ? undefined : { scope: requestScope, recordId: undoId },
       });
     });
   }
@@ -133,7 +133,6 @@ export function InspectorAlbumRecommendations({ photoId }: { readonly photoId: s
   function undoAdd(command: NonNullable<Status['undo']>): void {
     perform(async () => {
       const { applied } = await window.overlook.albums.undoRecommendation({ scope: command.scope, recordId: command.recordId });
-      if (applied) setUndone((previous) => new Set([...previous, command.albumId]));
       report({ text: intl.formatMessage(applied ? messages.undone : messages.undoUnavailable) });
     });
   }
@@ -145,8 +144,7 @@ export function InspectorAlbumRecommendations({ photoId }: { readonly photoId: s
     });
   }
 
-  const visible = matches.filter(({ albumId }) => !undone.has(albumId));
-  if (libraryId === null || (visible.length === 0 && status === null)) return null;
+  if (libraryId === null || (matches.length === 0 && status === null)) return null;
   return (
     <section ref={sectionRef} className="ovl-inspector__section ovl-recommendations" aria-labelledby={headingId} tabIndex={-1}>
       <h3 id={headingId} className="ovl-inspector__sectionTitle">
@@ -181,7 +179,7 @@ export function InspectorAlbumRecommendations({ photoId }: { readonly photoId: s
       )}
       {scope === null
         ? null
-        : visible.slice(0, more ? 2 : 1).map((match, index) => (
+        : matches.slice(0, more ? 2 : 1).map((match, index) => (
             <div className="ovl-recommendations__match" key={match.albumId}>
               <strong>{match.name}</strong>
               {match.path.length === 0 ? null : <p>{match.path.join(' › ')}</p>}
@@ -207,7 +205,7 @@ export function InspectorAlbumRecommendations({ photoId }: { readonly photoId: s
               </div>
             </div>
           ))}
-      {visible.length < 2 ? null : (
+      {matches.length < 2 ? null : (
         <Button size="sm" variant="ghost" aria-expanded={more} onClick={() => setMore(!more)}>
           {intl.formatMessage(more ? messages.fewer : messages.more)}
         </Button>

@@ -177,6 +177,9 @@ export class HistoryService {
         return complete();
       });
     }
+    if (direction === 'undo' && record.inverse.kind === 'album-membership' && record.inverse.after === 'present') {
+      this.library.albumRecommendations.suppressUndoneAcceptance(record.recordId, record.inverse.albumId, record.inverse.photoIds);
+    }
     // Every committed Undo/Redo mutates manifest-backed state (`trash` both
     // 'live' and 'trashed', `favorite`, `favorites`, `album-membership`,
     // `album-order`, `board-layout`, plus the appended activity event).

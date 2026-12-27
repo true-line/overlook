@@ -11,6 +11,8 @@ const NEIGHBOR_LIMIT = 96;
 const MEMBERSHIP_LIMIT = 192;
 const MAX_SIGNAL_TAGS = 8;
 const MAX_ALBUM_SIZE = 240;
+const SESSION_ACCEPTANCE_LIMIT = 1_000;
+const SESSION_SUPPRESSION_LIMIT = 4_000;
 const genericTags = new Set(['photo', 'photos', 'image', 'images', 'favorite', 'favorites', 'misc', 'untagged', 'other']);
 const tagList = z.array(z.string()).catch([]);
 
@@ -72,12 +74,30 @@ function cached<Value>(entries: Map<string, Value>, key: string, read: () => Val
 }
 
 export class AlbumRecommendationRepository {
+  private readonly acceptedCommands = new Set<string>();
+  private readonly suppressedPairs = new Set<string>();
+
   constructor(private readonly db: BetterSqlite3.Database) {}
+
+  recordAcceptance(recordId: string): void {
+    this.acceptedCommands.add(recordId);
+    const oldest = this.acceptedCommands.values().next().value;
+    if (this.acceptedCommands.size > SESSION_ACCEPTANCE_LIMIT && oldest !== undefined) this.acceptedCommands.delete(oldest);
+  }
+
+  suppressUndoneAcceptance(recordId: string, albumId: string, photoIds: readonly string[]): void {
+    if (!this.acceptedCommands.has(recordId)) return;
+    for (const photoId of photoIds) {
+      this.suppressedPairs.add(JSON.stringify([photoId, albumId]));
+      const oldest = this.suppressedPairs.values().next().value;
+      if (this.suppressedPairs.size > SESSION_SUPPRESSION_LIMIT && oldest !== undefined) this.suppressedPairs.delete(oldest);
+    }
+  }
 
   list(photoIds: readonly string[], includeSecond: boolean): AlbumRecommendationResult[] {
     // These maps live only for this bounded request. A later request always sees
     // current metadata, custody and memberships.
-    const tagNeighbors = new Map<string, readonly TaggedPhoto[]>();
+    const tagEvidence = new Map<string, { readonly exact: readonly TaggedPhoto[]; readonly complete: boolean }>();
     const captureNeighbors = new Map<string, readonly Neighbor[]>();
     const explicitAlbums = new Map<string, readonly string[]>();
     return [...new Set(photoIds)].flatMap((id) => {
@@ -91,11 +111,19 @@ export class AlbumRecommendationRepository {
         .slice(0, MAX_SIGNAL_TAGS);
       for (const tag of photoTags) {
         const key = photoTagKey(tag);
-        const nearby = cached(tagNeighbors, key, () => this.tagNeighbors(tag));
-        if (nearby.length > NEIGHBOR_LIMIT) continue;
-        for (const albumId of cached(explicitAlbums, key, () => this.explicitAlbums(tag))) signal(albumId).explicitTags.push(tag);
-        const sameTag = nearby.filter((neighbor) => tags(neighbor).some((value) => photoTagKey(value) === key));
-        for (const { albumId, count } of this.memberSupport(photo, sameTag)) signal(albumId).memberTags.set(tag, count);
+        const { exact, complete } = cached(tagEvidence, key, () => {
+          const nearby = this.tagNeighbors(tag);
+          return {
+            exact: nearby.filter((neighbor) => tags(neighbor).some((value) => photoTagKey(value) === key)),
+            complete: nearby.length <= NEIGHBOR_LIMIT,
+          };
+        });
+        if (exact.length > NEIGHBOR_LIMIT) continue;
+        for (const albumId of cached(explicitAlbums, key, () => this.explicitAlbums(key))) signal(albumId).explicitTags.push(tag);
+        // A full FTS page can contain phrases like "Orchid show". It cannot
+        // establish exact-tag frequency or fairly sample member evidence.
+        if (!complete) continue;
+        for (const { albumId, count } of this.memberSupport(photo, exact)) signal(albumId).memberTags.set(tag, count);
       }
       if (photo.place !== null && photo.place.trim() !== '' && photo.day !== null) {
         const { day, place } = photo;
@@ -104,7 +132,8 @@ export class AlbumRecommendationRepository {
           for (const { albumId, count } of this.memberSupport(photo, nearby)) signal(albumId).capture = { place, count };
         }
       }
-      const albums = new Map(this.targets(photo.id, [...albumSignals.keys()]).map((album) => [album.id, album]));
+      const candidates = [...albumSignals.keys()].filter((albumId) => !this.suppressedPairs.has(JSON.stringify([photo.id, albumId])));
+      const albums = new Map(this.targets(photo.id, candidates).map((album) => [album.id, album]));
       const ranked = rankAlbumRecommendations(
         [...albums.keys()].flatMap((albumId) => {
           const evidence = albumSignals.get(albumId);
@@ -165,14 +194,14 @@ export class AlbumRecommendationRepository {
     );
   }
 
-  private explicitAlbums(tag: string): string[] {
+  private explicitAlbums(key: string): string[] {
     const rows = queryAll<{ id: string }>(
       this.db,
-      'SELECT a.id FROM collection_tags t JOIN collection_tag_links l ON l.tag_id = t.id' +
-        ' JOIN collections a ON a.id = l.album_id WHERE t.name = @tag AND ' +
+      'SELECT DISTINCT a.id FROM collection_tags t JOIN collection_tag_links l ON l.tag_id = t.id' +
+        ' JOIN collections a ON a.id = l.album_id WHERE t.recommendation_key = @key AND ' +
         target +
         ' LIMIT @limit',
-      { tag, limit: NEIGHBOR_LIMIT + 1 },
+      { key, limit: NEIGHBOR_LIMIT + 1 },
     );
     return rows.length > NEIGHBOR_LIMIT ? [] : rows.map(({ id }) => id);
   }

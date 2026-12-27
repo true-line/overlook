@@ -182,12 +182,14 @@ test('recommendation IPC rejects stale scope and target, and exact Undo leaves o
   const undo = createInvoker(channels.albumRecommendationUndo, transport.invoke);
   const { scope } = await request({ libraryId, photoIds: ['one', 'two'] });
   assert.ok(scope);
-  const action = { scope, albumId: 'target', name: 'Garden', photoIds: ['one', 'two'] };
-  epoch += 1;
-  assert.deepEqual(await addToAlbum(action), { added: 0, skipped: 2, undoId: null });
+  const action = { scope, mode: 'review' as const, albumId: 'target', name: 'Garden', photoIds: ['one', 'two'] };
   libraryId = 'second';
   assert.deepEqual(await request({ libraryId: 'first', photoIds: ['one'] }), { scope: null, results: [] });
+  assert.deepEqual(await addToAlbum(action), { added: 0, skipped: 2, undoId: null });
+  assert.deepEqual([...(library.albumMembership('target', ['one', 'two'])?.values() ?? [])], [false, false]);
   libraryId = 'first';
+  epoch += 1;
+  assert.deepEqual(await addToAlbum(action), { added: 0, skipped: 2, undoId: null });
   const next = await request({ libraryId, photoIds: ['one', 'two'] });
   assert.ok(next.scope);
   library.renameAlbum('target', 'Renamed');
@@ -236,4 +238,66 @@ test('protection removes dismissal state and suppresses the source and its evide
   assert.deepEqual(recommendations.list(['wild-one'], true), []);
   assert.equal(first('loose'), undefined);
   assert.deepEqual(db.prepare('SELECT album_id FROM album_recommendation_dismissals').all(), []);
+});
+
+test('Unicode album tag keys match photo tags and bounded phrase noise does not hide an exact album tag', (t) => {
+  const { library, add, first, tagAlbum } = setup(t);
+  for (const [id, tag] of [
+    ['summer', 'Été'],
+    ['orchids', 'Orchid'],
+    ['camp', 'Camp'],
+  ] as const) {
+    library.createAlbum(id, id);
+    tagAlbum(id, [tag]);
+  }
+  add('summer-photo', { importedKeywords: ['été'] });
+  assert.equal(first('summer-photo')?.albumId, 'summer');
+  for (let index = 0; index < 98; index += 1) {
+    add('noise-' + String(index), { importedKeywords: ['Orchid show', 'Camp'] });
+  }
+  add('orchid-photo', { importedKeywords: ['Orchid'] });
+  assert.equal(first('orchid-photo')?.albumId, 'orchids');
+  assert.equal(first('noise-0'), undefined, 'an observed common exact tag remains ineligible');
+});
+
+test('review confirms only the current top match and standard Undo suppresses that acceptance for the session', async (t) => {
+  const { library, activity, history, add, first, tagAlbum, recommendations } = setup(t);
+  library.createAlbum('a', 'A');
+  library.createAlbum('b', 'B');
+  tagAlbum('b', ['Print candidate']);
+  add('subject', { userTags: ['Orchid festival', 'Print candidate'] });
+  assert.equal(first('subject')?.albumId, 'b');
+  const transport = fakeRegistrar();
+  registerAlbumRecommendationHandlers(
+    {
+      activeLibraryId: () => 'library',
+      authorizationEpoch: () => 0,
+      requireContentAccess: () => {},
+      getLibrary: () => library,
+      getHistory: () => history,
+      getActivity: () => activity,
+    },
+    transport.registrar,
+  );
+  const addRecommendation = createInvoker(channels.albumRecommendationAdd, transport.invoke);
+  const action = { scope: { libraryId: 'library', epoch: 0 }, albumId: 'b', name: 'B', photoIds: ['subject'] };
+  for (let index = 0; index < 5; index += 1) {
+    const id = 'member-' + String(index);
+    add(id, { userTags: ['Orchid festival'] });
+    library.addToAlbum('a', [id]);
+  }
+  assert.deepEqual(
+    recommendations.list(['subject'], true)[0]?.matches.map(({ albumId }) => albumId),
+    ['a', 'b'],
+  );
+  assert.deepEqual(await addRecommendation({ ...action, mode: 'review' }), { added: 0, skipped: 1, undoId: null });
+  const added = await addRecommendation({ ...action, mode: 'inspector' });
+  assert.equal(added.added, 1);
+  assert.ok(added.undoId);
+  assert.equal((await history.undo('edit-menu-undo')).applied, true);
+  assert.deepEqual(
+    recommendations.list(['subject'], true)[0]?.matches.map(({ albumId }) => albumId),
+    ['a'],
+  );
+  assert.deepEqual([...(library.albumMembership('b', ['subject'])?.values() ?? [])], [false]);
 });

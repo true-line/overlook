@@ -31,7 +31,7 @@ export const albumRecommendationChannels = {
   ),
   albumRecommendationAdd: defineChannel(
     'album:recommendation-add',
-    z.object({ scope, albumId: id, name: z.string(), photoIds }),
+    z.object({ scope, albumId: id, name: z.string(), photoIds, mode: z.enum(['inspector', 'review']) }),
     z.object({ added: z.number().int().nonnegative(), skipped: z.number().int().nonnegative(), undoId: id.nullable() }),
   ),
   albumRecommendationDismiss: defineChannel(
