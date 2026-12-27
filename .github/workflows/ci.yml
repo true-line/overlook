@@ -179,6 +179,11 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
 
+      - name: Classify Dependabot npm update
+        id: dependabot-npm-update
+        if: github.event_name == 'pull_request' && github.actor == 'dependabot[bot]'
+        run: node scripts/classify-dependabot-npm-update.mjs
+
       - name: Install dependencies
         uses: true-line/trueline-agent-ci/.github/actions/bounded-command@8ec38da39c9b43af2181d1f5e5b7e09226c0bfad
         with:
@@ -222,7 +227,9 @@ jobs:
       # only GitHub controls; a branch name or author string here would be
       # forgeable and would drift from the other governed repos.
       - name: Check changesets
-        if: needs.policy.outputs.release_gate_mode != 'generated-projection'
+        if: >-
+          needs.policy.outputs.release_gate_mode != 'generated-projection' &&
+          steps.dependabot-npm-update.outputs.exempt != 'true'
         run: npm run check:changesets
 
       # Acceptance-coverage gates (#82): the map validator (every spec mapped,
