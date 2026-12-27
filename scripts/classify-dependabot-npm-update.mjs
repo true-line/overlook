@@ -138,18 +138,16 @@ function onlyLockfileToolingChanged(before, after) {
   });
 }
 
-export function dependabotPrMerge(event, merge) {
+export function sameRepositoryPrMerge(event, merge) {
   const pr = event.pull_request;
   const repoId = event.repository?.id;
   const base = pr?.base?.sha;
   const head = pr?.head?.sha;
   if (
-    pr?.user?.id !== DEPENDABOT_ID ||
-    event.sender?.id !== DEPENDABOT_ID ||
     !Number.isSafeInteger(repoId) ||
-    pr.base?.repo?.id !== repoId ||
-    pr.head?.repo?.id !== repoId ||
-    pr.base?.ref !== 'main' ||
+    pr?.base?.repo?.id !== repoId ||
+    pr?.head?.repo?.id !== repoId ||
+    pr?.base?.ref !== 'main' ||
     ![base, head, merge].every((sha) => typeof sha === 'string' && COMMIT_SHA.test(sha))
   ) {
     return null;
@@ -159,6 +157,11 @@ export function dependabotPrMerge(event, merge) {
   // prevents stale event metadata from classifying a different checkout.
   if (git('rev-list', '--parents', '-n', '1', merge).trim() !== `${merge} ${base} ${head}`) return null;
   return { base, head, merge };
+}
+
+export function dependabotPrMerge(event, merge) {
+  if (event.pull_request?.user?.id !== DEPENDABOT_ID || event.sender?.id !== DEPENDABOT_ID) return null;
+  return sameRepositoryPrMerge(event, merge);
 }
 
 export function npmUpdatePaths(base, merge) {

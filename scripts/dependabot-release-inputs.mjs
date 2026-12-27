@@ -7,19 +7,19 @@ import {
   COMMIT_SHA,
   DEPENDABOT_ID,
   EXACT_PIN,
-  dependabotPrMerge,
   git,
   isObject,
   npmUpdatePaths,
   readJsonAt,
   resolveLockPaths,
+  sameRepositoryPrMerge,
 } from './classify-dependabot-npm-update.mjs';
 import { validateVersionDocuments } from './validate-version-cut.mjs';
 
 const POLICY_PATH = 'scripts/dependabot-release-inputs.mjs';
 const PIN_FIELDS = new Set(['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies']);
 // These devDependencies enter the installed app through Electron or bundling.
-const BUNDLED_ROOTS = ['@formatjs/intl', 'lucide-react', 'react', 'react-dom', 'react-intl', 'zod'];
+export const BUNDLED_ROOTS = ['@formatjs/intl', 'lucide-react', 'react', 'react-dom', 'react-intl', 'zod'];
 const PACKAGE_NAME = /^(?:@[a-z0-9_.-]+\/)?[a-z0-9_.-]+$/u;
 
 function versionOnly(before, after) {
@@ -97,28 +97,73 @@ function github(path) {
   return JSON.parse(execFileSync('gh', ['api', `repos/${repo}/${path}`], { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 }));
 }
 
+function isSignedDependabotCommit(commit, sha) {
+  return (
+    commit.sha === sha &&
+    commit.author?.id === DEPENDABOT_ID &&
+    commit.committer?.login === 'web-flow' &&
+    commit.commit?.verification?.verified === true &&
+    commit.commit.verification.reason === 'valid'
+  );
+}
+
 export function signedDependabotHead(base, head, api = github) {
   if (git('rev-list', `${base}..${head}`).trim() !== head) return false;
-  const commit = api(`commits/${head}`);
-  return commit.sha === head && commit.author?.id === DEPENDABOT_ID && commit.commit?.verification?.verified === true;
+  return isSignedDependabotCommit(api(`commits/${head}`), head);
 }
 
 function signedDependabotPr(pr, api) {
   const commits = api(`pulls/${pr.number}/commits?per_page=2`);
   const [commit] = commits;
-  return (
-    commits.length === 1 &&
-    commit.sha === pr.head.sha &&
-    commit.author?.id === DEPENDABOT_ID &&
-    commit.commit?.verification?.verified === true
-  );
+  return commits.length === 1 && isSignedDependabotCommit(commit, pr.head.sha);
 }
 
 export function pullRequestInputs(event, merge, api = github) {
-  const source = dependabotPrMerge(event, merge);
-  if (!source) return [];
+  const pr = event.pull_request;
+  if (pr?.user?.id !== DEPENDABOT_ID || pr.base?.ref !== 'main') return [];
+  const source = sameRepositoryPrMerge(event, merge);
+  if (!source) throw new Error(`Could not verify the exact same-repository merge for Dependabot PR #${pr.number}.`);
   const input = inferRuntimeInput(source.base, source.merge, event.pull_request.number);
-  return input && signedDependabotHead(source.base, source.head, api) ? [input] : [];
+  if (!input) return [];
+  if (event.sender?.id !== DEPENDABOT_ID || !signedDependabotHead(source.base, source.head, api)) {
+    throw new Error(`Dependabot PR #${pr.number} requires an authored changeset or a fresh update from Dependabot itself.`);
+  }
+  return [input];
+}
+
+function associatedDependabotPr(sha, source, api) {
+  const exact = () => api(`commits/${sha}/pulls?per_page=100`).filter((pr) => pr.merged_at && pr.merge_commit_sha === sha);
+  let matches = exact();
+  if (matches.length === 0) {
+    const candidate = source ?? sha;
+    if (!isSignedDependabotCommit(api(`commits/${candidate}`), candidate)) return null;
+    for (let attempt = 0; attempt < 2 && matches.length === 0; attempt += 1) {
+      if (api === github) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000);
+      matches = exact();
+    }
+    if (matches.length === 0)
+      throw new Error(`GitHub has not identified the merged Dependabot PR for ${sha}. Retry version cut when the association is visible.`);
+  }
+  const dependabot = matches.filter((pr) => pr.user?.id === DEPENDABOT_ID);
+  if (dependabot.length === 0) return null;
+  if (matches.length !== 1) throw new Error(`GitHub reported ambiguous merge provenance for ${sha}.`);
+  return dependabot[0];
+}
+
+function hasAuthoredInput(head, input) {
+  const notes = git('ls-tree', '-r', '--name-only', '-z', head, '--', '.changeset').split('\0');
+  for (const path of notes) {
+    if (!/^\.changeset\/(?!README\.md$)[A-Za-z0-9_-]+\.md$/u.test(path)) continue;
+    const text = git('show', `${head}:${path}`).replaceAll('\r\n', '\n');
+    const doc = /^---\n([\s\S]*?)\n---\n+([\s\S]*)$/u.exec(text);
+    const bump = doc && /^['"]?overlook['"]?:\s*(major|minor|patch)\s*$/mu.exec(doc[1])?.[1];
+    if (bump && doc[2].trim() === input.summary) {
+      if (input.bump === 'minor' && bump === 'patch')
+        throw new Error(`The authored changeset for PR #${input.pull} requires at least a minor bump.`);
+      return true;
+    }
+  }
+  return false;
 }
 
 function inputsSinceVersionCut(head, api) {
@@ -137,23 +182,23 @@ function inputsSinceVersionCut(head, api) {
       break;
     }
     if (extra || !inferRuntimeInput(base, sha, 1)) continue;
-    const prs = api(`commits/${sha}/pulls?per_page=100`);
-    const merged = prs.filter((pr) => pr.merged_at && pr.merge_commit_sha === sha);
-    if (merged.length !== 1) throw new Error(`Could not verify the pull request that introduced ${sha}.`);
-    const [pr] = merged;
-    if (pr.user?.id !== DEPENDABOT_ID) continue;
-    if (
+    const pr = associatedDependabotPr(sha, source, api);
+    if (!pr) continue;
+    const input = inferRuntimeInput(base, sha, pr.number);
+    if (!input) throw new Error(`Could not reconstruct the runtime note for PR #${pr.number}.`);
+    if (hasAuthoredInput(head, input)) {
+      inputs.push({ ...input, authored: true });
+    } else if (
       pr.base?.ref !== 'main' ||
       !Number.isSafeInteger(pr.base.repo?.id) ||
       pr.base.repo.id !== pr.head?.repo?.id ||
       (source && pr.head?.sha !== source) ||
       !signedDependabotPr(pr, api)
     ) {
-      throw new Error(`Could not verify the Dependabot source for PR #${pr.number}.`);
+      throw new Error(`PR #${pr.number} requires an authored ${input.bump} changeset containing this exact note:\n${input.summary}`);
+    } else {
+      inputs.push(input);
     }
-    const input = inferRuntimeInput(base, sha, pr.number);
-    if (!input) throw new Error(`Could not reconstruct the runtime note for PR #${pr.number}.`);
-    inputs.push(input);
   }
   return { inputs: inputs.reverse(), cut };
 }
@@ -189,12 +234,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   if (!plan) throw new Error('A release plan path is required.');
   switch (operation) {
     case 'pr': {
-      let inputs = [];
-      try {
-        inputs = pullRequestInputs(JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8')), process.env.GITHUB_SHA);
-      } catch {
-        console.warn('Could not verify Dependabot release provenance. The ordinary changesets check still applies.');
-      }
+      const inputs = pullRequestInputs(JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8')), process.env.GITHUB_SHA);
       writeFileSync(plan, JSON.stringify(inputs));
       break;
     }
@@ -203,11 +243,14 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       break;
     case 'materialize':
       for (const input of JSON.parse(readFileSync(plan, 'utf8'))) {
+        if (input.authored) continue;
         writeFileSync(changePath(input), `---\n"overlook": ${input.bump}\n---\n\n${input.summary}\n`, { flag: 'wx' });
       }
       break;
     case 'remove':
-      for (const input of JSON.parse(readFileSync(plan, 'utf8'))) rmSync(changePath(input), { force: true });
+      for (const input of JSON.parse(readFileSync(plan, 'utf8'))) {
+        if (!input.authored) rmSync(changePath(input), { force: true });
+      }
       break;
     default:
       throw new Error(`Unknown Dependabot release input operation: ${operation}`);

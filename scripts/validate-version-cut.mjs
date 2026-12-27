@@ -107,7 +107,9 @@ export function validateVersionDocuments({
     }
     const addedLines = nextChangelog.slice(expectedPrefix.length, nextChangelog.length - oldEntries.length).split('\n');
     for (const input of generatedInputs) {
-      if (addedLines.filter((line) => line === `- ${input.summary}`).length !== 1) {
+      const wanted = `- ${input.summary}`;
+      const matches = addedLines.filter((line) => (input.authored ? line.replace(/^- [0-9a-f]{7,40}: /u, '- ') : line) === wanted);
+      if (matches.length !== 1) {
         errors.push(`CHANGELOG.md must include the generated note for PR #${input.pull} exactly once in ${nextVersion}`);
       }
       const before = semverParts(baseVersion);
@@ -183,8 +185,9 @@ export function validateStagedVersionCut({ rootDir = process.cwd(), generatedInp
   if (errors.length > 0) throw new Error(`Unsafe version cut:\n- ${errors.join('\n- ')}`);
 
   const version = String(readJson(rootDir, 'package.json').version);
+  const syntheticCount = generatedInputs.filter((input) => !input.authored).length;
   process.stdout.write(
-    `Validated version cut ${version}: ${entries.length} staged paths, ${pending.length + generatedInputs.length} changesets consumed.\n`,
+    `Validated version cut ${version}: ${entries.length} staged paths, ${pending.length + syntheticCount} changesets consumed.\n`,
   );
   return version;
 }

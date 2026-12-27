@@ -110,7 +110,7 @@ describe('governed CI lifecycle (ENG-0004)', () => {
     );
     assert.equal(ci.match(/steps\.dependabot-npm-update\.outputs\./gu)?.length, 2);
     const runtimeStep = ci.split('- name: Verify Dependabot runtime release input')[1]?.split('- name: Install dependencies')[0] ?? '';
-    assert.match(runtimeStep, /github\.event_name == 'pull_request' && github\.actor == 'dependabot\[bot\]'/u);
+    assert.match(runtimeStep, /github\.event_name == 'pull_request' && github\.event\.pull_request\.user\.id == 49699333/u);
     assert.match(runtimeStep, /node scripts\/dependabot-release-inputs\.mjs pr/u);
     assert.match(ci, /DEPENDABOT_PLAN_DIGEST: \$\{\{ steps\.dependabot-runtime-input\.outputs\.digest \}\}/u);
     assert.match(ci, /test "\$\(sha256sum "\$plan" \| cut -d ' ' -f 1\)" = "\$DEPENDABOT_PLAN_DIGEST"/u);

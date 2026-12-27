@@ -200,9 +200,10 @@ runtime updates supply release input through an in-run Changeset. It records
 the actual shipped package versions from the Git diff. GitHub must identify
 the same-repository PR and its single signed source commit as Dependabot's.
 An upstream major runtime change uses a pre-1.0 minor bump. Other verified
-runtime version changes use a patch. Changesets CLI migrations, mixed changes,
-and GitHub Actions updates keep the ordinary check. The manual preflight and
-dormant merge queue also retain the ordinary check.
+runtime version changes use a patch. Build tools such as `vite`, `electron-vite`,
+and `electron-builder` are outside the shipped-package inventory. Changesets CLI
+migrations, mixed changes, and GitHub Actions updates keep the ordinary check.
+The manual preflight and dormant merge queue also retain the ordinary check.
 
 Existing Dependabot PRs pick up this policy on a fresh PR run after the fix is in
 `main`. The branch updater excludes them. If Dependabot hasn't refreshed the
@@ -221,7 +222,9 @@ reconstructs Dependabot's runtime inputs from verified merges on `main` since
 the previous version cut. The clean runner independently verifies the notes and
 required version before publishing the version PR. A later scan verifies that
 the previous cut included its generated notes before accepting a new version
-boundary. That merge is
+boundary. If a merged Dependabot PR lacks verifiable source provenance, version
+cut prints the required bump and exact note. A maintainer can add that authored
+changeset through an ordinary PR to recover the release. The version PR merge is
 validated once through the normal ready lifecycle after the governed branch
 updater makes it current. Version-cut waits for the exact main-push `CI` gate and
 dispatches no equivalent suite before tagging `v0.x.y`.
