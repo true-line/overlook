@@ -219,7 +219,9 @@ Releases are cut by merging the bot-maintained **Version packages** PR, which th
 version-cut workflow keeps current while release inputs are pending. Version-cut
 reconstructs Dependabot's runtime inputs from verified merges on `main` since
 the previous version cut. The clean runner independently verifies the notes and
-required version before publishing the version PR. That merge is
+required version before publishing the version PR. A later scan verifies that
+the previous cut included its generated notes before accepting a new version
+boundary. That merge is
 validated once through the normal ready lifecycle after the governed branch
 updater makes it current. Version-cut waits for the exact main-push `CI` gate and
 dispatches no equivalent suite before tagging `v0.x.y`.

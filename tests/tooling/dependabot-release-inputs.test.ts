@@ -120,6 +120,11 @@ void test('a verified runtime merge supplies one real Changesets input and consu
   writeFileSync(changelogPath, changelog.replace(summary, 'Omitted dependency update.'));
   git('add', 'CHANGELOG.md');
   assert.throws(() => node(validator, '.git/inputs.json'), /must include the generated note for PR #1628 exactly once/u);
+  const invalidCut = git('commit-tree', git('write-tree'), '-p', git('rev-parse', 'HEAD'), '-m', 'Version without runtime note');
+  assert.throws(
+    () => replay(`console.log(JSON.stringify(mergedInputs(${JSON.stringify(invalidCut)}, api)));`),
+    /previous version cut did not consume its Dependabot release inputs/u,
+  );
   writeFileSync(changelogPath, changelog);
   git('add', 'CHANGELOG.md');
   git('commit', '-m', 'Consume runtime release input');

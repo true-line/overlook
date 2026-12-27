@@ -14,6 +14,7 @@ import {
   readJsonAt,
   resolveLockPaths,
 } from './classify-dependabot-npm-update.mjs';
+import { validateVersionDocuments } from './validate-version-cut.mjs';
 
 const POLICY_PATH = 'scripts/dependabot-release-inputs.mjs';
 const PIN_FIELDS = new Set(['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies']);
@@ -120,16 +121,21 @@ export function pullRequestInputs(event, merge, api = github) {
   return input && signedDependabotHead(source.base, source.head, api) ? [input] : [];
 }
 
-export function mergedInputs(head, api = github) {
+function inputsSinceVersionCut(head, api) {
   if (!COMMIT_SHA.test(head ?? '')) throw new Error('A full release base commit is required.');
   const version = readJsonAt(head, 'package.json').version;
   const history = git('log', '--first-parent', '--format=%H', head, '--', 'package.json', 'package-lock.json').trim().split('\n');
   const inputs = [];
+  let cut;
   for (const sha of history) {
     const [, base, source, extra] = git('rev-list', '--parents', '-n', '1', sha).trim().split(' ');
     // Older PRs used the authored-note policy. A version cut consumes all inputs
     // up to and including its first parent, even if that version has not yet been tagged.
-    if (!base || !git('ls-tree', base, '--', POLICY_PATH).trim() || readJsonAt(base, 'package.json').version !== version) break;
+    if (!base || !git('ls-tree', base, '--', POLICY_PATH).trim()) break;
+    if (readJsonAt(base, 'package.json').version !== version) {
+      cut = { base, sha };
+      break;
+    }
     if (extra || !inferRuntimeInput(base, sha, 1)) continue;
     const prs = api(`commits/${sha}/pulls?per_page=100`);
     const merged = prs.filter((pr) => pr.merged_at && pr.merge_commit_sha === sha);
@@ -149,7 +155,28 @@ export function mergedInputs(head, api = github) {
     if (!input) throw new Error(`Could not reconstruct the runtime note for PR #${pr.number}.`);
     inputs.push(input);
   }
-  return inputs.reverse();
+  return { inputs: inputs.reverse(), cut };
+}
+
+export function mergedInputs(head, api = github) {
+  const { inputs, cut } = inputsSinceVersionCut(head, api);
+  if (cut) {
+    const { inputs: consumed } = inputsSinceVersionCut(cut.base, api);
+    if (consumed.length > 0) {
+      const errors = validateVersionDocuments({
+        basePackage: readJsonAt(cut.base, 'package.json'),
+        nextPackage: readJsonAt(cut.sha, 'package.json'),
+        baseLock: readJsonAt(cut.base, 'package-lock.json'),
+        nextLock: readJsonAt(cut.sha, 'package-lock.json'),
+        baseChangelog: git('show', `${cut.base}:CHANGELOG.md`),
+        nextChangelog: git('show', `${cut.sha}:CHANGELOG.md`),
+        generatedInputs: consumed,
+      });
+      if (errors.length > 0)
+        throw new Error(`The previous version cut did not consume its Dependabot release inputs:\n- ${errors.join('\n- ')}`);
+    }
+  }
+  return inputs;
 }
 
 function changePath({ pull }) {
