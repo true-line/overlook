@@ -288,7 +288,11 @@ void test('runtime-note inventory covers the dev packages imported by app code',
   for (const path of sourcePaths) {
     const source = readFileSync(join(root, path), 'utf8');
     for (const [, specifier] of source.matchAll(/(?:\bfrom\s+|\bimport\s*\(\s*|\brequire\s*\(\s*)['"]([^'"]+)['"]/gu)) {
-      const name = specifier.startsWith('@') ? specifier.split('/').slice(0, 2).join('/') : specifier.split('/')[0];
+      if (!specifier) continue;
+      const name = specifier
+        .split('/')
+        .slice(0, specifier.startsWith('@') ? 2 : 1)
+        .join('/');
       if (Object.hasOwn(manifest.devDependencies, name)) imports.add(name);
     }
   }

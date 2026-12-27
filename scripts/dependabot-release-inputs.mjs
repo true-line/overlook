@@ -236,6 +236,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     case 'pr': {
       const inputs = pullRequestInputs(JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8')), process.env.GITHUB_SHA);
       writeFileSync(plan, JSON.stringify(inputs));
+      for (const { bump, summary } of inputs) console.log(`Dependabot release input [${bump}] ${summary}`);
       break;
     }
     case 'main':
