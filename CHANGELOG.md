@@ -1,5 +1,11 @@
 # photos
 
+## 0.85.0
+
+### Minor Changes
+
+- a29f540: Offer hybrid keys as an explicit protection option for portable photo exports.
+
 ## 0.84.1
 
 ### Patch Changes
