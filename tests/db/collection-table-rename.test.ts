@@ -97,7 +97,8 @@ test('opening a schema-57 library renames its collection tables in place', (t) =
   );
   const backup = photos.manifestSnapshot();
   assert.deepEqual(backup.albums, [{ id: 'album', name: 'Hikes', createdAt: AT, position: 1, photoIds: ['p2', 'p1'] }]);
-  assert.equal(backup.databaseSchema, 58);
+  assert.equal(backup.databaseSchema, Math.max(...MIGRATIONS.map(({ version }) => version)));
+  assert.deepEqual(queryGet(db, "SELECT recommendation_key FROM collection_tags WHERE id = 'tag'"), { recommendation_key: 'travel' });
   assert.deepEqual(albumTreeSnapshot(db), {
     folders: [{ id: 'folder', name: 'Trips', createdAt: AT, position: 0, parentId: null, showInAllPhotos: false, tags: ['Travel'] }],
     albumTree: [{ albumId: 'album', parentId: 'folder', inheritsVisibility: true, tags: ['Travel'] }],
