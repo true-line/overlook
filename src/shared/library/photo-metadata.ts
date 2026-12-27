@@ -17,9 +17,15 @@ const normalizedText = (maximum: number, label: string) =>
 export const photoTitleSchema = normalizedText(200, 'title');
 export const photoDescriptionSchema = normalizedText(4_000, 'description');
 
+const normalizeTagText = (value: string): string => value.normalize('NFKC').trim().replace(/\s+/gu, ' ');
+
+export function normalizedTagKey(value: string): string {
+  return normalizeTagText(value).toLowerCase();
+}
+
 export const photoTagSchema = z
   .string()
-  .transform((value) => value.normalize('NFKC').trim().replace(/\s+/gu, ' '))
+  .transform(normalizeTagText)
   .pipe(
     z
       .string()

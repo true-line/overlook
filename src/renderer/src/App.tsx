@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
 
 import './app.css';
+import { AlbumRecommendationLibraryContext } from './album-recommendations/library-scope.js';
 import { AppStateProvider } from './state/app-state-context';
 import { Shell } from './shell/Shell';
 import { RestoreOnboarding } from './restore/RestoreOnboarding';
@@ -25,6 +26,7 @@ export function App(): ReactElement {
   const [platform, setPlatform] = useState('darwin');
   const [fresh, setFresh] = useState<boolean | null>(null);
   const [lock, setLock] = useState<LockStatus | null>(null);
+  const [activeLibraryId, setActiveLibraryId] = useState<string | null>(null);
   const [custody, setCustody] = useState<LibraryCustodyState | null>(null);
   const [custodyEpoch, setCustodyEpoch] = useState(0);
   const [nativeCommand, setNativeCommand] = useState<{ readonly id: CommandId; readonly sequence: number } | null>(null);
@@ -69,6 +71,22 @@ export function App(): ReactElement {
       active = false;
     };
   }, [authorized, custodyEpoch]);
+
+  useEffect(() => {
+    if (!authorized || custody !== 'ok') return;
+    let active = true;
+    void window.overlook.libraries.current().then(
+      ({ library }) => {
+        if (active) setActiveLibraryId(library.id);
+      },
+      () => {
+        if (active) setActiveLibraryId(null);
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [authorized, custody, lock?.libraryId]);
 
   useEffect(() => {
     if (authorized && custody === 'ok') {
@@ -133,17 +151,19 @@ export function App(): ReactElement {
 
   return (
     <AnnouncerProvider>
-      {detachedInspector ? (
-        <DetachedInspectorWindow />
-      ) : (
-        <AppStateProvider>
-          {fresh === true ? (
-            <RestoreOnboarding platform={platform} onStartNew={() => setFresh(false)} />
-          ) : fresh === false ? (
-            <Shell platform={platform} lockConfigured={lock.state === 'unlocked'} nativeCommand={nativeCommand} />
-          ) : null}
-        </AppStateProvider>
-      )}
+      <AlbumRecommendationLibraryContext.Provider value={activeLibraryId}>
+        {detachedInspector ? (
+          <DetachedInspectorWindow />
+        ) : (
+          <AppStateProvider>
+            {fresh === true ? (
+              <RestoreOnboarding platform={platform} onStartNew={() => setFresh(false)} />
+            ) : fresh === false ? (
+              <Shell platform={platform} lockConfigured={lock.state === 'unlocked'} nativeCommand={nativeCommand} />
+            ) : null}
+          </AppStateProvider>
+        )}
+      </AlbumRecommendationLibraryContext.Provider>
     </AnnouncerProvider>
   );
 }

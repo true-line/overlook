@@ -56,3 +56,10 @@ export const COLLECTION_BUDGETS = {
   moveMs: 100,
   sidebarExpandMs: 150,
 } as const;
+
+// Provisional #1639 user-facing ceilings for one focused photo and a 24-item
+// review page. Samples include the renderer-to-main IPC round trip.
+export const ALBUM_RECOMMENDATION_BUDGETS = {
+  focusedP95Ms: 250,
+  pageP95Ms: 1_000,
+} as const;

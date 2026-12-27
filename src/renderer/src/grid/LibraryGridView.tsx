@@ -480,6 +480,7 @@ export function LibraryGridView({
       {state.selection.size > 0 ? (
         <SelectionPill
           count={state.selection.size}
+          reviewPhotoIds={!inTrash && state.selection.size > 1 ? () => [...state.selection] : undefined}
           exportDisabledReason={exportAvailability.disabledReason}
           onRetryExport={exportAvailability.retry}
           onClear={() => {
@@ -686,6 +687,7 @@ export function LibraryGridView({
       {albumPicker === null ? null : (
         <AlbumPicker
           position={{ x: albumPicker.x, y: albumPicker.y }}
+          reviewPhotoIds={albumPicker.targetIds.length > 1 ? () => albumPicker.targetIds : undefined}
           onClose={() => {
             setAlbumPicker(null);
             restoreContextFocus(albumPicker.origin);
@@ -706,6 +708,7 @@ export function LibraryGridView({
       {quickAlbumIds === null ? null : (
         <div className="ovl-quick-action-picker">
           <AlbumPicker
+            reviewPhotoIds={quickAlbumIds.length > 1 ? () => quickAlbumIds : undefined}
             onPick={(album) => {
               const photoIds = quickAlbumIds;
               setQuickAlbumIds(null);

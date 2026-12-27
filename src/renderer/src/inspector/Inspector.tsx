@@ -24,6 +24,7 @@ import { custodyPresentation } from '../backup/custody-presentation.js';
 import { usePhotoCustodyStatus } from '../backup/use-photo-custody-status.js';
 import { OriginalRecoveryAction } from './original-recovery-action.js';
 
+import { InspectorAlbumRecommendations } from '../album-recommendations/InspectorAlbumRecommendations.js';
 import './inspector.css';
 
 // Inspector (#94, README §4): the 280px right-docked truth panel for the
@@ -202,6 +203,7 @@ export function Inspector({
         </div>
         <StatusGlyph state={glyphStateOf(photo)} {...(custody === null ? {} : { title: custody.text })} />
       </div>
+      {photo.locked ? null : <InspectorAlbumRecommendations key={'suggestions:' + photo.id} photoId={photo.id} />}
       <PhotoMetadataEditor photo={photo} photoIds={photoIds ?? [photo.id]} />
       <Section title="Badges">
         <div className="ovl-inspector__badges">

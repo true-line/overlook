@@ -609,6 +609,7 @@ export function Shell({
       {menuAlbumPickerIds === null ? null : (
         <div className="ovl-menu-album-picker">
           <AlbumPicker
+            reviewPhotoIds={menuAlbumPickerIds.length > 1 ? () => menuAlbumPickerIds : undefined}
             onPick={(album) => {
               const photoIds = menuAlbumPickerIds;
               setMenuAlbumPickerIds(null);

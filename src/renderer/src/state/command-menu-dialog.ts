@@ -19,6 +19,6 @@ export function commandMenuDialogClass(state: AppState, overlays: OverlayFlags):
   if (state.exportOpen) return 'export';
   if (state.settingsOpen) return 'settings';
   if (state.librariesOpen) return 'libraries';
-  if (overlays.shortcut || overlays.interop || overlays.unlock || overlays.offload) return 'other';
+  if (state.albumReviewOpen || overlays.shortcut || overlays.interop || overlays.unlock || overlays.offload) return 'other';
   return 'none';
 }

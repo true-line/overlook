@@ -1,5 +1,6 @@
 import type BetterSqlite3 from 'better-sqlite3-multiple-ciphers';
 
+import { AlbumRecommendationRepository } from '../db/album-recommendation-repository.js';
 import { photoKeySelection } from '../db/photo-key-selection.js';
 import { PhotosRepository } from '../db/photos-repository.js';
 import { deleteFolder, moveCollection, setAlbumTags, setCollectionVisibility, type FolderDeletion } from '../db/album-tree-repository.js';
@@ -42,6 +43,7 @@ export interface LibraryEvents {
 
 export class LibraryService {
   private readonly repo: PhotosRepository;
+  readonly albumRecommendations: AlbumRecommendationRepository;
   private readonly historyRepo: HistoryLibraryRepository;
   private readonly favorites: LibraryFavorites;
   private readonly metadataRepo: PhotoMetadataRepository;
@@ -56,6 +58,7 @@ export class LibraryService {
   ) {
     this.db = db;
     this.repo = new PhotosRepository(db);
+    this.albumRecommendations = new AlbumRecommendationRepository(db);
     this.historyRepo = new HistoryLibraryRepository(db);
     this.favorites = new LibraryFavorites(
       db,

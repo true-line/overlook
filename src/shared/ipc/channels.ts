@@ -55,6 +55,7 @@ import * as originalPolicy from './original-policy-channels.js';
 import * as librarySelection from './library-selection-channels.js';
 import { libraryQuerySchema } from './library-query-schemas.js';
 import { galleryPolicySchema } from '../library/gallery-policy.js';
+import { albumRecommendationChannels } from './album-recommendation-channels.js';
 import { albumChannels, albumListingSchema } from './album-channels.js';
 import { photoEditChannels } from './photo-edit-channels.js';
 import { provenanceChannels } from './provenance-channels.js';
@@ -630,6 +631,7 @@ export const channels = {
   // never deletes photos (Clear-vs-Delete rules); membership edits dirty
   // the ledger (manifest-relevant, ADR-0007).
   ...albumChannels,
+  ...albumRecommendationChannels,
   // Persisted edits (#493, ADR-0031 §2): immutable revision documents per photo.
   ...photoEditChannels,
   ...provenanceChannels,

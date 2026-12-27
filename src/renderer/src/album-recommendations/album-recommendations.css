@@ -1,0 +1,44 @@
+.ovl-recommendations,
+.ovl-recommendations__match,
+.ovl-recommendations__receipt,
+.ovl-recommendation-review {
+  display: grid;
+  gap: var(--space-2);
+  overflow-wrap: anywhere;
+}
+
+.ovl-recommendations p,
+.ovl-recommendation-review p,
+.ovl-recommendation-review__reason {
+  margin: 0;
+  color: var(--text-muted);
+}
+
+.ovl-recommendations__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.ovl-recommendations__actions .ovl-button {
+  white-space: normal;
+  text-align: start;
+}
+
+.ovl-recommendation-review fieldset {
+  display: grid;
+  gap: var(--space-2);
+  border: 1px solid var(--border-1);
+  border-radius: var(--radius-2);
+  padding: var(--space-3);
+}
+
+.ovl-recommendation-review label {
+  display: flex;
+  gap: var(--space-2);
+  align-items: start;
+}
+
+.ovl-recommendation-review__reason {
+  display: block;
+}

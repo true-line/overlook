@@ -85,6 +85,33 @@ export const en = {
   "album.visibility.elsewhere": "{count, plural, one {# photo stays} other {# photos stay}} in All Photos via other albums",
   "album.visibility.inherited": "Follows the folder setting",
   "album.visibility.open": "Open {album}",
+  "albumRecommendations.add": "Add to {name}",
+  "albumRecommendations.added": "Added {count, plural, one {# photo} other {# photos}} to {name}.",
+  "albumRecommendations.capture": "{count, plural, one {# photo was} other {# photos were}} taken on the same day in {place}.",
+  "albumRecommendations.dismiss": "Dismiss",
+  "albumRecommendations.dismissLabel": "Dismiss suggestion for {name}",
+  "albumRecommendations.dismissed": "Suggestion dismissed.",
+  "albumRecommendations.explicitTag": "This photo and album share the “{tag}” tag.",
+  "albumRecommendations.fewer": "Fewer suggestions",
+  "albumRecommendations.heading": "Suggested albums",
+  "albumRecommendations.memberTag": "{count, plural, one {# photo shares} other {# photos share}} the “{tag}” tag in this album.",
+  "albumRecommendations.more": "More suggestions",
+  "albumRecommendations.restored": "Suggestion restored.",
+  "albumRecommendations.review": "Review album suggestions…",
+  "albumRecommendations.reviewAdd": "Add {count, number} to {name}",
+  "albumRecommendations.reviewClose": "Close review",
+  "albumRecommendations.reviewDone": "All selected photos reviewed.",
+  "albumRecommendations.reviewEmpty": "No album suggestions for these photos.",
+  "albumRecommendations.reviewNext": "Review next photos",
+  "albumRecommendations.reviewPhoto": "Include {fileName} in {name}",
+  "albumRecommendations.reviewProgress": "Reviewed {count, number} of {total, number} photos",
+  "albumRecommendations.reviewTitle": "Review album suggestions",
+  "albumRecommendations.skipped": "{count, plural, one {# photo skipped.} other {# photos skipped.}}",
+  "albumRecommendations.unavailable": "This suggestion is no longer available.",
+  "albumRecommendations.undo": "Undo",
+  "albumRecommendations.undoDismissal": "Undo dismissal",
+  "albumRecommendations.undoUnavailable": "This change can no longer be undone here.",
+  "albumRecommendations.undone": "Album addition undone.",
   "appLock.anchorPolicy.harden.ack": "I saved the new recovery-key export and understand that losing it can make this library inaccessible.",
   "appLock.anchorPolicy.harden.note": "A missing or changed local credential anchor will require the recovery-key file you just exported. This can happen after migration, restore, or OS credential-store loss.",
   "appLock.anchorPolicy.harden.title": "Enable hardened protection",
@@ -1551,6 +1578,16 @@ interface InterpolatedMessageArguments {
   "album.tags.title": { "name": MessageValue };
   "album.visibility.elsewhere": { "count": number };
   "album.visibility.open": { "album": MessageValue };
+  "albumRecommendations.add": { "name": MessageValue };
+  "albumRecommendations.added": { "count": number; "name": MessageValue };
+  "albumRecommendations.capture": { "count": number; "place": MessageValue };
+  "albumRecommendations.dismissLabel": { "name": MessageValue };
+  "albumRecommendations.explicitTag": { "tag": MessageValue };
+  "albumRecommendations.memberTag": { "count": number; "tag": MessageValue };
+  "albumRecommendations.reviewAdd": { "count": number | bigint; "name": MessageValue };
+  "albumRecommendations.reviewPhoto": { "fileName": MessageValue; "name": MessageValue };
+  "albumRecommendations.reviewProgress": { "count": number | bigint; "total": number | bigint };
+  "albumRecommendations.skipped": { "count": number };
   "commands.photo.keys.skipped": { "locked": number; "missing": number };
   "commands.toast.cannotRedo": { "reason": MessageValue };
   "commands.toast.cannotUndo": { "reason": MessageValue };
