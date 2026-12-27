@@ -357,7 +357,8 @@ export function useAlbumReorder<T extends ReorderableAlbum>(
         if (payload === null) return null;
         const bounds = event.currentTarget.getBoundingClientRect();
         const fraction = (event.clientY - bounds.top) / Math.max(1, bounds.height);
-        const zone = target.kind === 'folder' && fraction >= 0.25 && fraction <= 0.75 ? 'inside' : fraction < 0.5 ? 'before' : 'after';
+        const zone: AlbumDropZone =
+          target.kind === 'folder' && fraction >= 0.25 && fraction <= 0.75 ? 'inside' : fraction < 0.5 ? 'before' : 'after';
         const placement = albumDropPlacement(orderedAlbums, payload.albumId, target.id, zone);
         if (placement === null) return null;
         event.preventDefault();
