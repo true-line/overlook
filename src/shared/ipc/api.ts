@@ -175,6 +175,16 @@ export interface OverlookApi {
     readonly redo: (request: Req<typeof channels.historyRedo>) => Promise<Res<typeof channels.historyRedo>>;
   };
   readonly albums: {
+    readonly recommendations: (request: Req<typeof channels.albumRecommendations>) => Promise<Res<typeof channels.albumRecommendations>>;
+    readonly addRecommendation: (
+      request: Req<typeof channels.albumRecommendationAdd>,
+    ) => Promise<Res<typeof channels.albumRecommendationAdd>>;
+    readonly dismissRecommendation: (
+      request: Req<typeof channels.albumRecommendationDismiss>,
+    ) => Promise<Res<typeof channels.albumRecommendationDismiss>>;
+    readonly undoRecommendation: (
+      request: Req<typeof channels.albumRecommendationUndo>,
+    ) => Promise<Res<typeof channels.albumRecommendationUndo>>;
     readonly create: (request: Req<typeof channels.albumCreate>) => Promise<Res<typeof channels.albumCreate>>;
     readonly rename: (request: Req<typeof channels.albumRename>) => Promise<Res<typeof channels.albumRename>>;
     readonly delete: (request: Req<typeof channels.albumDelete>) => Promise<Res<typeof channels.albumDelete>>;

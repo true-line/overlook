@@ -1,6 +1,7 @@
 import type BetterSqlite3 from 'better-sqlite3-multiple-ciphers';
 
 import { MAX_ALBUM_DEPTH, AlbumTreeConstraintError, albumDescendantIds, type CollectionKind } from '../../shared/library/album-tree.js';
+import { normalizedTagKey } from '../../shared/library/photo-metadata.js';
 import { markDirty } from '../backup/sync-ledger.js';
 import { refreshAlbumMembersInAllPhotos, refreshInAllPhotos, writeAlbumVisibility } from './album-visibility-repository.js';
 import { queryAll, queryGet, run, runNamed } from './sql.js';
@@ -385,9 +386,10 @@ export function setAlbumTags(db: BetterSqlite3.Database, albumId: string, tags: 
       const existing = queryGet<{ id: string }>(db, 'SELECT id FROM collection_tags WHERE name = ?', name);
       const tagId = existing?.id ?? newId();
       if (existing === undefined) {
-        runNamed(db, 'INSERT INTO collection_tags (id, name, created_at) VALUES (@id, @name, @createdAt)', {
+        runNamed(db, 'INSERT INTO collection_tags (id, name, created_at, recommendation_key) VALUES (@id, @name, @createdAt, @key)', {
           id: tagId,
           name,
+          key: normalizedTagKey(name),
           createdAt: new Date().toISOString(),
         });
       }

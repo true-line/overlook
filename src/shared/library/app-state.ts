@@ -72,6 +72,7 @@ export interface AppState {
   readonly activityOpen: boolean;
   /** Perceptual duplicate review dialog (#650). */
   readonly duplicatesOpen: boolean;
+  readonly albumReviewOpen: boolean;
   readonly librariesOpen: boolean;
   readonly toast: {
     readonly title: string;
@@ -121,6 +122,7 @@ export const initialAppState: AppState = {
   settingsOpen: false,
   activityOpen: false,
   duplicatesOpen: false,
+  albumReviewOpen: false,
   librariesOpen: false,
   toast: null,
   pendingCount: 0,
@@ -164,7 +166,11 @@ export type AppAction =
   | { type: 'inspector/detached' }
   | { type: 'inspector/detached-closed' }
   | { type: 'inspector/stepped'; delta: 1 | -1 }
-  | { type: 'dialog/set'; dialog: 'import' | 'export' | 'settings' | 'libraries' | 'activity' | 'duplicates'; open: boolean }
+  | {
+      type: 'dialog/set';
+      dialog: 'import' | 'export' | 'settings' | 'libraries' | 'activity' | 'duplicates' | 'albumReview';
+      open: boolean;
+    }
   | { type: 'toast/shown'; toast: NonNullable<AppState['toast']> }
   | { type: 'toast/dismissed' }
   | { type: 'pendingCount/set'; count: number }
@@ -447,6 +453,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
           settingsOpen: action.dialog === 'settings',
           activityOpen: action.dialog === 'activity',
           duplicatesOpen: action.dialog === 'duplicates',
+          albumReviewOpen: action.dialog === 'albumReview',
           librariesOpen: action.dialog === 'libraries',
         };
       }
@@ -457,6 +464,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
         settingsOpen: action.dialog === 'settings' ? action.open : state.settingsOpen,
         activityOpen: action.dialog === 'activity' ? action.open : state.activityOpen,
         duplicatesOpen: action.dialog === 'duplicates' ? action.open : state.duplicatesOpen,
+        albumReviewOpen: action.dialog === 'albumReview' ? action.open : state.albumReviewOpen,
         librariesOpen: action.dialog === 'libraries' ? action.open : state.librariesOpen,
       };
     case 'toast/shown':
@@ -512,5 +520,13 @@ function selectedPhotoId(photos: readonly PhotoRecord[], selection: ReadonlySet<
 
 /** Any modal dialog slot open — the grid's keyboard and quick-action gates. */
 export function anyDialogOpen(state: AppState): boolean {
-  return state.importOpen || state.exportOpen || state.settingsOpen || state.activityOpen || state.duplicatesOpen || state.librariesOpen;
+  return (
+    state.importOpen ||
+    state.exportOpen ||
+    state.settingsOpen ||
+    state.activityOpen ||
+    state.duplicatesOpen ||
+    state.librariesOpen ||
+    state.albumReviewOpen
+  );
 }
