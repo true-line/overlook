@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test, type TestContext } from 'node:test';
@@ -9,12 +10,7 @@ const script = resolve('scripts/classify-dependabot-npm-update.mjs');
 const dependabot = { id: 49699333 };
 const repository = { id: 123 };
 
-function setup(t: TestContext) {
-  const dir = mkdtempSync(join(tmpdir(), 'overlook-dependabot-changesets-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const git = (...args: string[]): string =>
-    execFileSync('git', args, { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
-  const write = (path: string, json: object): void => writeFileSync(join(dir, path), `${JSON.stringify(json, null, 2)}\n`);
+function packageFixtures() {
   const manifest = {
     name: 'fixture',
     version: '0.1.0',
@@ -44,6 +40,16 @@ function setup(t: TestContext) {
       'node_modules/knip': { version: '1.0.1', dev: true },
     },
   };
+  return { manifest, bump, lockfile, bumpedLockfile };
+}
+
+function setup(t: TestContext) {
+  const dir = mkdtempSync(join(tmpdir(), 'overlook-dependabot-changesets-'));
+  t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
+  const git = (...args: string[]): string =>
+    execFileSync('git', args, { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  const write = (path: string, json: object): void => writeFileSync(join(dir, path), `${JSON.stringify(json, null, 2)}\n`);
+  const { manifest, bump, lockfile, bumpedLockfile } = packageFixtures();
   git('init', '-b', 'main');
   git('config', 'user.email', 'ci-fixture@example.invalid');
   git('config', 'user.name', 'CI fixture');
