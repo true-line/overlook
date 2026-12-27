@@ -1830,6 +1830,16 @@
       ]
     },
     {
+      "id": "m10-album-recommendations",
+      "wiki": "User-Story-M10-Albums-organization-deletion",
+      "coverage": [
+        {
+          "type": "playwright-e2e",
+          "path": "tests/e2e/album-recommendations.spec.ts"
+        }
+      ]
+    },
+    {
       "id": "m10-album-management-ui",
       "wiki": "User-Story-M10-Albums-organization-deletion",
       "coverage": [

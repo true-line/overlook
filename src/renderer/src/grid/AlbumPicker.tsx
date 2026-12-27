@@ -1,5 +1,10 @@
-import { useEffect, useRef, useState, type ReactElement } from 'react';
+import { useContext, useEffect, useRef, useState, type ReactElement } from 'react';
 
+import { useIntl } from 'react-intl';
+import { AlbumRecommendationReview } from '../album-recommendations/AlbumRecommendationReview.js';
+import { AlbumRecommendationLibraryContext } from '../album-recommendations/library-scope.js';
+import { recommendationMessages } from '../album-recommendations/messages.js';
+import { Button } from '../components/Button.js';
 import './pill.css';
 import { useFormats } from '../i18n/use-formats.js';
 import { Icon } from '../components/Icon';
@@ -9,13 +14,17 @@ export interface AlbumPickerProps {
   /** Picked an existing album (or one just created inline). */
   readonly onPick: (album: AlbumSummary) => void;
   readonly onClose: () => void;
+  readonly reviewPhotoIds?: (() => readonly string[]) | undefined;
   readonly position?: { readonly x: number; readonly y: number } | undefined;
 }
 
 // Add-to-album picker (#118): a popover anchored above the selection pill —
 // existing albums (live counts) + inline create, keyboard-first (Escape
 // closes; the create row works like the sidebar's, Enter commits).
-export function AlbumPicker({ onPick, onClose, position }: AlbumPickerProps): ReactElement {
+export function AlbumPicker({ onPick, onClose, position, reviewPhotoIds }: AlbumPickerProps): ReactElement {
+  const intl = useIntl();
+  const libraryId = useContext(AlbumRecommendationLibraryContext);
+  const [review, setReview] = useState<readonly string[] | null>(null);
   const { formatCount } = useFormats();
   const [albums, setAlbums] = useState<readonly AlbumSummary[] | null>(null);
 
@@ -27,6 +36,7 @@ export function AlbumPicker({ onPick, onClose, position }: AlbumPickerProps): Re
   }, []);
 
   useEffect(() => {
+    if (review !== null) return;
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.key === 'Escape') {
         event.stopPropagation();
@@ -37,7 +47,7 @@ export function AlbumPicker({ onPick, onClose, position }: AlbumPickerProps): Re
     return () => {
       document.removeEventListener('keydown', onKeyDown, true);
     };
-  }, [onClose]);
+  }, [onClose, review]);
 
   // Keyboard flow (PR #219 review): the popover renders BEFORE its trigger
   // in DOM order, so focus must move INTO it on open — the first album row
@@ -56,6 +66,10 @@ export function AlbumPicker({ onPick, onClose, position }: AlbumPickerProps): Re
       first.focus();
     }
   }, [albums]);
+
+  if (review !== null && libraryId !== null) {
+    return <AlbumRecommendationReview photoIds={review} libraryId={libraryId} onClose={onClose} />;
+  }
 
   return (
     <div
@@ -92,6 +106,11 @@ export function AlbumPicker({ onPick, onClose, position }: AlbumPickerProps): Re
           ))}
         </div>
       ) : null}
+      {reviewPhotoIds === undefined || libraryId === null ? null : (
+        <Button size="sm" onClick={() => setReview(reviewPhotoIds())}>
+          {intl.formatMessage(recommendationMessages.review)}
+        </Button>
+      )}
       <input
         className="ovl-albumpicker__create"
         aria-label="New album name"

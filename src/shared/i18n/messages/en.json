@@ -236,6 +236,87 @@
   "album.visibility.open": {
     "defaultMessage": "Open {album}"
   },
+  "albumRecommendations.add": {
+    "defaultMessage": "Add to {name}"
+  },
+  "albumRecommendations.added": {
+    "defaultMessage": "Added {count, plural, one {# photo} other {# photos}} to {name}."
+  },
+  "albumRecommendations.capture": {
+    "defaultMessage": "{count, plural, one {# photo was} other {# photos were}} taken on the same day in {place}."
+  },
+  "albumRecommendations.dismiss": {
+    "defaultMessage": "Dismiss"
+  },
+  "albumRecommendations.dismissLabel": {
+    "defaultMessage": "Dismiss suggestion for {name}"
+  },
+  "albumRecommendations.dismissed": {
+    "defaultMessage": "Suggestion dismissed."
+  },
+  "albumRecommendations.explicitTag": {
+    "defaultMessage": "This photo and album share the “{tag}” tag."
+  },
+  "albumRecommendations.fewer": {
+    "defaultMessage": "Fewer suggestions"
+  },
+  "albumRecommendations.heading": {
+    "defaultMessage": "Suggested albums"
+  },
+  "albumRecommendations.memberTag": {
+    "defaultMessage": "{count, plural, one {# photo shares} other {# photos share}} the “{tag}” tag in this album."
+  },
+  "albumRecommendations.more": {
+    "defaultMessage": "More suggestions"
+  },
+  "albumRecommendations.restored": {
+    "defaultMessage": "Suggestion restored."
+  },
+  "albumRecommendations.review": {
+    "defaultMessage": "Review album suggestions…"
+  },
+  "albumRecommendations.reviewAdd": {
+    "defaultMessage": "Add {count, number} to {name}"
+  },
+  "albumRecommendations.reviewClose": {
+    "defaultMessage": "Close review"
+  },
+  "albumRecommendations.reviewDone": {
+    "defaultMessage": "All selected photos reviewed."
+  },
+  "albumRecommendations.reviewEmpty": {
+    "defaultMessage": "No album suggestions for these photos."
+  },
+  "albumRecommendations.reviewNext": {
+    "defaultMessage": "Review next photos"
+  },
+  "albumRecommendations.reviewPhoto": {
+    "defaultMessage": "Include {fileName} in {name}"
+  },
+  "albumRecommendations.reviewProgress": {
+    "defaultMessage": "Reviewed {count, number} of {total, number} photos"
+  },
+  "albumRecommendations.reviewTitle": {
+    "defaultMessage": "Review album suggestions"
+  },
+  "albumRecommendations.skipped": {
+    "defaultMessage": "{count, plural, one {# photo skipped.} other {# photos skipped.}}"
+  },
+  "albumRecommendations.unavailable": {
+    "defaultMessage": "This suggestion is no longer available."
+  },
+  "albumRecommendations.undo": {
+    "defaultMessage": "Undo"
+  },
+  "albumRecommendations.undoDismissal": {
+    "defaultMessage": "Undo dismissal"
+  },
+  "albumRecommendations.undoUnavailable": {
+    "defaultMessage": "This change can no longer be undone here."
+  },
+  "albumRecommendations.undone": {
+    "defaultMessage": "Album addition undone."
+  },
   "appLock.anchorPolicy.harden.ack": {
     "defaultMessage": "I saved the new recovery-key export and understand that losing it can make this library inaccessible."
   },
