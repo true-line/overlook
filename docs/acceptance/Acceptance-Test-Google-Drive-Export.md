@@ -20,6 +20,8 @@ The Picker runs in the system browser. Select one writable folder and return to 
 
 The hosted Electron case invokes the selection pill, picks a mocked writable shared folder, and exports a synthetic original. The server commits the binary and drops the final response. Restart with the same profile, expire the old session, retry creation with the stored ID, return a 409, and verify the exact file by ID before the success toast. Assert only one Drive object and matching original bytes. Restart with the folder marked read only and acknowledge the historical receipt without contacting the Picker or uploading again. The provider tests also verify 308 resumption at the server's nonzero offset, wrong-checksum rejection, bounded checksum fallback read-back, and preserved upload identity through expired authorization and reauthorization.
 
+The hybrid case interrupts an upload before Drive commits it. After restart, try **Generated key** with the same selection and folder. The pending hybrid export refuses that profile. Select **Hybrid key** again and explicitly resume the existing package. Verify that retry uses the same file ID, sends identical ciphertext, and preserves the original sealed key file. Recover the upload with official age and that saved key.
+
 ## Owner-only live acceptance
 
 Obtain explicit consent before using a real account. Use an isolated account, small synthetic photos, and dedicated private, writable shared, and read-only test folders created for this run. Run on a packaged Electron build and record its head, platform, OAuth audience mode, and outcomes. Google's External Testing mode normally expires authorizations after seven days. [OAuth audience configuration](https://support.google.com/cloud/answer/15549945)

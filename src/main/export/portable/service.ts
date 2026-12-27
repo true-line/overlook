@@ -1,6 +1,6 @@
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
-import { generateX25519Identity } from 'age-encryption';
+import { generateHybridIdentity, generateX25519Identity } from 'age-encryption';
 
 import type { PortableOpenCredential, PortablePasswordConfirmation, PortableProtection } from '../../../shared/ipc/portable-channels.js';
 import { assertStrongPassword } from '../../crypto/password-kdf.js';
@@ -66,7 +66,7 @@ export class PortablePackageService {
       const target = await waitForPicker(activeSignal, this.options.saveKeyFile);
       admit();
       if (target === null) return null;
-      const identity = await generateX25519Identity();
+      const identity = mode === 'generated-hybrid' ? await generateHybridIdentity() : await generateX25519Identity();
       admit();
       await saveIdentityFile(this.options.stages, target, identity, input.password, this.options.blocked, activeSignal);
       admit();

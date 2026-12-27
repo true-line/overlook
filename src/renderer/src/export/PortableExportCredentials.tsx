@@ -10,6 +10,7 @@ const messages = defineMessages({
   protection: { id: 'export.portable.protection', defaultMessage: 'Package protection' },
   passwordMode: { id: 'export.portable.passwordMode', defaultMessage: 'Password' },
   keyMode: { id: 'export.portable.keyMode', defaultMessage: 'Generated key' },
+  hybridKeyMode: { id: 'export.portable.hybridKeyMode', defaultMessage: 'Hybrid key' },
   packagePassword: { id: 'export.portable.password', defaultMessage: 'Package password' },
   keyPassword: { id: 'export.portable.keyPassword', defaultMessage: 'Key file password' },
   confirm: { id: 'export.portable.confirm', defaultMessage: 'Confirm password' },
@@ -18,6 +19,10 @@ const messages = defineMessages({
   share: {
     id: 'export.portable.share',
     defaultMessage: 'Save the key file separately. Anyone with the package, key file, and key file password can open it.',
+  },
+  hybridCompatibility: {
+    id: 'export.portable.hybridCompatibility',
+    defaultMessage: 'Recipients need a version of Overlook with hybrid recovery support or age v1.3.0 or later.',
   },
 });
 
@@ -43,6 +48,7 @@ export function PortableExportCredentials(props: PortableExportCredentialsProps)
         options={[
           { value: 'password', label: intl.formatMessage(messages.passwordMode) },
           { value: 'generated', label: intl.formatMessage(messages.keyMode) },
+          { value: 'generated-hybrid', label: intl.formatMessage(messages.hybridKeyMode) },
         ]}
       />
       <PasswordField label={passwordLabel} placeholder={passwordLabel} value={props.password} onChange={props.changePassword} />
@@ -57,7 +63,8 @@ export function PortableExportCredentials(props: PortableExportCredentialsProps)
           {intl.formatMessage(messages.mismatch)}
         </p>
       ) : null}
-      {props.protection === 'generated' ? <p className="prose-note">{intl.formatMessage(messages.share)}</p> : null}
+      {props.protection !== 'password' ? <p className="prose-note">{intl.formatMessage(messages.share)}</p> : null}
+      {props.protection === 'generated-hybrid' ? <p className="prose-note">{intl.formatMessage(messages.hybridCompatibility)}</p> : null}
     </div>
   );
 }

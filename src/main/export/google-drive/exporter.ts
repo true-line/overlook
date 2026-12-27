@@ -108,6 +108,7 @@ function hashIntent(input: DriveExportInput): string {
         format,
         metadata,
         edits,
+        // Bind the exact profile while preserving fingerprints on pre-existing pending exports.
         protection: portable?.protection,
         destination: disclosure.destination,
         operation: disclosure.operation,
