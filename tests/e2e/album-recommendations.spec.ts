@@ -95,7 +95,11 @@ test('selection review groups photos, supports opt-out and rejects stale scope a
   await page.getByRole('button', { name: 'Review album suggestions…' }).click();
   const review = page.getByRole('dialog', { name: 'Review album suggestions' });
   await expect(review.getByRole('button', { name: 'Add 2 to Print queue' })).toBeVisible();
-  await review.getByRole('checkbox', { name: 'Include ' + secondName + ' in Print queue' }).uncheck();
+  const includeSecond = review.getByRole('checkbox', { name: 'Include ' + secondName + ' in Print queue' });
+  await includeSecond.focus();
+  await page.keyboard.press('ControlOrMeta+k');
+  await expect(includeSecond).toBeFocused();
+  await includeSecond.uncheck();
   await review.getByRole('button', { name: 'Add 1 to Print queue' }).click();
   await expect(review.getByText('Added 1 photo to Print queue.')).toBeVisible();
   await expect.poll(() => albumCount(page, fixture.albumId)).toBe(1);
@@ -103,6 +107,8 @@ test('selection review groups photos, supports opt-out and rejects stale scope a
   await expect.poll(() => albumCount(page, fixture.albumId)).toBe(0);
   await review.getByRole('button', { name: 'Close review' }).click();
   await expect(page.getByTestId('selection-pill')).toContainText('2 selected');
+  await page.keyboard.press('ControlOrMeta+k');
+  await expect(page.getByRole('searchbox', { name: 'Search library' })).toBeFocused();
 
   const before = await page.evaluate(
     async ({ libraryId, photoId }) => {

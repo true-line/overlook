@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactElement } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactElement } from 'react';
 import { createPortal } from 'react-dom';
 import { useIntl } from 'react-intl';
 
@@ -10,6 +10,7 @@ import {
 } from '../../../shared/ipc/album-recommendation-channels.js';
 import { Button } from '../components/Button';
 import { Dialog } from '../components/Dialog';
+import { useAppDispatch, useAppState } from '../state/app-state-context.js';
 import { useAnnouncer } from '../components/LiveAnnouncer';
 import { recommendationMessages as messages, recommendationReason } from './messages.js';
 import './album-recommendations.css';
@@ -53,6 +54,9 @@ export function AlbumRecommendationReview({
   readonly onClose: () => void;
 }): ReactElement {
   const intl = useIntl();
+  const dispatch = useAppDispatch();
+  const { albumReviewOpen } = useAppState();
+  const wasOpenRef = useRef(false);
   const { announce } = useAnnouncer();
   const scopeRef = useRef<AlbumRecommendationScope | null>(null);
   const mountedRef = useRef(true);
@@ -67,6 +71,15 @@ export function AlbumRecommendationReview({
   const [failed, setFailed] = useState(false);
   const [shownMatches, setShownMatches] = useState(false);
   const [feedback, setFeedback] = useState<{ readonly text: string; readonly undoId: string | null } | null>(null);
+
+  useLayoutEffect(() => {
+    dispatch({ type: 'dialog/set', dialog: 'albumReview', open: true });
+    return () => dispatch({ type: 'dialog/set', dialog: 'albumReview', open: false });
+  }, [dispatch]);
+  useEffect(() => {
+    if (albumReviewOpen) wasOpenRef.current = true;
+    else if (wasOpenRef.current) onClose();
+  }, [albumReviewOpen, onClose]);
 
   useEffect(() => {
     mountedRef.current = true;

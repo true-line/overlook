@@ -1,6 +1,8 @@
+import { once } from 'node:events';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { expect, test, _electron as electron } from '@playwright/test';
 
 import type { OverlookApi } from '../../src/shared/ipc/api.js';
@@ -61,7 +63,27 @@ test('album recommendation IPC stays bounded in a 200K library', async () => {
     expect(result.focusedP95Ms).toBeLessThanOrEqual(ALBUM_RECOMMENDATION_BUDGETS.focusedP95Ms);
     expect(result.pageP95Ms).toBeLessThanOrEqual(ALBUM_RECOMMENDATION_BUDGETS.pageP95Ms);
   } finally {
-    await app.close();
+    // Synthetic-library maintenance is outside the timing samples. Give the
+    // app a normal close, then bound disposal of this test-owned profile.
+    const child = app.process();
+    if (child.exitCode === null && child.signalCode === null) {
+      const exited = once(child, 'exit');
+      const timeout = new AbortController();
+      try {
+        await Promise.race([
+          app.close(),
+          delay(10_000, undefined, { signal: timeout.signal }).then(() => {
+            test
+              .info()
+              .annotations.push({ type: 'warning', description: 'Forced shutdown of the 200K synthetic fixture after 10 seconds.' });
+            child.kill('SIGKILL');
+          }),
+        ]);
+        await exited;
+      } finally {
+        timeout.abort();
+      }
+    }
     rmSync(userData, { recursive: true, force: true });
   }
 });
