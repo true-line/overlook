@@ -1187,6 +1187,12 @@
   "export.portable.hint": {
     "defaultMessage": "Turn this off to write one portable encrypted package."
   },
+  "export.portable.hybridCompatibility": {
+    "defaultMessage": "Recipients need a version of Overlook with hybrid recovery support or age v1.3.0 or later."
+  },
+  "export.portable.hybridKeyMode": {
+    "defaultMessage": "Hybrid key"
+  },
   "export.portable.keyMode": {
     "defaultMessage": "Generated key"
   },

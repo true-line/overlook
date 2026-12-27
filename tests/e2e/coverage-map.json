@@ -39,6 +39,18 @@
       ]
     },
     {
+      "id": "1616-portable-hybrid-writer",
+      "wiki": "Acceptance-Test-Portable-Encrypted-Export",
+      "coverage": [
+        { "type": "playwright-e2e", "path": "tests/e2e/portable-export.spec.ts" },
+        { "type": "playwright-e2e", "path": "tests/e2e/drive-export.spec.ts" },
+        {
+          "type": "manual",
+          "reason": "Follow docs/acceptance/Acceptance-Test-Portable-Encrypted-Export.md for native pickers and the independent security release review."
+        }
+      ]
+    },
+    {
       "id": "392-semantic-search",
       "wiki": "Acceptance-Test-Semantic-Search",
       "coverage": [

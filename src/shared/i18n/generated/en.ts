@@ -402,6 +402,8 @@ export const en = {
   "export.portable.confirm": "Confirm password",
   "export.portable.failure": "The encrypted package could not be written. Check the destination and credential, then try again.",
   "export.portable.hint": "Turn this off to write one portable encrypted package.",
+  "export.portable.hybridCompatibility": "Recipients need a version of Overlook with hybrid recovery support or age v1.3.0 or later.",
+  "export.portable.hybridKeyMode": "Hybrid key",
   "export.portable.keyMode": "Generated key",
   "export.portable.keyPassword": "Key file password",
   "export.portable.mismatch": "The passwords do not match.",

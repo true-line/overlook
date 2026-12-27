@@ -14,6 +14,7 @@ if pid == 0:
 
 deadline = time.monotonic() + 30
 prompt = b""
+diagnostic = b""
 sent = False
 status = 1
 try:
@@ -29,7 +30,9 @@ try:
             break
         if not chunk:
             break
-        if not sent:
+        if sent:
+            diagnostic = (diagnostic + chunk)[-4096:]
+        else:
             prompt = (prompt + chunk.lower())[-4096:]
             if b"passphrase" in prompt and b":" in prompt.split(b"passphrase", 1)[1]:
                 os.write(terminal, secret)
@@ -44,5 +47,8 @@ finally:
             os.kill(pid, signal.SIGKILL)
         _, status = os.waitpid(pid, 0)
 
-if not sent or os.waitstatus_to_exitcode(status) != 0:
+exit_code = os.waitstatus_to_exitcode(status)
+if sent and exit_code == 1 and b"age: error: no identity matched any of the recipients" in diagnostic:
+    raise SystemExit("Reference age found no matching identity")
+if not sent or exit_code != 0:
     raise SystemExit("Reference age recovery did not complete successfully")

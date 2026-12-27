@@ -9,7 +9,7 @@ function channel<Request extends z.ZodType, Response extends z.ZodType>(
   return { name, request, response };
 }
 
-export const portableProtection = z.enum(['password', 'generated']);
+export const portableProtection = z.enum(['password', 'generated', 'generated-hybrid']);
 const password = z.string().max(1024);
 const id = z.string().regex(/^[a-f0-9]{64}$/u);
 export const portableCredentialProblem = z.enum([
