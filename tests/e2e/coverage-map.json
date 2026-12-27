@@ -2068,7 +2068,7 @@
     },
     {
       "id": "m10-album-reorder",
-      "$note": "Folder drag verifies handle containment, native drag start, target feedback, atomic placement, refusal, focus, and persistence (#1104).",
+      "$note": "Native Electron drag covers repeated sibling moves and persistence after restart (#1634), plus folder edge/interior placement, refusal, and focus (#1104).",
       "wiki": "User-Story-M10-Albums-organization-deletion",
       "coverage": [
         {

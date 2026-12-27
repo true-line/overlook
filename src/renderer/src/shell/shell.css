@@ -619,6 +619,28 @@
   box-shadow: inset 0 0 0 1px var(--accent-red);
 }
 
+.ovl-sidebar__albumrow[data-collection-drop-zone='before']::after,
+.ovl-sidebar__albumrow[data-collection-drop-zone='after']::after {
+  content: '';
+  position: absolute;
+  inset-inline: 0;
+  border-block-start: 2px solid var(--accent-cyan);
+  pointer-events: none;
+}
+
+.ovl-sidebar__albumrow[data-collection-drop-zone='before']::after {
+  inset-block-start: 0;
+}
+
+.ovl-sidebar__albumrow[data-collection-drop-zone='after']::after {
+  inset-block-end: 0;
+}
+
+/* A wrapping destination label must stay within its own drop target. */
+.ovl-sidebar__albumrow[data-collection-drop-zone] .ovl-siderow {
+  overflow: clip;
+}
+
 .ovl-sidebar__albumrow--drop-allowed .ovl-siderow,
 .ovl-sidebar__albumrow--drop-pending .ovl-siderow {
   background: var(--accent-cyan-dim);
