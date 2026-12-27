@@ -4,7 +4,7 @@ import { defineMessages, useIntl } from 'react-intl';
 import type { CommandId } from '../../../shared/commands/registry.js';
 import type { AlbumSummary } from '../../../shared/library/types.js';
 import { MAX_ALBUM_DEPTH, type CollectionKind } from '../../../shared/library/album-tree.js';
-import { albumDropPlacement } from '../../../shared/library/album-drop-placement.js';
+import { albumDropPlacement, type AlbumDropZone } from '../../../shared/library/album-drop-placement.js';
 import { useAnnouncer } from '../components/LiveAnnouncer';
 import { beginAlbumReorderDrag, endAlbumReorderDrag, hasAlbumReorderDrag, readAlbumReorderDrag } from './album-reorder-drag-session';
 
@@ -15,6 +15,12 @@ export type AlbumReorderCommand = Extract<CommandId, `album.reorder.${string}`>;
 export interface ReorderableAlbum extends AlbumSummary {
   readonly parentId?: string | null | undefined;
   readonly kind?: CollectionKind | undefined;
+}
+
+interface CollectionDropTarget {
+  readonly albumId: string;
+  readonly zone: AlbumDropZone;
+  readonly label: string | null;
 }
 
 const messages = defineMessages({
@@ -93,7 +99,7 @@ export function useAlbumReorder<T extends ReorderableAlbum>(
   readonly grabbedId: string | null;
   readonly draggingId: string | null;
   readonly invalid: boolean;
-  readonly dropTarget: { readonly albumId: string; readonly label: string } | null;
+  readonly dropTarget: CollectionDropTarget | null;
   readonly instructionId: string;
   /** Sibling index and sibling count of a row in the displayed order. */
   readonly placement: (albumId: string) => { readonly position: number; readonly total: number };
@@ -127,8 +133,10 @@ export function useAlbumReorder<T extends ReorderableAlbum>(
   const [grabbedId, setGrabbedId] = useState<string | null>(null);
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [invalid, setInvalid] = useState(false);
-  const [dropTarget, setDropTarget] = useState<{ albumId: string; label: string } | null>(null);
-  const dropRef = useRef<{ sourceId: string; targetId: string; parentId: string | null; position: number } | null>(null);
+  const [dropTarget, setDropTarget] = useState<CollectionDropTarget | null>(null);
+  const dropRef = useRef<{ sourceId: string; targetId: string; zone: AlbumDropZone; parentId: string | null; position: number } | null>(
+    null,
+  );
   const handles = useRef(new Map<string, HTMLButtonElement>());
   const [focusRequest, setFocusRequest] = useState<{ id: string; parentId: string | null } | null>(null);
   const originRef = useRef<readonly string[]>(incomingOrder);
@@ -349,35 +357,36 @@ export function useAlbumReorder<T extends ReorderableAlbum>(
         if (payload === null) return null;
         const bounds = event.currentTarget.getBoundingClientRect();
         const fraction = (event.clientY - bounds.top) / Math.max(1, bounds.height);
-        const zone = target.kind === 'folder' && fraction >= 0.25 && fraction <= 0.75 ? 'inside' : fraction < 0.5 ? 'before' : 'after';
+        const zone: AlbumDropZone =
+          target.kind === 'folder' && fraction >= 0.25 && fraction <= 0.75 ? 'inside' : fraction < 0.5 ? 'before' : 'after';
         const placement = albumDropPlacement(orderedAlbums, payload.albumId, target.id, zone);
         if (placement === null) return null;
         event.preventDefault();
         event.stopPropagation();
         event.dataTransfer.dropEffect = 'move';
         setInvalid(false);
-        return { sourceId: payload.albumId, targetId: target.id, ...placement };
+        return { sourceId: payload.albumId, targetId: target.id, zone, ...placement };
       };
       const preview = (event: DragEvent<HTMLLIElement>): void => {
         const drop = accept(event);
         if (drop === null) return;
         const previous = dropRef.current;
+        const samePlacement =
+          previous?.sourceId === drop.sourceId && previous.parentId === drop.parentId && previous.position === drop.position;
+        if (samePlacement && previous.targetId === drop.targetId && previous.zone === drop.zone) return;
         dropRef.current = drop;
         const album = byId.get(drop.sourceId);
+        // Moving rows on hover changes Chromium's hit target before release, often putting the dragged row under the pointer.
         if (parentOf(album) === drop.parentId) {
-          setDropTarget(null);
-          setPreviewOrder(move(byId, displayOrder, drop.sourceId, drop.position));
+          setDropTarget({ albumId: target.id, zone: drop.zone, label: null });
         } else {
-          setPreviewOrder(null);
           const label = intl.formatMessage(messages.destination, {
             name: album?.name ?? '',
             destination: drop.parentId === null ? intl.formatMessage(messages.topLevel) : (byId.get(drop.parentId)?.name ?? ''),
             position: drop.position + 1,
           });
-          setDropTarget({ albumId: target.id, label });
-          if (previous?.sourceId !== drop.sourceId || previous.parentId !== drop.parentId || previous.position !== drop.position) {
-            publish(label);
-          }
+          setDropTarget({ albumId: target.id, zone: drop.zone, label });
+          if (!samePlacement) publish(label);
         }
       };
       return {

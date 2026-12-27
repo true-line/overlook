@@ -10,6 +10,9 @@ sidebar, an APG-style keyboard grab model, Option+Up/Down, and the shared
 `album.reorder.*` menu commands. The album row remains the photo-drop target;
 reorder drags use `application/x-overlook-album-reorder`, so the gestures do not
 conflict. Collapsed mode hides the handle but retains menu commands.
+During a pointer drag, collection rows stay in place and the sidebar marks the
+insertion edge or folder interior. Rows move when the drop is accepted. Keyboard
+grab continues to preview the order as the user moves the grabbed item.
 
 Persistence replaces the complete ordinary-album order atomically and stores
 contiguous `0…n-1` positions. A committed move is one undoable command and owes
@@ -21,7 +24,7 @@ Cross-folder pointer drops (#1104) use the existing `album:move` activity and
 inherited-visibility contract. The middle half of a folder row targets its
 children; the upper/lower edges target sibling placement before/after the row.
 Parent and position commit in one transaction. Destination feedback names the
-folder and position. On success the destination expands and focus returns to
+folder and position and stays within its row's hit area. On success the destination expands and focus returns to
 the moved handle. A depth/cycle/placement refusal leaves the tree unchanged,
 announces the localized, typed main-process refusal reason, and retains source focus. Sole-child handles
 remain available for cross-folder dragging. The grip and its tooltip anchor
@@ -38,7 +41,7 @@ the sibling group.
 | `Esc` while grabbed                             | Original order returns; cancellation announced                                                            |
 | First/last bound                                | Move command remains visible but disabled with an explicit reason                                         |
 | Option+Up/Down on album row                     | Uses the same shared reorder command path                                                                 |
-| Pointer drag from handle                        | Reorders ordinary albums; drag from row still performs photo membership drop                              |
+| Repeated pointer drag from the same handle      | Reorders through adjacent positions in both directions, including first and last; photo drops still work  |
 | Drop on same position or invalid sidebar region | No history record; order reverts                                                                          |
 | Cross-folder drop on a collapsed folder         | Folder expands, parent/position persist atomically, destination is announced, moved handle receives focus |
 | Drop before another folder's child              | Moves into that parent at the displayed sibling position                                                  |
@@ -51,8 +54,7 @@ the sibling group.
 ## Automated evidence
 
 - `tests/e2e/album-reorder.spec.ts`: keyboard commit, live announcement,
-  collapsed-menu command, undo, cross-folder placement/refusal/focus, and reload persistence through the serialized
-  polite live region.
+  collapsed-menu command, undo, repeated pointer reorder, cross-folder placement/refusal/focus, and persistence across reload and restart.
 - `src/renderer/src/shell/Sidebar.stories.tsx`: handle semantics, keyboard grab,
   collapsed rail, RTL, protected-row separation, photo-drop coexistence, live destination feedback, and release-zone placement after a different hover zone.
 - `tests/db/album-order.test.ts`: exact-set validation, atomic replacement, and

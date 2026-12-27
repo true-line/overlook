@@ -486,12 +486,17 @@ export const AlbumPointerReorder: Story = {
     await expect(studioRow).not.toBeNull();
     if (studioRow === null) return;
     const transfer = dataTransfer();
+    const bounds = studioRow.getBoundingClientRect();
+    const after = bounds.top + bounds.height * 0.8;
     await fireEvent.dragStart(handle, { dataTransfer: transfer });
-    await fireEvent.dragOver(studioRow, { dataTransfer: transfer, clientY: 10_000 });
-    await waitFor(() => expect(canvas.getByRole('button', { name: 'Reorder Iceland, position 2 of 2' })).toBeVisible());
-    await fireEvent.drop(studioRow, { dataTransfer: transfer, clientY: 10_000 });
+    await fireEvent.dragOver(studioRow, { dataTransfer: transfer, clientY: after });
+    await waitFor(() => expect(studioRow).toHaveAttribute('data-collection-drop-zone', 'after'));
+    await expect(handle).toBeVisible();
+    await fireEvent.drop(studioRow, { dataTransfer: transfer, clientY: after });
     await fireEvent.dragEnd(handle, { dataTransfer: transfer });
     await waitFor(() => expect(reorderAlbum).toHaveBeenCalledWith({ albumId: 'a1', position: 1, commandId: 'album.reorder.bottom' }));
+    await expect(canvas.getByRole('button', { name: 'Reorder Iceland, position 2 of 2' })).toBeVisible();
+    await expect(studioRow).not.toHaveAttribute('data-collection-drop-zone');
   },
 };
 
