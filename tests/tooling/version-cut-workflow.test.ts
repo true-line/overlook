@@ -17,7 +17,7 @@ describe('version-cut workflow', () => {
   test('uses chores-dumb for writes and GITHUB_TOKEN only for read-only evidence', () => {
     assert.match(workflow, /uses: actions\/create-github-app-token@[0-9a-f]{40}/u);
     assert.equal(workflow.match(/GH_TOKEN: \$\{\{ steps\.chores\.outputs\.token \}\}/gu)?.length, 4);
-    assert.equal(workflow.match(/GH_TOKEN: \$\{\{ github\.token \}\}/gu)?.length, 2);
+    assert.equal(workflow.match(/GH_TOKEN: \$\{\{ github\.token \}\}/gu)?.length, 4);
     assert.equal(workflow.match(/\n {4}environment: version-cut\n/gu)?.length, 2);
     assert.doesNotMatch(prepareJob, /environment:/u);
     assert.match(publishJob, /^ {4}environment: version-cut$/mu);
@@ -68,7 +68,11 @@ describe('version-cut workflow', () => {
     assert.match(prepareJob, /npm run changeset:version/u);
     assert.match(prepareJob, /node scripts\/validate-version-cut\.mjs/u);
     assert.match(prepareJob, /git diff --cached --binary --full-index --no-renames HEAD > "\$RUNNER_TEMP\/version\.patch"/u);
-    assert.doesNotMatch(prepareJob, /GH_TOKEN|CHORES_DUMB|steps\.chores\.outputs\.token/u);
+    assert.doesNotMatch(prepareJob, /CHORES_DUMB|steps\.chores\.outputs\.token/u);
+    const credentialledPrepare =
+      prepareJob.split('- name: Derive merged Dependabot release input')[1]?.split('- name: Install dependencies')[0] ?? '';
+    assert.match(credentialledPrepare, /GH_TOKEN: \$\{\{ github\.token \}\}/u);
+    assert.match(credentialledPrepare, /run: node scripts\/dependabot-release-inputs\.mjs main/u);
 
     const applyStep =
       publishJob.split('- name: Apply and validate the version patch')[1]?.split('- name: Require chores-dumb credentials')[0] ?? '';
@@ -82,7 +86,11 @@ describe('version-cut workflow', () => {
         applyStep.indexOf('cp scripts/publish-signed-version-commit.mjs') < applyStep.indexOf('git apply --index'),
       'both first-party scripts must be preserved from the trusted base before applying the patch',
     );
-    assert.match(applyStep, /node "\$trusted_validator"/u);
+    assert.match(applyStep, /node "\$trusted_validator" "\$RUNNER_TEMP\/dependabot-release-input\.json"/u);
+    assert.match(
+      publishJob,
+      /- name: Verify merged Dependabot release input[\s\S]*?run: node scripts\/dependabot-release-inputs\.mjs main/u,
+    );
     assert.match(applyStep, /git -c core\.hooksPath=\/dev\/null -c commit\.gpgsign=false commit -m 'Version packages'/u);
     assert.doesNotMatch(applyStep, /GH_TOKEN|RELEASE_TOKEN|steps\.chores\.outputs\.token/u);
     assert.match(publishJob, /-f head="\$GITHUB_REPOSITORY_OWNER:\$BRANCH"/u);
