@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { describe, test } from 'node:test';
 import { pathToFileURL } from 'node:url';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 const root = process.cwd();
 
@@ -87,6 +88,41 @@ describe('third-party notices license-text guard', () => {
       const text = readFileSync(join(sdkDir, name), 'utf8').replaceAll('\r\n', '\n').trim();
       assert.ok(sdk.licenseText.includes(text), `Anthropic SDK notices omit ${name}`);
     }
+  });
+
+  test('attributes dependency code inlined by the production renderer', async () => {
+    const { resolveShippedClosure } = await dependencyClosureModule();
+    const closure = resolveShippedClosure();
+    const notices = readFileSync(join(root, 'THIRD-PARTY-NOTICES.md'), 'utf8');
+    for (const name of [
+      '@formatjs/fast-memoize',
+      '@formatjs/icu-messageformat-parser',
+      '@formatjs/icu-skeleton-parser',
+      '@formatjs/intl',
+      'intl-messageformat',
+      'lucide-react',
+      'react',
+      'react-dom',
+      'react-intl',
+      'scheduler',
+    ]) {
+      const bundled = closure.find((record) => record.name === name);
+      assert.ok(bundled?.licenseText, `Missing license text for ${name}`);
+      assert.ok(notices.includes(`## ${name} ${bundled.version}\n`), `Missing bundled notice for ${name}`);
+    }
+
+    const fromVite = createRequire(createRequire(import.meta.url).resolve('vite'));
+    const origin = join(dirname(fromVite.resolve('rolldown')), '..');
+    const { version } = JSON.parse(readFileSync(join(origin, 'package.json'), 'utf8')) as { version: string };
+    const helper = closure.find((record) => record.name === 'rolldown' && record.version === version);
+    assert.ok(helper?.licenseText?.includes('--- THIRD-PARTY-LICENSE ---'), 'Missing Rolldown runtime license supplement');
+  });
+
+  test('ships the IBM Plex font attribution with the generated notices', () => {
+    const config = readFileSync(join(root, 'electron-builder.yml'), 'utf8');
+    assert.match(config, /from: src\/renderer\/src\/assets\/fonts\/OFL\.txt\n\s+to: IBM-Plex-OFL\.txt/u);
+    const notices = readFileSync(join(root, 'THIRD-PARTY-NOTICES.md'), 'utf8');
+    assert.match(notices, /IBM-Plex-OFL\.txt/u);
   });
 
   test('the real shipped closure passes, so the exemption list matches reality', async () => {

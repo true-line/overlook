@@ -107,10 +107,13 @@ as lowering a coverage floor.
 ## Licenses
 
 `lint:licenses` (part of the `lint` chain) audits the **shipped** dependency
-closure — production deps of `dependencies` / `optionalDependencies` plus the
-bundled `electron` runtime, per `scripts/dependency-closure.mjs`, **not**
-`devDependencies` — against the SPDX allowlist in `.license-policy.json`. The
-same step verifies `THIRD-PARTY-NOTICES.md` is not stale.
+closure against the SPDX allowlist in `.license-policy.json`. The closure uses
+the lockfile's production dependencies, explicitly listed npm packages with
+code in the production bundles, and the Electron runtime. When bundle inputs
+change, use the production build's rendered module list to update the entries
+in `scripts/dependency-closure.mjs`. The same lint step checks the generated
+`THIRD-PARTY-NOTICES.md`. The package also carries `IBM-Plex-OFL.txt` for the
+bundled fonts alongside the npm notices.
 
 A new or upgraded dependency with a non-allowlisted or undeclared license fails
 CI until it is allowlisted or given a reviewed `exceptions` entry with a reason;
