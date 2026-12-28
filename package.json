@@ -98,7 +98,7 @@
   },
   "devDependencies": {
     "@changesets/cli": "3.2.0",
-    "@electron/osx-sign": "2.7.2",
+    "@electron/osx-sign": "2.7.3",
     "@eslint-react/eslint-plugin": "5.30.9",
     "@eslint/js": "10.0.1",
     "@formatjs/cli": "6.23.8",
