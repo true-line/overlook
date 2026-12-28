@@ -17,12 +17,12 @@ components; their full license texts ship inside the Electron distribution at
 
 | Package | Version | License |
 | ------- | ------- | ------- |
-| `@anthropic-ai/sdk` | 1.21.0 | Apache-2.0 |
+| `@anthropic-ai/sdk` | 1.25.0 | Apache-2.0 |
 | `@babel/runtime` | 7.29.7 | MIT |
 | `@contentauth/c2pa-types` | 0.8.0 | UNKNOWN |
 | `@contentauth/c2pa-utilities` | 0.5.3 | MIT |
-| `@contentauth/c2pa-wasm` | 0.15.3 | MIT |
-| `@contentauth/c2pa-web` | 0.17.3 | MIT |
+| `@contentauth/c2pa-wasm` | 0.15.5 | MIT |
+| `@contentauth/c2pa-web` | 0.17.5 | MIT |
 | `@emnapi/runtime` | 1.11.3 | MIT |
 | `@img/colour` | 1.1.0 | MIT |
 | `@img/sharp-darwin-arm64` | 0.35.6 | Apache-2.0 |
@@ -105,7 +105,7 @@ components; their full license texts ship inside the Electron distribution at
 | `object-keys` | 1.1.1 | MIT |
 | `onnxruntime-common` | 1.31.1 | MIT |
 | `onnxruntime-node` | 1.31.1 | MIT |
-| `openai` | 7.76.0 | Apache-2.0 |
+| `openai` | 7.82.1 | Apache-2.0 |
 | `saxes` | 6.0.0 | ISC |
 | `semver` | 7.8.6 | ISC |
 | `serialize-error` | 8.1.0 | MIT |
@@ -128,7 +128,7 @@ components; their full license texts ship inside the Electron distribution at
 
 ---
 
-## @anthropic-ai/sdk 1.21.0
+## @anthropic-ai/sdk 1.25.0
 
 License: Apache-2.0
 
@@ -445,7 +445,7 @@ SOFTWARE.
 
 ---
 
-## @contentauth/c2pa-wasm 0.15.3
+## @contentauth/c2pa-wasm 0.15.5
 
 License: MIT
 
@@ -475,7 +475,7 @@ SOFTWARE.
 
 ---
 
-## @contentauth/c2pa-web 0.17.3
+## @contentauth/c2pa-web 0.17.5
 
 License: MIT
 
@@ -2445,7 +2445,7 @@ _Optional/platform-specific package; its full license text ships alongside the b
 
 ---
 
-## openai 7.76.0
+## openai 7.82.1
 
 License: Apache-2.0
 
