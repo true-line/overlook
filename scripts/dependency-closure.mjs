@@ -16,10 +16,9 @@
 //
 // "Shipped" = every lockfile entry that is not dev-only (`dev !== true`), i.e.
 // the production closure of `dependencies`/`optionalDependencies` including all
-// their transitive prod deps and platform variants. electron is a devDependency
-// by electron-builder convention but its runtime IS shipped, so it is added
-// explicitly as a leaf (its own npm dependencies are install-time tooling that
-// never ships, and are dev-only in the lockfile anyway).
+// their transitive prod deps and platform variants. Also include the Electron
+// runtime and modules inlined into the application bundles, whose development
+// dependency classification would otherwise omit them.
 
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
@@ -28,10 +27,24 @@ import { fileURLToPath } from 'node:url';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const LOCK_PATH = path.join(ROOT, 'package-lock.json');
 
-// devDependencies whose runtime nonetheless ships inside the packaged app.
-export const BUNDLED_RUNTIME_ROOTS = ['electron'];
+// The production bundle's rendered module inventory identifies the inlined
+// packages, including transitives. Treat each as a leaf so attribution covers
+// shipped code without pulling in the Electron installer or build tools.
+export const BUNDLED_RUNTIME_ROOTS = [
+  '@formatjs/fast-memoize',
+  '@formatjs/icu-messageformat-parser',
+  '@formatjs/icu-skeleton-parser',
+  '@formatjs/intl',
+  'electron',
+  'intl-messageformat',
+  'lucide-react',
+  'react',
+  'react-dom',
+  'react-intl',
+  'scheduler',
+];
 
-const LICENSE_FILE_PATTERN = /^(?:licen[cs]e|copying|notice|unlicense)(?:[.-].*)?$/iu;
+const LICENSE_FILE_PATTERN = /^(?:(?:third-party-)?licen[cs]e|copying|notice|unlicense)(?:[.-].*)?$/iu;
 
 // Normalize the `license` field recorded in a lockfile entry (a string, or
 // absent) into a single SPDX-ish token. `UNKNOWN` when nothing is declared.
@@ -123,13 +136,15 @@ export function resolveShippedClosure() {
     byKey.set(key, recordFor(key, entry));
   }
 
-  // Add the bundled runtime roots as leaves, regardless of their dev flag.
-  for (const name of BUNDLED_RUNTIME_ROOTS) {
-    const key = `node_modules/${name}`;
+  const bundledPaths = BUNDLED_RUNTIME_ROOTS.map((name) => `node_modules/${name}`);
+  // The renderer includes Rolldown's generated runtime helper. Prefer the copy
+  // resolved by Vite over a different version hoisted for the main build.
+  const viteRolldown = 'node_modules/vite/node_modules/rolldown';
+  bundledPaths.push(packages[viteRolldown] ? viteRolldown : 'node_modules/rolldown');
+  for (const key of bundledPaths) {
     const entry = packages[key];
-    if (entry) {
-      byKey.set(key, recordFor(key, entry));
-    }
+    if (!entry) throw new Error(`Bundled runtime package is missing from the lockfile: ${key}`);
+    byKey.set(key, recordFor(key, entry));
   }
 
   const deduped = new Map();

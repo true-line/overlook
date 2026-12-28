@@ -26,11 +26,9 @@ const NODE_MODULES_PATH = path.join(ROOT, 'node_modules');
 // packages that genuinely ship none. Attribution is silently replaced by a placeholder,
 // and --check agrees with it because it re-renders from the same input.
 //
-// A proportional floor cannot catch this: a production-only install drops `electron`
-// alone — a devDependency whose runtime IS shipped (BUNDLED_RUNTIME_ROOTS) — and one
-// missing record out of ~72 clears any sane threshold while dropping the license of
-// something actually distributed. So the expectation is exact: every shipped package
-// must resolve a text unless it is known to publish none.
+// A production-only install drops Electron and other devDependencies whose code
+// ships in the bundles. Every shipped package must resolve a text unless it is
+// known to publish none.
 //
 // Verified by inspection against the published tarballs. Adding to this list is a
 // deliberate act — it asserts a package ships no license file, not that resolution
@@ -65,8 +63,8 @@ export function assertLicenseTextsResolvable(closure) {
   if (unexpected.length > 0) {
     throw new Error(
       `No license text resolved for shipped package(s): ${unexpected.join(', ')}. This ` +
-        'usually means node_modules is pruned or stale — a production-only install omits ' +
-        'electron, whose runtime is shipped. Run a full npm install. If a package genuinely ' +
+        'usually means node_modules is pruned or stale. Run a full npm install to include ' +
+        'the dependencies that supply the bundled runtimes. If a package genuinely ' +
         'publishes no license file, add it to PACKAGES_WITHOUT_LICENSE_TEXT after verifying ' +
         'that against its published tarball.',
     );
@@ -83,6 +81,9 @@ dependencies.
 The bundled official C2PA signer/TSA trust snapshots are attributed to C2PA
 under CC-BY-4.0 in \`C2PA-TRUST-NOTICE.txt\`, shipped alongside this file with
 the source URLs, snapshot digests and full license.
+
+IBM Plex Sans and Mono are distributed under the SIL Open Font License 1.1.
+Their copyright notice and license ship alongside this file in \`IBM-Plex-OFL.txt\`.
 
 The bundled Electron runtime additionally embeds Chromium, Node.js, and other
 components; their full license texts ship inside the Electron distribution at
