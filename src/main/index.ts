@@ -199,6 +199,8 @@ function getLibraryService(): LibraryService {
     );
     registryRuntime.followDocumentSummary(() => new PhotosRepository(db).stats().photos, applicationEvents.onLibraryChanged);
     startupMaintenance.schedule();
+    // A finished import has no journal to replay if its backup stopped.
+    if (getSettingsStore().get().autoBackupOnImport && libraryService.pendingCount() > 0) scheduleAutoBackup();
     if (getSettingsStore().get().semanticSearchEnabled) getEmbeddingService();
   }
   return libraryService;
@@ -212,8 +214,7 @@ function requireParts(what: string): LibraryParts {
   return libraryParts;
 }
 
-let importRuntime: ImportRuntime | undefined;
-let maintenance: MaintenanceServices | undefined;
+let importRuntime: ImportRuntime | undefined, maintenance: MaintenanceServices | undefined;
 function getImportService(): ImportService {
   if (importRuntime === undefined) {
     const parts = requireParts('import service');

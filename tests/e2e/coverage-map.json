@@ -1385,6 +1385,16 @@
       ]
     },
     {
+      "id": "1652-auto-backup-recovery-on-reopen",
+      "wiki": "User-Story-M08-Backup-offload-engine-provider-abstraction-mock-first",
+      "coverage": [
+        {
+          "type": "playwright-e2e",
+          "path": "tests/e2e/backup-restart.spec.ts"
+        }
+      ]
+    },
+    {
       "id": "m08-manual-offload-and-verified-restore",
       "wiki": "User-Story-M08-Backup-offload-engine-provider-abstraction-mock-first",
       "coverage": [

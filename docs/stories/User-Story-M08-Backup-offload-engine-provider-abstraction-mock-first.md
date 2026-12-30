@@ -4,6 +4,8 @@
 
 Lane B tail — the biggest domain epic. Verified encrypted backup with per-photo sync states (local/syncing/synced/offloaded/error), the **pendingCount dirtiness ledger** (any library edit increments; a completed backup clears; toolbar backup button disabled at zero — "All photos backed up"), offload (evict local original only after verified upload; on-demand rehydrate), bandwidth throttle, Wi-Fi-only gate, auto-backup-on-import.
 
+When a library opens with eligible photos still pending from an earlier session, Overlook schedules a backup if automatic backup is enabled. The existing provider and network gates apply. The pending ledger survives a stopped run even after the import journal has been cleared.
+
 ## Issues
 
 | #                                                 | Title                                                                     | Blocked by          |
