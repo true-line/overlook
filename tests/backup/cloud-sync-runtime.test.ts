@@ -10,7 +10,7 @@ import { CloudObjectStore } from '../../src/main/backup/cloud-object-store.js';
 import { MockProvider } from '../../src/main/backup/mock-provider.js';
 import { createTrackedBackupRunner } from '../../src/main/backup/backup-run-lifecycle.js';
 import { checkCloudBackup, type CloudBackupHooks } from '../../src/main/backup/cloud-backup-hooks.js';
-import { RestoreError } from '../../src/main/backup/restore-types.js';
+import { toRestoreError, RestoreError } from '../../src/main/backup/restore-types.js';
 import { channels, events } from '../../src/shared/ipc/channels.js';
 import type { BackupRunResult } from '../../src/main/backup/backup-engine.js';
 import { ID } from './cloud-catalog-fixture.js';
@@ -203,6 +203,19 @@ test('cloud backup reports legacy authorization failure and leaves cancellation 
   };
   await assert.rejects(checkCloudBackup(aborting, true, report, caller.signal), { name: 'AbortError' });
   assert.deepEqual(audit, ['BACKUP-CLOUD-CHECK-FAILED reason=auth']);
+});
+
+test('cloud backup does not treat local disk exhaustion as provider quota', async () => {
+  const localError = Object.assign(new Error('disk exhausted'), { code: 'ENOSPC' });
+  const hooks: CloudBackupHooks = {
+    active: () => true,
+    beforeRun: () => Promise.reject(toRestoreError(localError)),
+    publish: () => Promise.resolve(),
+  };
+  assert.deepEqual(await checkCloudBackup(hooks, true, () => undefined), {
+    skipped: 'cloud-check-failed',
+    cloudCheckFailure: 'unavailable',
+  });
 });
 
 test('joined backup callers share one failure notice, and retry can report a new failure', async () => {

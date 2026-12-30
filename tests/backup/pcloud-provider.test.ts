@@ -132,6 +132,49 @@ test('a stalled pCloud account check expires and cannot hold a later check', asy
   finishFirst?.();
 });
 
+test('the pCloud account deadline also bounds reading the response body', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const requests: AbortSignal[] = [];
+  let startedReading = (): void => undefined;
+  const reading = new Promise<void>((resolve) => {
+    startedReading = resolve;
+  });
+  let closeBody = (): void => undefined;
+  const body = new ReadableStream<Uint8Array>(
+    {
+      start(controller) {
+        closeBody = () => controller.close();
+      },
+      pull() {
+        startedReading();
+      },
+    },
+    { highWaterMark: 0 },
+  );
+  const provider = new PCloudProvider({
+    auth: () => RECORD,
+    libraryId: 'lib1',
+    fetchImpl: (_url, init) => {
+      assert.ok(init?.signal);
+      requests.push(init.signal);
+      return Promise.resolve(requests.length === 1 ? new Response(body) : Response.json(ok({ userid: 42, email: 'ready@pcloud.test' })));
+    },
+  });
+
+  const pending = assert.rejects(provider.accountIdentity(), { name: 'ProviderError', kind: 'transient' });
+  try {
+    await reading;
+    t.mock.timers.tick(29_999);
+    assert.equal(requests[0]?.aborted, false);
+    t.mock.timers.tick(1);
+    assert.equal(requests[0]?.aborted, true);
+    await pending;
+    assert.deepEqual(await provider.accountIdentity(), { accountId: '42', accountLabel: 'ready@pcloud.test' });
+  } finally {
+    closeBody();
+  }
+});
+
 test('caller cancellation aborts a pCloud account check before its deadline', async () => {
   const caller = new AbortController();
   const requests: AbortSignal[] = [];

@@ -1,4 +1,4 @@
-import { writeFile } from 'node:fs/promises';
+import { access, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
@@ -8,7 +8,7 @@ import { AUTO_BACKUP_EDIT_DEBOUNCE_MS } from '../../src/main/backup/auto-backup.
 import { expect, test } from './support/app.js';
 import { mkE2eTmpDir } from './support/tmp-dir.js';
 
-test('a stopped backup resumes after reopening a completed import', async ({ launchOverlook }) => {
+test('a stopped backup resumes for an existing library on its first registry launch', async ({ launchOverlook }) => {
   test.setTimeout(120_000);
   const batchSize = 256;
   const card = mkE2eTmpDir('overlook-e2e-backup-import-');
@@ -50,6 +50,10 @@ test('a stopped backup resumes after reopening a completed import', async ({ lau
   await manualOnly.page.evaluate('window.overlook.settings.set({ patch: { autoBackupOnImport: true } })');
   await manualOnly.close();
 
+  // Recreate the layout of a pre-registry installation: the database and its
+  // backup ledger already exist, but migration must register the library in place.
+  await access(join(first.userData, 'library', 'library.db'));
+  await rename(join(first.userData, 'libraries.json'), join(first.userData, 'libraries.saved.json'));
   const reopened = await launchOverlook({ userData: first.userData });
   await expect(reopened.page.getByTestId('sync-state')).toContainText('All backed up', { timeout: 20_000 });
   await expect(reopened.page.getByRole('button', { name: 'Back up', exact: true })).toBeHidden();

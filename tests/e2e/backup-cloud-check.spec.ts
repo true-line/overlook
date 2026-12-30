@@ -3,11 +3,10 @@ import { join } from 'node:path';
 
 import sharp from 'sharp';
 
-import { expect, test } from './support/app.js';
+import { expect, test, type LaunchedApp, type LaunchSpec } from './support/app.js';
 import { mkE2eTmpDir } from './support/tmp-dir.js';
 
-test('manual backup reports a failed pCloud check before upload and lets the user retry', async ({ launchOverlook }) => {
-  test.setTimeout(60_000);
+async function reopenWithPcloudFixture(launchOverlook: (spec: LaunchSpec) => Promise<LaunchedApp>, automatic: boolean) {
   const userData = mkE2eTmpDir('overlook-e2e-cloud-check-');
   const card = mkE2eTmpDir('overlook-e2e-cloud-check-import-');
   await sharp({ create: { width: 8, height: 8, channels: 3, background: 'black' } })
@@ -22,6 +21,7 @@ test('manual backup reports a failed pCloud check before upload and lets the use
   await importButton.click();
   await setup.page.getByRole('button', { name: 'Import 1 photo', exact: true }).click();
   await setup.page.getByRole('button', { name: 'Show in library' }).click();
+  if (automatic) await setup.page.evaluate('window.overlook.settings.set({ patch: { autoBackupOnImport: true } })');
   await setup.close();
 
   const custody = join(userData, 'provider-auth', 'pcloud');
@@ -54,7 +54,7 @@ globalThis.fetch = (input, init) => {
     if (check.mode === 'quota' || !init.body.get('path').endsWith('/recovery/bootstrap.ovrb')) return respond(2009);
     check.legacyReads += 1;
     if (check.legacyReads === 1) return respond(0, { hosts: ['dl.pcloud.test'], path: '/bootstrap' });
-    return respond(2000, { error: 'synthetic private response' });
+    return respond(check.mode === 'legacy-quota' ? 2008 : 2000, { error: 'synthetic private response' });
   }
   if (url.pathname === '/checksumfile') return check.mode === 'quota' ? respond(2009) : respond(0, { metadata: { size: 25 } });
   if (url.pathname === '/createfolderifnotexists') return respond(0);
@@ -66,7 +66,10 @@ globalThis.fetch = (input, init) => {
   check.calls += 1;
   if (check.calls === 1) {
     return new Promise((resolve, reject) => {
-      const abort = () => reject(init.signal.reason);
+      const abort = () => {
+        check.aborted = true;
+        reject(init.signal.reason);
+      };
       init.signal.addEventListener('abort', abort, { once: true });
       check.reject = () => {
         init.signal.removeEventListener('abort', abort);
@@ -85,6 +88,12 @@ await import('./out/main/index.js');`,
       if (cloudCheckFailure !== undefined) window.cloudCheckFailures += 1;
     });
   })()`);
+  return { app, page };
+}
+
+test('manual backup reports a failed pCloud check before upload and lets the user retry', async ({ launchOverlook }) => {
+  test.setTimeout(60_000);
+  const { app, page } = await reopenWithPcloudFixture(launchOverlook, false);
   const backup = page.getByRole('button', { name: 'Back up', exact: true });
   const requests = (): Promise<number> => app.evaluate('globalThis.pcloudCheck.calls');
   expect(await requests()).toBe(0);
@@ -101,11 +110,40 @@ await import('./out/main/index.js');`,
   await expect(notification).toContainText('Check the backup provider connection in Settings');
   expect(await app.evaluate('globalThis.pcloudCheck.legacyReads')).toBe(2);
   await expect(notification).not.toContainText('synthetic private response');
-  await app.evaluate(`globalThis.pcloudCheck.mode = 'quota'`);
+  await app.evaluate(`Object.assign(globalThis.pcloudCheck, { mode: 'legacy-quota', legacyReads: 0 })`);
   await notification.getByRole('button', { name: 'Retry', exact: true }).click();
   await expect(notification).toContainText('Cloud backup storage is full');
-  expect(await app.evaluate('globalThis.pcloudCheck.quotaRefusals')).toBe(1);
+  expect(await app.evaluate('globalThis.pcloudCheck.legacyReads')).toBe(2);
+
+  await app.evaluate(`globalThis.pcloudCheck.mode = 'quota'`);
+  await notification.getByRole('button', { name: 'Retry', exact: true }).click();
+  await expect.poll(() => app.evaluate('globalThis.pcloudCheck.quotaRefusals')).toBe(1);
+  await expect(notification).toContainText('Cloud backup storage is full');
   await expect(backup).toBeVisible();
+  expect(await page.evaluate<{ pending: number; lastBackupAt: string | null }>('window.overlook.library.stats()')).toMatchObject({
+    pending: 1,
+    lastBackupAt: null,
+  });
+});
+
+test('reopening starts a queued backup and offers Retry when the pCloud check reaches its deadline', async ({ launchOverlook }) => {
+  test.setTimeout(90_000);
+  const { app, page } = await reopenWithPcloudFixture(launchOverlook, true);
+  const requests = (): Promise<number> => app.evaluate('globalThis.pcloudCheck.calls');
+  await expect.poll(requests, { timeout: 15_000 }).toBe(1);
+  await expect(page.getByTestId('backup-card').getByRole('progressbar')).toHaveCount(0);
+  const backup = page.getByRole('button', { name: 'Back up', exact: true });
+  await backup.click();
+
+  await expect.poll(() => app.evaluate('globalThis.pcloudCheck.aborted === true'), { timeout: 35_000 }).toBe(true);
+  const notification = page.getByRole('group', { name: 'Notification' });
+  await expect(notification).toContainText('Could not check cloud backup');
+  expect(await requests()).toBe(1);
+  expect(await page.evaluate('window.cloudCheckFailures')).toBe(1);
+
+  await notification.getByRole('button', { name: 'Retry', exact: true }).click();
+  await expect(notification).toContainText('Check the backup provider connection in Settings');
+  expect(await requests()).toBeGreaterThan(1);
   expect(await page.evaluate<{ pending: number; lastBackupAt: string | null }>('window.overlook.library.stats()')).toMatchObject({
     pending: 1,
     lastBackupAt: null,

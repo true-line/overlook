@@ -120,7 +120,7 @@ function getLibraryService(): LibraryService {
   heldKeyAdmission.content(libraryDataDir());
   getRelocationRuntime().requireContentAccess();
   if (libraryService === undefined) {
-    const { path: dataDir, lastOpenedAt } = registryRuntime.healActiveId();
+    const { path: dataDir } = registryRuntime.healActiveId();
     activateSettingsLibrary();
     const opened = takeLibraryKeyStore(dataDir, instanceId, pickSafeStorage(), masterSlot.key, libraryLock.release, acquireLibraryLock);
     libraryLock.release = opened.release;
@@ -130,6 +130,7 @@ function getLibraryService(): LibraryService {
     // db-key slot can arrive later via migration if ever needed.
     const dbKey = keyStore.resolver()(1);
     if (dbKey === undefined) throw new Error('library key #1 is missing; cannot key the database');
+    const existingDatabase = registryRuntime.hasDatabase(dataDir);
     const db = openLibraryDatabase({ path: path.join(dataDir, 'library.db'), dbKey });
     registryRuntime.markOpened();
     refreshCustodyHints(db, registryRuntime);
@@ -201,7 +202,7 @@ function getLibraryService(): LibraryService {
     startupMaintenance.schedule(() => {
       // Startup maintenance has bound the provider to this library. A
       // finished import has no journal to replay if its backup stopped.
-      if (lastOpenedAt === null || !getSettingsStore().get().autoBackupOnImport || getProviderRuntime().activeId() === null) return;
+      if (!existingDatabase || !getSettingsStore().get().autoBackupOnImport || getProviderRuntime().activeId() === null) return;
       if ((libraryService?.pendingCount() ?? 0) > 0) scheduleAutoBackup();
     });
     if (getSettingsStore().get().semanticSearchEnabled) getEmbeddingService();

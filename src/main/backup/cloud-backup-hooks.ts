@@ -35,7 +35,8 @@ export async function checkCloudBackup(
     signal?.throwIfAborted();
     if (error instanceof RestoreError && error.reason === 'cancelled') throw error;
     if (isCloudBackupConflict(error)) return { skipped: 'cloud-conflict' };
-    const kind = error instanceof ProviderError ? error.kind : error instanceof RestoreError ? error.reason : undefined;
+    const cause = error instanceof RestoreError ? error.cause : error;
+    const kind = cause instanceof ProviderError ? cause.kind : error instanceof RestoreError ? error.reason : undefined;
     const failure = kind === 'auth' || kind === 'quota' ? kind : 'unavailable';
     audit(`BACKUP-CLOUD-CHECK-FAILED reason=${failure}`);
     return { skipped: 'cloud-check-failed', cloudCheckFailure: failure };
