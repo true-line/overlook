@@ -1,5 +1,13 @@
 # photos
 
+## 0.87.1
+
+### Patch Changes
+
+- 5b7c683: End stalled pCloud account checks after 30 seconds so waiting for the provider cannot keep the backup run occupied indefinitely.
+- 5b7c683: Show a retryable notice when cloud backup fails before uploads begin, with specific guidance for provider authorization or full cloud storage.
+- 5b7c683: Resume pending backups when reopening a library with automatic backup enabled, including completed imports whose previous backup stopped.
+
 ## 0.87.0
 
 ### Minor Changes
