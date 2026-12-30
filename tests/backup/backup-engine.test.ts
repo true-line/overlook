@@ -138,6 +138,32 @@ async function world(count: number, overrides?: { settings?: Partial<BackupSetti
 }
 
 describe('backup engine (#105)', () => {
+  test('a cloud check failure preserves committed reconciliation and skips the local upload sweep', async () => {
+    const w = await world(2);
+    const engine = new BackupEngine({
+      ...w.deps,
+      cloudSync: {
+        active: () => true,
+        beforeRun: () => {
+          // Simulate a committed incoming exclusion before a later cloud operation fails.
+          w.ledger.markExcluding('P0', 'user', '2026-07-13T00:00:00.000Z');
+          w.ledger.markExcluded('P0');
+          return Promise.reject(new ProviderError('staging refused', 'quota'));
+        },
+        publish: () => Promise.resolve(),
+      },
+    });
+
+    assert.equal(w.repo.pendingCount(), 2);
+    const result = await engine.run();
+    assert.equal(result.skipped, 'cloud-check-failed');
+    assert.equal(result.cloudCheckFailure, 'quota');
+    assert.deepEqual(w.progress, []);
+    assert.equal(w.ledger.coverage('P0')?.coverage, 'excluded');
+    assert.equal(w.ledger.isDirty('P1'), true);
+    assert.equal(w.repo.pendingCount(), 1);
+  });
+
   test('caller cancellation preserves dirty state and skips bandwidth rest', async () => {
     const w = await world(1, { settings: { throttlePercent: 10 } });
     const controller = new AbortController();

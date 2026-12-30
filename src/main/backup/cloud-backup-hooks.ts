@@ -3,6 +3,7 @@ import { StaleCloudReview } from './cloud-reconciler.js';
 import type { CloudBackupManifest } from './cloud-manifest.js';
 import type { BackupCheckFailure } from '../../shared/backup/backup-check-failure.js';
 import { ProviderError } from './provider.js';
+import { RestoreError } from './restore-types.js';
 
 export interface CloudBackupHooks {
   readonly active: () => boolean;
@@ -26,11 +27,15 @@ export async function checkCloudBackup(
   signal?: AbortSignal,
 ): Promise<CloudCheckStop | undefined> {
   try {
-    return (await hooks.beforeRun(interactive, signal)) === 'conflict' ? { skipped: 'cloud-conflict' } : undefined;
+    signal?.throwIfAborted();
+    const result = await hooks.beforeRun(interactive, signal);
+    signal?.throwIfAborted();
+    return result === 'conflict' ? { skipped: 'cloud-conflict' } : undefined;
   } catch (error) {
     signal?.throwIfAborted();
+    if (error instanceof RestoreError && error.reason === 'cancelled') throw error;
     if (isCloudBackupConflict(error)) return { skipped: 'cloud-conflict' };
-    const kind = error instanceof ProviderError ? error.kind : undefined;
+    const kind = error instanceof ProviderError ? error.kind : error instanceof RestoreError ? error.reason : undefined;
     const failure = kind === 'auth' || kind === 'quota' ? kind : 'unavailable';
     audit(`BACKUP-CLOUD-CHECK-FAILED reason=${failure}`);
     return { skipped: 'cloud-check-failed', cloudCheckFailure: failure };

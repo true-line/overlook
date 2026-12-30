@@ -45,7 +45,7 @@ Recorded decisions: blobs travel encrypted-once (never re-encrypted, never decry
 
 ## Cloud check failures
 
-When the cloud check fails before uploads begin, Overlook reports the failed check and offers Retry. Pending photos remain queued. Authorization and capacity failures have their own notices so users can check the provider before retrying.
+When the cloud check fails before uploads begin, Overlook reports the failed check and offers Retry. The local upload sweep does not start. Incoming changes already applied by the cloud check can still affect the library. Authorization and capacity failures have their own notices so users can check the provider before retrying.
 
 ## Manifest publication bounds
 

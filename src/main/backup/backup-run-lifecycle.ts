@@ -18,6 +18,7 @@ export function createTrackedBackupRunner(options: {
   }) => void;
 }): (auto: boolean, signal?: AbortSignal) => Promise<BackupRunResult> {
   const originalRun = options.engine.run.bind(options.engine);
+  const reportedCloudCheckFailures = new WeakSet<Promise<BackupRunResult>>();
   const execute = async (auto: boolean, signal?: AbortSignal): Promise<BackupRunResult> => {
     const controller = new AbortController();
     const abort = (): void => {
@@ -28,7 +29,13 @@ export function createTrackedBackupRunner(options: {
     options.controllers.add(controller);
     options.workChanged(1);
     try {
-      const result = await originalRun(controller.signal, !auto);
+      const sweep = originalRun(controller.signal, !auto);
+      const result = await sweep;
+      // Automatic and manual callers get the same notice from a failed cloud check.
+      if (result.cloudCheckFailure !== undefined) {
+        if (reportedCloudCheckFailures.has(sweep)) return result;
+        reportedCloudCheckFailures.add(sweep);
+      }
       if (result.skipped !== 'wifi')
         options.completed({
           uploaded: result.uploaded,
