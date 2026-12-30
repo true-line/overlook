@@ -14,6 +14,7 @@ export function createTrackedBackupRunner(options: {
     readonly auto: boolean;
     readonly integrity: BackupRunResult['integrity'];
     readonly cloudConflict?: boolean;
+    readonly cloudCheckFailure?: BackupRunResult['cloudCheckFailure'];
   }) => void;
 }): (auto: boolean, signal?: AbortSignal) => Promise<BackupRunResult> {
   const originalRun = options.engine.run.bind(options.engine);
@@ -36,6 +37,7 @@ export function createTrackedBackupRunner(options: {
           auto,
           integrity: result.integrity,
           cloudConflict: result.skipped === 'cloud-conflict',
+          ...(result.cloudCheckFailure === undefined ? {} : { cloudCheckFailure: result.cloudCheckFailure }),
         });
       return result;
     } finally {
