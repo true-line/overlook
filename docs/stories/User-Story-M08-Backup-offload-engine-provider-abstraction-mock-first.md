@@ -70,6 +70,10 @@ unrelated newer listing entries cannot displace it. Regression evidence is in
 `tests/backup/manifest-publication.test.ts`, including stalled reads, late puts,
 reopened databases, verification cancellation, and retention cancellation.
 
+## pCloud account check deadline
+
+Each pCloud account identity request is limited to 30 seconds and still honours caller cancellation. An expired request releases the backup attempt so the next trigger can check the account again. The account deadline only covers the identity request.
+
 ## Definition of done
 
 See the epic issue [#43](https://github.com/qwts/photos/issues/43) — the epic body is canonical; this page is the planning index entry.

@@ -10,6 +10,7 @@ import {
   assertSafeRemotePath,
   ProviderError,
   prepareProviderMutation,
+  withAbortableDeadline,
   type ProviderAccountIdentity,
   type ProviderAuthState,
   type ProviderQuota,
@@ -20,6 +21,7 @@ import { redactTokens } from './oauth.js';
 import type { PCloudAuthRecord } from './token-store.js';
 
 const DEFAULT_SPOOL_THRESHOLD_BYTES = 1024 * 1024;
+const ACCOUNT_IDENTITY_TIMEOUT_MS = 30_000;
 
 interface PreparedUpload {
   readonly filename: string;
@@ -285,7 +287,7 @@ export class PCloudProvider implements StorageProvider {
   }
 
   async accountIdentity(signal?: AbortSignal): Promise<ProviderAccountIdentity> {
-    const data = await this.api('userinfo', {}, undefined, signal);
+    const data = await withAbortableDeadline((scope) => this.api('userinfo', {}, undefined, scope), ACCOUNT_IDENTITY_TIMEOUT_MS, signal);
     const rawId = data['userid'];
     const accountId =
       typeof rawId === 'number' && Number.isSafeInteger(rawId) && rawId >= 0
