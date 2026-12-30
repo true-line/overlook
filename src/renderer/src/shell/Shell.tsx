@@ -1,4 +1,4 @@
-import { backupIndexPendingToast } from './backup-toast.js';
+import { backupIncompleteToast } from './backup-toast.js';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
 import { formatImportToast } from '../import/import-labels.js';
@@ -414,7 +414,8 @@ export function Shell({
   // Backup completion (#106): failures surface as the red toast with a
   // Retry action; the pending/count refresh rides the existing pushes.
   useEffect(() => {
-    return window.overlook.backup.onCompleted(({ uploaded, failed, manifestUploaded, auto, integrity, cloudConflict }) => {
+    return window.overlook.backup.onCompleted((result) => {
+      const { uploaded, failed, manifestUploaded, auto, integrity } = result;
       if (failed > 0) {
         dispatch({
           type: 'toast/shown',
@@ -430,10 +431,7 @@ export function Shell({
       } else if (!manifestUploaded) {
         // Blobs verified but the remote is owed its manifest generation —
         // without it the backup is not restorable (PR #204 review).
-        dispatch({
-          type: 'toast/shown',
-          toast: backupIndexPendingToast(intl, cloudConflict),
-        });
+        dispatch({ type: 'toast/shown', toast: backupIncompleteToast(intl, result) });
       } else if (integrity.failed) {
         dispatch({
           type: 'toast/shown',
@@ -455,7 +453,7 @@ export function Shell({
         });
       }
     });
-  }, [dispatch, formatCount]);
+  }, [dispatch, formatCount, intl]);
 
   // Neighbor prefetch (#91/#93): whenever the lightbox photo changes, warm
   // both adjacent frames so ←/→ (clicks OR keys) never stall.

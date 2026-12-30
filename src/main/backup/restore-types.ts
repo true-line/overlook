@@ -9,8 +9,9 @@ export class RestoreError extends Error {
   constructor(
     readonly reason: RestoreFailure,
     message: string,
+    options?: ErrorOptions,
   ) {
-    super(message);
+    super(message, options);
   }
 }
 
@@ -56,7 +57,7 @@ export function toRestoreError(error: unknown): RestoreError {
       case 'transient':
         return new RestoreError(error.scope === 'object' ? 'io' : 'offline', error.message);
       case 'quota':
-        return new RestoreError('disk-space', error.message);
+        return new RestoreError('disk-space', error.message, { cause: error });
       case 'not-found':
       case 'corrupt':
         return new RestoreError('corrupt', error.message);

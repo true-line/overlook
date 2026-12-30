@@ -4,6 +4,8 @@
 
 Lane B tail — the biggest domain epic. Verified encrypted backup with per-photo sync states (local/syncing/synced/offloaded/error), the **pendingCount dirtiness ledger** (any library edit increments; a completed backup clears; toolbar backup button disabled at zero — "All photos backed up"), offload (evict local original only after verified upload; on-demand rehydrate), bandwidth throttle, Wi-Fi-only gate, auto-backup-on-import.
 
+When a library opens with eligible photos still pending from an earlier session, Overlook schedules a backup if automatic backup is enabled. The existing provider and network gates apply. The pending ledger survives a stopped run even after the import journal has been cleared.
+
 ## Issues
 
 | #                                                 | Title                                                                     | Blocked by          |
@@ -43,6 +45,10 @@ Lane B tail — the biggest domain epic. Verified encrypted backup with per-phot
 
 Recorded decisions: blobs travel encrypted-once (never re-encrypted, never decrypted for backup); verify-after-upload is the trust chain that offload eligibility relies on; offloaded tiles keep thumbnails (browsable offline) rendered dimmed at 55%; manual offload rechecks provider state immediately before eviction, clears selection only after confirmed success, and Undo downloads and verifies bytes before returning the record to `synced`; viewing/export keeps the ledger offloaded by default through verified encrypted temporary custody, while Keep downloaded promotes ciphertext before returning the record to `synced`; Settings restore selected/all uses the same verified path; `unknown` network state proceeds under the Wi-Fi-only gate; Image Trail interop = write only under `/Overlook/`, import deferred.
 
+## Cloud check failures
+
+When the cloud check fails before uploads begin, Overlook reports the failed check and offers Retry. The local upload sweep does not start. Incoming changes already applied by the cloud check can still affect the library. Authorization and capacity failures have their own notices so users can check the provider before retrying.
+
 ## Manifest publication bounds
 
 Manifest publication has one 120-second deadline per backup run, starting at
@@ -69,6 +75,10 @@ Retention removes only generations older than the verified predecessor;
 unrelated newer listing entries cannot displace it. Regression evidence is in
 `tests/backup/manifest-publication.test.ts`, including stalled reads, late puts,
 reopened databases, verification cancellation, and retention cancellation.
+
+## pCloud account check deadline
+
+Each pCloud account identity request is limited to 30 seconds and still honours caller cancellation. An expired request releases the backup attempt so the next trigger can check the account again. The account deadline only covers the identity request.
 
 ## Definition of done
 

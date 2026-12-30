@@ -1,15 +1,11 @@
 import type { ProviderRuntime } from './provider-runtime.js';
 import type { OffloadService } from './offload.js';
 import type { EphemeralOriginalService } from './ephemeral-originals.js';
+import type { BackupRunResult } from './backup-engine.js';
 
 export interface BackupFacadeOptions {
   readonly runtime: () => ProviderRuntime;
-  readonly run: () => Promise<{
-    uploaded: number;
-    failed: number;
-    skipped: 'wifi' | 'cloud-conflict' | null;
-    integrity: { checked: number; repaired: number; unrecoverable: number; recoveryRepaired: boolean; failed: boolean };
-  }>;
+  readonly run: () => Promise<Pick<BackupRunResult, 'uploaded' | 'failed' | 'skipped' | 'integrity' | 'cloudCheckFailure'>>;
   readonly offloadService: () => OffloadService;
   readonly ephemeralOriginalService: () => EphemeralOriginalService;
   readonly workChanged: (delta: 1 | -1) => void;

@@ -14,10 +14,44 @@ import { test } from 'node:test';
 import { snapshotCloudCatalog } from '../../src/main/backup/cloud-catalog-snapshot.js';
 import { materializeCloudCatalog } from '../../src/main/backup/cloud-catalog.js';
 import { MockProvider } from '../../src/main/backup/mock-provider.js';
+import { ProviderError } from '../../src/main/backup/provider.js';
 import { RestoreEngine } from '../../src/main/backup/restore-engine.js';
 import { createCloudSyncStateStore } from '../../src/main/backup/cloud-sync-state.js';
 import { run } from '../../src/main/db/sql.js';
 import { ID, manifest as fixture } from './cloud-catalog-fixture.js';
+
+test('a cloud check failure preserves committed reconciliation and skips the local upload sweep', async (t) => {
+  const root = testRoot(t, 'overlook-cloud-check-failure-');
+  const provider = new MockProvider({ rootDir: join(root, 'remote'), libraryId: ID });
+  const current = await device(t, join(root, 'local'), provider);
+  const photo = fixture().photos[0];
+  assert.ok(photo);
+  current.repo.insert({ ...photo, id: 'P0', contentHash: 'a'.repeat(64), keyId: current.keys.currentKey().id });
+  current.repo.insert({ ...photo, id: 'P1', contentHash: 'b'.repeat(64), keyId: current.keys.currentKey().id });
+  const ledger = new SyncLedger(current.db);
+  const engine = engineFor(current, {
+    ...current.hooks,
+    beforeRun: () => {
+      // Simulate a committed incoming exclusion before a later cloud operation fails.
+      ledger.markExcluding('P0', 'user', '2026-07-13T00:00:00.000Z');
+      ledger.markExcluded('P0');
+      return Promise.reject(new ProviderError('staging refused', 'quota'));
+    },
+  });
+
+  assert.equal(current.repo.pendingCount(), 2);
+  const result = await engine.run();
+  assert.equal(result.skipped, 'cloud-check-failed');
+  assert.equal(result.cloudCheckFailure, 'quota');
+  assert.equal(result.uploaded, 0);
+  assert.equal(result.failed, 0);
+  assert.deepEqual(await provider.list('blobs'), []);
+  assert.equal(ledger.coverage('P0')?.coverage, 'excluded');
+  assert.equal(ledger.status('P1'), 'local');
+  assert.equal(ledger.isDirty('P1'), true);
+  assert.equal(current.repo.pendingCount(), 1);
+});
+
 test('two real contexts preserve Sync & Open identity and combine changes through the same cloud library', async (t) => {
   const root = testRoot(t, 'overlook-cloud-context-');
   const provider = new MockProvider({

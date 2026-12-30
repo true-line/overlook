@@ -70,6 +70,10 @@ export class LibraryRegistryRuntime {
     return path.join(this.options.userDataDir(), 'library');
   }
 
+  hasDatabase(dataDir: string): boolean {
+    return existsSync(path.join(dataDir, 'library.db'));
+  }
+
   getRegistry(): LibraryRegistry {
     this.registry ??= new LibraryRegistry({ filePath: this.registryPath() });
     return this.registry;
@@ -89,7 +93,7 @@ export class LibraryRegistryRuntime {
       this.active = existing;
       return existing;
     }
-    if (existsSync(path.join(this.legacyDir(), 'library.db'))) {
+    if (this.hasDatabase(this.legacyDir())) {
       // Existing pre-registry install: register it in place (§7).
       this.active = ensureDefaultEntry(registry, {
         legacyDir: this.legacyDir(),

@@ -120,7 +120,7 @@ function getLibraryService(): LibraryService {
   heldKeyAdmission.content(libraryDataDir());
   getRelocationRuntime().requireContentAccess();
   if (libraryService === undefined) {
-    const dataDir = registryRuntime.healActiveId().path;
+    const { path: dataDir } = registryRuntime.healActiveId();
     activateSettingsLibrary();
     const opened = takeLibraryKeyStore(dataDir, instanceId, pickSafeStorage(), masterSlot.key, libraryLock.release, acquireLibraryLock);
     libraryLock.release = opened.release;
@@ -130,6 +130,7 @@ function getLibraryService(): LibraryService {
     // db-key slot can arrive later via migration if ever needed.
     const dbKey = keyStore.resolver()(1);
     if (dbKey === undefined) throw new Error('library key #1 is missing; cannot key the database');
+    const existingDatabase = registryRuntime.hasDatabase(dataDir);
     const db = openLibraryDatabase({ path: path.join(dataDir, 'library.db'), dbKey });
     registryRuntime.markOpened();
     refreshCustodyHints(db, registryRuntime);
@@ -198,7 +199,12 @@ function getLibraryService(): LibraryService {
       keyringService.scoped,
     );
     registryRuntime.followDocumentSummary(() => new PhotosRepository(db).stats().photos, applicationEvents.onLibraryChanged);
-    startupMaintenance.schedule();
+    startupMaintenance.schedule(() => {
+      // Startup maintenance has bound the provider to this library. A
+      // finished import has no journal to replay if its backup stopped.
+      if (!existingDatabase || !getSettingsStore().get().autoBackupOnImport || getProviderRuntime().activeId() === null) return;
+      if ((libraryService?.pendingCount() ?? 0) > 0) scheduleAutoBackup();
+    });
     if (getSettingsStore().get().semanticSearchEnabled) getEmbeddingService();
   }
   return libraryService;
@@ -212,8 +218,12 @@ function requireParts(what: string): LibraryParts {
   return libraryParts;
 }
 
-let importRuntime: ImportRuntime | undefined;
-let maintenance: MaintenanceServices | undefined;
+let importRuntime: ImportRuntime | undefined, maintenance: MaintenanceServices | undefined;
+function backUpImportedPhotos(): void {
+  getBackupEngine();
+  autoBackupTrigger?.();
+  embeddingRuntime?.service.notifyWorkAvailable();
+}
 function getImportService(): ImportService {
   if (importRuntime === undefined) {
     const parts = requireParts('import service');
@@ -228,11 +238,7 @@ function getImportService(): ImportService {
         void maintenance?.posterCapture.capture().catch(() => undefined);
         embeddingRuntime?.service.notifyWorkAvailable();
       },
-      resumed: () => {
-        getBackupEngine();
-        autoBackupTrigger?.();
-        embeddingRuntime?.service.notifyWorkAvailable();
-      },
+      resumed: backUpImportedPhotos,
     });
   }
   return importRuntime.service;
@@ -847,11 +853,7 @@ void externalOpen.whenReady().then(async () => {
     waitForProviderIdle: () => providerWork.idle(),
     ...{ pcloudEnabled: productionInterop.pcloud.enabled, liveLocalEnabled: productionInterop.liveLocalEnabled },
     onManifestChanged: markManifestDebt,
-    onImported: () => {
-      getBackupEngine();
-      autoBackupTrigger?.();
-      embeddingRuntime?.service.notifyWorkAvailable();
-    },
+    onImported: backUpImportedPhotos,
     onImportRendererReady: externalOpen.rendererReady,
     broadcast: (name, payload) => broadcast((win) => win.webContents.send(name, payload)),
     backup: {

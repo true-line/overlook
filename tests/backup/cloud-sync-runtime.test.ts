@@ -9,6 +9,8 @@ import { CloudSyncRuntime } from '../../src/main/backup/cloud-sync-runtime.js';
 import { CloudObjectStore } from '../../src/main/backup/cloud-object-store.js';
 import { MockProvider } from '../../src/main/backup/mock-provider.js';
 import { createTrackedBackupRunner } from '../../src/main/backup/backup-run-lifecycle.js';
+import { checkCloudBackup, type CloudBackupHooks } from '../../src/main/backup/cloud-backup-hooks.js';
+import { toRestoreError, RestoreError } from '../../src/main/backup/restore-types.js';
 import { channels, events } from '../../src/shared/ipc/channels.js';
 import type { BackupRunResult } from '../../src/main/backup/backup-engine.js';
 import { ID } from './cloud-catalog-fixture.js';
@@ -176,6 +178,118 @@ test('tracked automatic backup reports conflict distinctly and keeps the existin
     channels.backupRun.response.parse({ uploaded: 0, failed: 0, skipped: 'cloud-conflict', integrity: result.integrity }).skipped,
     'cloud-conflict',
   );
+});
+
+test('cloud backup reports legacy authorization failure and leaves cancellation as an abort', async () => {
+  const audit: string[] = [];
+  const report = (line: string): void => {
+    audit.push(line);
+  };
+  const hooks: CloudBackupHooks = {
+    active: () => true,
+    beforeRun: () => Promise.reject(new RestoreError('auth', 'private provider detail')),
+    publish: () => Promise.resolve(),
+  };
+  assert.deepEqual(await checkCloudBackup(hooks, true, report), { skipped: 'cloud-check-failed', cloudCheckFailure: 'auth' });
+  assert.deepEqual(audit, ['BACKUP-CLOUD-CHECK-FAILED reason=auth']);
+
+  const caller = new AbortController();
+  const aborting: CloudBackupHooks = {
+    ...hooks,
+    beforeRun: () => {
+      caller.abort();
+      return Promise.resolve('ready');
+    },
+  };
+  await assert.rejects(checkCloudBackup(aborting, true, report, caller.signal), { name: 'AbortError' });
+  assert.deepEqual(audit, ['BACKUP-CLOUD-CHECK-FAILED reason=auth']);
+});
+
+test('cloud backup does not treat local disk exhaustion as provider quota', async () => {
+  const localError = Object.assign(new Error('disk exhausted'), { code: 'ENOSPC' });
+  const hooks: CloudBackupHooks = {
+    active: () => true,
+    beforeRun: () => Promise.reject(toRestoreError(localError)),
+    publish: () => Promise.resolve(),
+  };
+  assert.deepEqual(await checkCloudBackup(hooks, true, () => undefined), {
+    skipped: 'cloud-check-failed',
+    cloudCheckFailure: 'unavailable',
+  });
+});
+
+test('joined backup callers share one failure notice, and retry can report a new failure', async () => {
+  const failure: BackupRunResult = {
+    uploaded: 0,
+    failed: 0,
+    manifestUploaded: false,
+    skipped: 'cloud-check-failed',
+    cloudCheckFailure: 'quota',
+    blockedRemoteOnly: 0,
+    integrity: { checked: 0, repaired: 0, unrecoverable: 0, recoveryRepaired: false, failed: false },
+  };
+  const first = gate();
+  let sweep = first.promise.then(() => failure);
+  const completed: unknown[] = [];
+  const run = createTrackedBackupRunner({
+    engine: { run: () => sweep },
+    controllers: new Set(),
+    runs: new Set(),
+    workChanged: () => undefined,
+    completed: (payload) => completed.push(events.backupCompleted.payload.parse(payload)),
+  });
+  const joined = Promise.all([run(true), run(false)]);
+  first.resolve();
+  assert.deepEqual(await joined, [failure, failure]);
+  assert.equal(completed.length, 1);
+  assert.equal(events.backupCompleted.payload.parse(completed[0]).cloudCheckFailure, 'quota');
+
+  sweep = Promise.resolve(failure);
+  await run(false);
+  assert.equal(completed.length, 2);
+});
+
+test('a cancelled preflight publishes no completion and releases the tracked run', async () => {
+  const held = gate();
+  const controllers = new Set<AbortController>();
+  const runs = new Set<Promise<BackupRunResult>>();
+  const completed: unknown[] = [];
+  const success: BackupRunResult = {
+    uploaded: 0,
+    failed: 0,
+    manifestUploaded: true,
+    skipped: null,
+    blockedRemoteOnly: 0,
+    integrity: { checked: 0, repaired: 0, unrecoverable: 0, recoveryRepaired: false, failed: false },
+  };
+  const hooks: CloudBackupHooks = {
+    active: () => true,
+    beforeRun: () => held.promise.then(() => 'ready'),
+    publish: () => Promise.resolve(),
+  };
+  const run = createTrackedBackupRunner({
+    engine: {
+      run: async (signal) => {
+        await checkCloudBackup(hooks, true, () => undefined, signal);
+        return success;
+      },
+    },
+    controllers,
+    runs,
+    workChanged: () => undefined,
+    completed: (result) => completed.push(result),
+  });
+  const caller = new AbortController();
+  const pending = assert.rejects(run(false, caller.signal), { name: 'AbortError' });
+  caller.abort();
+  held.resolve();
+  await pending;
+  assert.equal(controllers.size, 0);
+  assert.equal(runs.size, 0);
+  assert.equal(completed.length, 0);
+
+  assert.equal(await run(false), success);
+  assert.equal(completed.length, 1);
 });
 
 for (const late of ['success', 'failure'] as const)

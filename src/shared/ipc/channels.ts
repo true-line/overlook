@@ -29,6 +29,7 @@ import {
   providerCapacityStatusSchema,
 } from '../backup/provider-descriptor.js';
 import { ephemeralFailureReasonSchema, photoCustodyStatusSchema } from '../backup/custody-status.js';
+import { backupCheckFailures } from '../backup/backup-check-failure.js';
 import { diagnosticsChannels } from './diagnostics-channels.js';
 import { coverageChannels } from './coverage-channels.js';
 import { keyringChannels } from './keyring-channels.js';
@@ -782,7 +783,8 @@ export const channels = {
     z.object({
       uploaded: z.number().int().nonnegative(),
       failed: z.number().int().nonnegative(),
-      skipped: z.enum(['wifi', 'disconnected', 'cloud-conflict']).nullable(),
+      skipped: z.enum(['wifi', 'disconnected', 'cloud-conflict', 'cloud-check-failed']).nullable(),
+      cloudCheckFailure: z.enum(backupCheckFailures).optional(),
       integrity: backupIntegritySchema,
     }),
   ),
@@ -1135,6 +1137,7 @@ export const events = {
       failed: z.number().int().nonnegative(),
       manifestUploaded: z.boolean(),
       cloudConflict: z.boolean().optional(),
+      cloudCheckFailure: z.enum(backupCheckFailures).optional(),
       auto: z.boolean(),
       integrity: backupIntegritySchema,
     }),
