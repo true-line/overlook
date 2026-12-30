@@ -120,7 +120,7 @@ function getLibraryService(): LibraryService {
   heldKeyAdmission.content(libraryDataDir());
   getRelocationRuntime().requireContentAccess();
   if (libraryService === undefined) {
-    const dataDir = registryRuntime.healActiveId().path;
+    const { path: dataDir, lastOpenedAt } = registryRuntime.healActiveId();
     activateSettingsLibrary();
     const opened = takeLibraryKeyStore(dataDir, instanceId, pickSafeStorage(), masterSlot.key, libraryLock.release, acquireLibraryLock);
     libraryLock.release = opened.release;
@@ -198,9 +198,12 @@ function getLibraryService(): LibraryService {
       keyringService.scoped,
     );
     registryRuntime.followDocumentSummary(() => new PhotosRepository(db).stats().photos, applicationEvents.onLibraryChanged);
-    startupMaintenance.schedule();
-    // A finished import has no journal to replay if its backup stopped.
-    if (getSettingsStore().get().autoBackupOnImport && libraryService.pendingCount() > 0) scheduleAutoBackup();
+    startupMaintenance.schedule(() => {
+      // Startup maintenance has bound the provider to this library. A
+      // finished import has no journal to replay if its backup stopped.
+      if (lastOpenedAt === null || !getSettingsStore().get().autoBackupOnImport || getProviderRuntime().activeId() === null) return;
+      if ((libraryService?.pendingCount() ?? 0) > 0) scheduleAutoBackup();
+    });
     if (getSettingsStore().get().semanticSearchEnabled) getEmbeddingService();
   }
   return libraryService;
@@ -215,6 +218,11 @@ function requireParts(what: string): LibraryParts {
 }
 
 let importRuntime: ImportRuntime | undefined, maintenance: MaintenanceServices | undefined;
+function backUpImportedPhotos(): void {
+  getBackupEngine();
+  autoBackupTrigger?.();
+  embeddingRuntime?.service.notifyWorkAvailable();
+}
 function getImportService(): ImportService {
   if (importRuntime === undefined) {
     const parts = requireParts('import service');
@@ -229,11 +237,7 @@ function getImportService(): ImportService {
         void maintenance?.posterCapture.capture().catch(() => undefined);
         embeddingRuntime?.service.notifyWorkAvailable();
       },
-      resumed: () => {
-        getBackupEngine();
-        autoBackupTrigger?.();
-        embeddingRuntime?.service.notifyWorkAvailable();
-      },
+      resumed: backUpImportedPhotos,
     });
   }
   return importRuntime.service;
@@ -848,11 +852,7 @@ void externalOpen.whenReady().then(async () => {
     waitForProviderIdle: () => providerWork.idle(),
     ...{ pcloudEnabled: productionInterop.pcloud.enabled, liveLocalEnabled: productionInterop.liveLocalEnabled },
     onManifestChanged: markManifestDebt,
-    onImported: () => {
-      getBackupEngine();
-      autoBackupTrigger?.();
-      embeddingRuntime?.service.notifyWorkAvailable();
-    },
+    onImported: backUpImportedPhotos,
     onImportRendererReady: externalOpen.rendererReady,
     broadcast: (name, payload) => broadcast((win) => win.webContents.send(name, payload)),
     backup: {
