@@ -12,6 +12,10 @@ const emptySummary: StartupRepairSummary = {
 
 test('startup maintenance is cancellable before launch and drainable after launch (#311)', async () => {
   let starts = 0;
+  const afterStarts: number[] = [];
+  const afterStart = (): void => {
+    afterStarts.push(starts);
+  };
   let releasePurge: (() => void) | undefined;
   let releaseRepair: (() => void) | undefined;
   let releaseRawRepair: (() => void) | undefined;
@@ -33,14 +37,16 @@ test('startup maintenance is cancellable before launch and drainable after launc
     rawRepair: () => rawRepair,
   });
 
-  maintenance.schedule();
+  maintenance.schedule(afterStart);
   maintenance.cancel();
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(starts, 0);
+  assert.deepEqual(afterStarts, []);
 
-  maintenance.schedule();
+  maintenance.schedule(afterStart);
   await new Promise((resolve) => setTimeout(resolve, 5));
   assert.equal(starts, 1);
+  assert.deepEqual(afterStarts, [1]);
   let drained = false;
   const draining = maintenance.drain().then(() => {
     drained = true;

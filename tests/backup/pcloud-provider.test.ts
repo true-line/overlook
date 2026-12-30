@@ -100,6 +100,61 @@ function world(
 
 const ok = (extra: Record<string, unknown> = {}) => ({ result: 0, ...extra });
 
+test('a stalled pCloud account check expires and cannot hold a later check', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const requests: AbortSignal[] = [];
+  let finishFirst: (() => void) | undefined;
+  const provider = new PCloudProvider({
+    auth: () => RECORD,
+    libraryId: 'lib1',
+    fetchImpl: (_url, init) => {
+      assert.ok(init?.signal);
+      requests.push(init.signal);
+      if (requests.length === 1) {
+        return new Promise<Response>((resolve) => {
+          finishFirst = () => resolve(Response.json(ok({ userid: 41, email: 'late@pcloud.test' })));
+        });
+      }
+      return Promise.resolve(Response.json(ok({ userid: 42, email: 'ready@pcloud.test' })));
+    },
+  });
+
+  const pending = assert.rejects(provider.accountIdentity(), { name: 'ProviderError', kind: 'transient' });
+  await Promise.resolve();
+  assert.equal(requests.length, 1);
+  t.mock.timers.tick(29_999);
+  assert.equal(requests[0]?.aborted, false);
+  t.mock.timers.tick(1);
+  await pending;
+  assert.equal(requests[0]?.aborted, true);
+
+  assert.deepEqual(await provider.accountIdentity(), { accountId: '42', accountLabel: 'ready@pcloud.test' });
+  finishFirst?.();
+});
+
+test('caller cancellation aborts a pCloud account check before its deadline', async () => {
+  const caller = new AbortController();
+  const requests: AbortSignal[] = [];
+  const provider = new PCloudProvider({
+    auth: () => RECORD,
+    libraryId: 'lib1',
+    fetchImpl: (_url, init) => {
+      assert.ok(init?.signal);
+      requests.push(init.signal);
+      return new Promise<Response>(() => undefined);
+    },
+  });
+
+  const pending = assert.rejects(provider.accountIdentity(caller.signal), { name: 'AbortError' });
+  await Promise.resolve();
+  assert.equal(requests.length, 1);
+  caller.abort();
+  await pending;
+  assert.equal(requests[0]?.aborted, true);
+  await assert.rejects(provider.accountIdentity(caller.signal), { name: 'AbortError' });
+  assert.equal(requests.length, 1, 'an already-cancelled operation must not contact pCloud');
+});
+
 for (const seam of ['checksum', 'download'] as const) {
   test(`pCloud verification forwards cancellation into the active ${seam} request`, async () => {
     const controller = new AbortController();

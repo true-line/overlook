@@ -3,7 +3,8 @@ import type { DisclosureConfiguration } from '../../shared/disclosure/configurat
 import { DEFAULT_DISCLOSURE_POLICY } from '../../shared/disclosure/policy.js';
 import { backupManifestV16Schema } from './backup-manifest.js';
 import { ensureCurrentSidecar } from './current-sidecar-custody.js';
-import { collectCloudBackup, isCloudBackupConflict, type CloudBackupHooks } from './cloud-backup-hooks.js';
+import { checkCloudBackup, collectCloudBackup, isCloudBackupConflict, type CloudBackupHooks } from './cloud-backup-hooks.js';
+import type { BackupCheckFailure } from '../../shared/backup/backup-check-failure.js';
 import { publishLegacyManifest } from './legacy-manifest-publication.js';
 import { ManifestPublication, type ManifestPublicationJournal, type PendingManifestMutation } from './manifest-publication.js';
 import type { ManifestDebtStore } from './manifest-debt.js';
@@ -82,8 +83,8 @@ export interface BackupRunResult {
   /** False when blobs landed but the manifest generation did not — the
    * next run retries it even with nothing dirty (PR #203 review). */
   readonly manifestUploaded: boolean;
-  /** 'wifi' when the gate skipped the run entirely. */
-  readonly skipped: 'wifi' | 'cloud-conflict' | null;
+  readonly skipped: 'wifi' | 'cloud-conflict' | 'cloud-check-failed' | null;
+  readonly cloudCheckFailure?: BackupCheckFailure;
   readonly integrity: BackupRunIntegrity;
   /** Manifest-referenced remote-only objects the selected provider does not
    * hold and no local original can supply (#741) — claims whose verified
@@ -326,13 +327,13 @@ export class BackupEngine {
       return { uploaded: 0, failed: 0, manifestUploaded: true, skipped: 'wifi', integrity: EMPTY_INTEGRITY, blockedRemoteOnly: 0 };
     }
     if (this.deps.cloudSync?.active() === true) {
-      const result = await this.deps.cloudSync.beforeRun(interactive, signal);
-      if (result === 'conflict')
+      const stop = await checkCloudBackup(this.deps.cloudSync, interactive, this.deps.audit, signal);
+      if (stop !== undefined)
         return {
           uploaded: 0,
           failed: 0,
           manifestUploaded: false,
-          skipped: 'cloud-conflict',
+          ...stop,
           integrity: EMPTY_INTEGRITY,
           blockedRemoteOnly: 0,
         };

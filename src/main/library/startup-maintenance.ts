@@ -38,9 +38,12 @@ export class StartupMaintenance {
 
   constructor(private readonly options: StartupMaintenanceOptions) {}
 
-  schedule(): void {
+  schedule(afterStart?: () => void): void {
     this.cancel();
-    this.timer = setTimeout(() => this.start(), 0);
+    this.timer = setTimeout(() => {
+      this.start();
+      afterStart?.();
+    }, 0);
   }
 
   cancel(): void {

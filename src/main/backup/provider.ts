@@ -86,12 +86,21 @@ export function withDeadline<T>(operation: Promise<T>, timeoutMs: number): Promi
   });
 }
 
-export function withAbortableDeadline<T>(operation: (signal: AbortSignal) => Promise<T>, timeoutMs: number): Promise<T> {
+export function withAbortableDeadline<T>(
+  operation: (signal: AbortSignal) => Promise<T>,
+  timeoutMs: number,
+  caller?: AbortSignal,
+): Promise<T> {
+  if (caller?.aborted === true) return Promise.reject(abortReason(caller));
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(new Error('provider identity timed out')), timeoutMs);
+  const signal = caller === undefined ? controller.signal : AbortSignal.any([caller, controller.signal]);
+  const timeout = setTimeout(() => controller.abort(new ProviderError('provider identity timed out', 'transient')), timeoutMs);
   timeout.unref();
-  const pending = Promise.resolve().then(() => operation(controller.signal));
-  return raceWithAbort(pending, controller.signal).finally(() => clearTimeout(timeout));
+  const pending = Promise.resolve().then(() => {
+    signal.throwIfAborted();
+    return operation(signal);
+  });
+  return raceWithAbort(pending, signal).finally(() => clearTimeout(timeout));
 }
 
 function abortReason(signal: AbortSignal): Error {

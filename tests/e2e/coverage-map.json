@@ -1343,6 +1343,16 @@
       ]
     },
     {
+      "id": "1654-cloud-backup-check-failure",
+      "wiki": "User-Story-M08-Backup-offload-engine-provider-abstraction-mock-first",
+      "coverage": [
+        {
+          "type": "playwright-e2e",
+          "path": "tests/e2e/backup-cloud-check.spec.ts"
+        }
+      ]
+    },
+    {
       "id": "m08-backup-choreography",
       "wiki": "User-Story-M08-Backup-offload-engine-provider-abstraction-mock-first",
       "coverage": [
@@ -1381,6 +1391,16 @@
         {
           "type": "unit-dom",
           "path": "tests/backup/backup-engine.test.ts"
+        }
+      ]
+    },
+    {
+      "id": "1652-auto-backup-recovery-on-reopen",
+      "wiki": "User-Story-M08-Backup-offload-engine-provider-abstraction-mock-first",
+      "coverage": [
+        {
+          "type": "playwright-e2e",
+          "path": "tests/e2e/backup-restart.spec.ts"
         }
       ]
     },
