@@ -1,5 +1,11 @@
 # photos
 
+## 0.87.2
+
+### Patch Changes
+
+- 4596195: Update the bundled `ws` WebSocket library to 8.23.4, which fixes five published security advisories.
+
 ## 0.87.1
 
 ### Patch Changes
