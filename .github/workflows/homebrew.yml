@@ -1,0 +1,33 @@
+name: Homebrew
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - Casks/overlook.rb
+      - scripts/verify-homebrew-cask.sh
+      - .github/workflows/homebrew.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: homebrew-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  cask:
+    name: Homebrew cask lifecycle
+    if: github.event.pull_request.draft == false
+    runs-on: macos-latest
+    timeout-minutes: 18
+    steps:
+      - name: Checkout exact PR head
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Test installation, upgrade, and uninstall
+        timeout-minutes: 15
+        run: bash scripts/verify-homebrew-cask.sh
