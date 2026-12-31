@@ -16,6 +16,9 @@ import { PhotosRepository } from '../../src/main/db/photos-repository.js';
 import { queryAll, run } from '../../src/main/db/sql.js';
 import { OriginalRecoveryService, type OriginalRecoveryOptions } from '../../src/main/library/original-recovery-service.js';
 
+// Only stops a hung test. Database setup alone can take seconds on a busy Windows runner.
+const HANG_GUARD = { timeout: 60_000 };
+
 async function world(t: TestContext) {
   const dir = await mkdtemp(join(tmpdir(), 'overlook-original-recovery-'));
   const db = openLibraryDatabase({ path: join(dir, 'library.db'), dbKey: randomBytes(32) });
@@ -185,7 +188,7 @@ test('key removal during streaming cannot corrupt the envelope or clear absence 
   saved.fill(0);
 });
 
-test('close aborts in-flight verification without clearing evidence or admitting queued recovery (#1101)', { timeout: 2000 }, async (t) => {
+test('close aborts in-flight verification without clearing evidence or admitting queued recovery (#1101)', HANG_GUARD, async (t) => {
   const w = await world(t);
   let started = (): void => {};
   const verifying = new Promise<void>((resolve) => {
