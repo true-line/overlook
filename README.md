@@ -3,6 +3,24 @@
 Overlook — a privacy-first desktop photo library app (Electron + React 18 + Vite;
 see [ADR-0003](docs/adr/ADR-0003-Desktop-Stack.md)).
 
+## Install with Homebrew
+
+Overlook’s Homebrew cask installs the signed prerelease for Apple silicon Macs.
+The app requires macOS 13 Ventura or later.
+
+```sh
+brew tap true-line/overlook https://github.com/true-line/overlook.git
+brew install --cask true-line/overlook/overlook
+```
+
+If you installed Overlook from the DMG, quit it and move the existing
+`Overlook.app` out of Applications before running the install command.
+
+Run `brew update` and `brew upgrade --cask true-line/overlook/overlook` to get a
+new cask version. If Overlook is already open, quit it before upgrading. To remove
+the app, run `brew uninstall --cask true-line/overlook/overlook`. Your libraries
+and app settings stay on disk.
+
 ## Local development
 
 Requires the Node version pinned in [`.nvmrc`](.nvmrc) (`nvm use` picks it up).

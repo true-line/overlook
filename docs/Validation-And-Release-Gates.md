@@ -331,3 +331,44 @@ from its own platform gate; signing state never changes the release title or
 prerelease status. The macOS release gate extracts the generated ZIP and launches
 it in an isolated smoke mode. Never hand-tag releases or invoke Changesets
 versioning directly.
+
+### Update the Homebrew cask
+
+The [Homebrew install instructions](../README.md#install-with-homebrew) use
+this repository as a tap. Update [`Casks/overlook.rb`](../Casks/overlook.rb) in a
+small PR after the intended release is published. Each update pins one signed
+Apple silicon DMG by version and SHA-256 and can ship independently of the next
+app release.
+
+Use the specific release tag, since Overlook currently publishes prereleases.
+For example, the following verifies the v0.87.1 download against the GitHub
+release's asset metadata. Set `version` to the intended version for future
+updates.
+
+```bash
+set -euo pipefail
+version=0.87.1
+asset="Overlook-$version-arm64.dmg"
+url="https://github.com/true-line/overlook/releases/download/v$version/$asset"
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+digest=$(gh api "repos/true-line/overlook/releases/tags/v$version" |
+  jq -er --arg asset "$asset" --arg url "$url" '
+    select(.draft == false and .published_at != null)
+    | .assets[]
+    | select(.name == $asset and .label == ($asset + " (signed)")
+        and .state == "uploaded" and .browser_download_url == $url)
+    | .digest | select(test("^sha256:[a-f0-9]{64}$")) | ltrimstr("sha256:")')
+curl --fail --location --silent --show-error "$url" --output "$tmp/$asset"
+(cd "$tmp" && printf '%s  %s\n' "$digest" "$asset" | shasum -a 256 --check)
+printf '%s\n' "$digest"
+```
+
+Set the cask's `version` and `sha256` together. Confirm the new app's declared
+minimum macOS version and adjust the cask and install instructions if it changes.
+The **Homebrew cask lifecycle** check uses a disposable Apple silicon runner to
+verify the DMG through Homebrew, checks the installed app's signature and
+Gatekeeper assessment, and exercises install and uninstall with temporary library
+and profile data. When the version changes, it also tests upgrading from the cask
+on the PR's base commit. The first cask uses the previous signed DMG as its
+upgrade baseline. The cask owns the app bundle only.
