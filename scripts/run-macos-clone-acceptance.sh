@@ -13,17 +13,30 @@ image="$fixture_root/overlook-fixture.sparseimage"
 mount="$fixture_root/mount"
 exfat_image="$fixture_root/overlook-exfat.sparseimage"
 exfat_mount="$fixture_root/exfat-mount"
-exfat_device=''
+
+attached_device() {
+  /usr/bin/hdiutil info | awk -v image="$1" '
+    /^image-path/ { found = index($0, image) }
+    found && /^\/dev\/disk/ && !seen++ { print $1 }
+  '
+}
+
+# System services can briefly hold a volume after its last use. A failed eject
+# can also leave it unmounted, so find the device again before each attempt.
+detach_image() {
+  local attached attempt
+  for attempt in 1 2 3 4 5 6; do
+    attached=$(attached_device "$1") || return
+    [[ -n "$attached" ]] || return 0
+    /usr/bin/hdiutil detach "$attached" && return
+    sleep 5
+  done
+  return 1
+}
 
 cleanup() {
-  if /sbin/mount | grep -Fq " on $mount ("; then
-    /usr/bin/hdiutil detach "$mount" || return
-  fi
-  if /sbin/mount | grep -Fq " on $exfat_mount ("; then
-    /usr/bin/hdiutil detach "$exfat_mount" || return
-  elif [[ -n "$exfat_device" ]]; then
-    /usr/bin/hdiutil detach "$exfat_device" || return
-  fi
+  detach_image "$image" || return
+  detach_image "$exfat_image" || return
   /usr/bin/security delete-keychain "$keychain" 2>/dev/null || true
   rm -rf "$fixture_root"
 }
@@ -48,10 +61,8 @@ device=$(/usr/libexec/PlistBuddy -c 'Print :system-entities:0:dev-entry' "$fixtu
 [[ "$device" =~ ^/dev/disk[0-9]+$ ]]
 /usr/sbin/diskutil info -plist "$device" > "$fixture_root/exfat-device.plist"
 [[ "$(/usr/libexec/PlistBuddy -c 'Print :VirtualOrPhysical' "$fixture_root/exfat-device.plist")" == Virtual ]]
-exfat_device="$device"
-/usr/sbin/diskutil eraseDisk ExFAT OVLEXFAT MBRFormat "$exfat_device"
-/usr/bin/hdiutil detach "$exfat_device"
-exfat_device=''
+/usr/sbin/diskutil eraseDisk ExFAT OVLEXFAT MBRFormat "$device"
+detach_image "$exfat_image"
 /usr/bin/hdiutil attach "$exfat_image" -mountpoint "$exfat_mount" -nobrowse
 export OVERLOOK_CLONE_DISK_IMAGE="$image" OVERLOOK_CLONE_DISK_MOUNT="$mount"
 export OVERLOOK_CLONE_UNSUPPORTED_MOUNT="$exfat_mount"

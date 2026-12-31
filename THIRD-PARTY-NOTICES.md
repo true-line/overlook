@@ -136,7 +136,7 @@ components; their full license texts ship inside the Electron distribution at
 | `tslib` | 2.8.1 | 0BSD |
 | `type-fest` | 0.20.2 | (MIT OR CC0-1.0) |
 | `undici` | 6.29.1 | MIT |
-| `ws` | 8.21.1 | MIT |
+| `ws` | 8.23.4 | MIT |
 | `xmlchars` | 2.2.0 | MIT |
 | `zod` | 4.6.7 | MIT |
 
@@ -4026,7 +4026,7 @@ SOFTWARE.
 
 ---
 
-## ws 8.21.1
+## ws 8.23.4
 
 License: MIT
 
