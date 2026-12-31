@@ -30,4 +30,8 @@ jobs:
           persist-credentials: false
       - name: Test installation, upgrade, and uninstall
         timeout-minutes: 15
-        run: bash scripts/verify-homebrew-cask.sh
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git fetch --no-tags --depth=1 origin "$BASE_SHA"
+          bash scripts/verify-homebrew-cask.sh "$BASE_SHA"

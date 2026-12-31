@@ -10,6 +10,7 @@ fi
 export HOMEBREW_NO_AUTO_UPDATE=1
 export LC_ALL=C
 
+base=$(git rev-parse --verify "${1:?Pass the PR base commit}^{commit}")
 fixture=$(mktemp -d "$RUNNER_TEMP/overlook-cask.XXXXXXXX")
 trap 'rm -rf "$fixture"' EXIT
 tap=true-line/overlook
@@ -40,43 +41,61 @@ verify_app() {
   verify_preservation
 }
 
-# The previous signed release provides a real upgrade path on every cask update.
-baseline_version=0.87.0
-baseline_sha=5c8141096295fa136c4fd41eea6c5bb528ea7f796125da7dd0ad6effedbb4bbd
+normalize_macos_version() {
+  printf '%s\n' "$1" | sed -E 's/(\.0)+$//'
+}
+
+verify_candidate() {
+  verify_app "$version"
+  local declared_minimum
+  declared_minimum=$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$plist")
+  if [[ "$(normalize_macos_version "$declared_minimum")" != "$(normalize_macos_version "$macos_minimum")" ]]; then
+    printf 'The app requires macOS %s but the cask declares %s.\n' "$declared_minimum" "$macos_minimum" >&2
+    return 1
+  fi
+}
+
 git -C "$source" init --initial-branch=main
 git -C "$source" config user.name 'Overlook Cask Test'
 git -C "$source" config user.email 'overlook-cask-test@example.invalid'
-sed -E \
-  -e "s/^  version \"[^\"]*\"$/  version \"$baseline_version\"/" \
-  -e "s/^  sha256 \"[^\"]*\"$/  sha256 \"$baseline_sha\"/" \
-  "$candidate" > "$source/$candidate"
+
+if git cat-file -e "$base:$candidate" 2>/dev/null; then
+  git show "$base:$candidate" > "$source/$candidate"
+else
+  # The first cask has no shipped definition to install. Use the previous signed DMG.
+  sed -E \
+    -e 's/^  version "[^"]*"$/  version "0.87.0"/' \
+    -e 's/^  sha256 "[^"]*"$/  sha256 "5c8141096295fa136c4fd41eea6c5bb528ea7f796125da7dd0ad6effedbb4bbd"/' \
+    "$candidate" > "$source/$candidate"
+fi
 git -C "$source" add "$candidate"
 git -C "$source" commit -m 'Add baseline cask'
 
 brew tap "$tap" "file://$source"
 brew install --cask --require-sha --appdir="$app_dir" "$cask"
+baseline_version=$(brew info --json=v2 --cask "$cask" | jq -er '.casks[0].version')
 verify_app "$baseline_version"
 
 cp "$candidate" "$source/$candidate"
 git -C "$source" add "$candidate"
-git -C "$source" commit -m 'Update to candidate cask'
+git -C "$source" commit --allow-empty -m 'Update to candidate cask'
 # Refresh only the test tap, leaving Homebrew itself and other taps alone.
 git -C "$(brew --repository "$tap")" pull --ff-only
 
 cask_info=$(brew info --json=v2 --cask "$cask")
 version=$(jq -er '.casks[0].version' <<< "$cask_info")
 macos_minimum=$(jq -er '.casks[0].depends_on.macos[">="] | select(length == 1) | .[0]' <<< "$cask_info")
-brew upgrade --cask --require-sha --appdir="$app_dir" "$cask"
-verify_app "$version"
-declared_minimum=$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$plist")
-test "${declared_minimum%%.*}" = "$macos_minimum"
+if [[ "$version" != "$baseline_version" ]]; then
+  brew upgrade --cask --require-sha --appdir="$app_dir" "$cask"
+  verify_candidate
+fi
 
 brew uninstall --cask "$cask"
 test ! -e "$app"
 verify_preservation
 
 brew install --cask --require-sha --appdir="$app_dir" "$cask"
-verify_app "$version"
+verify_candidate
 brew uninstall --cask "$cask"
 test ! -e "$app"
 verify_preservation

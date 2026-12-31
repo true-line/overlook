@@ -368,5 +368,7 @@ Set the cask's `version` and `sha256` together. Confirm the new app's declared
 minimum macOS version and adjust the cask and install instructions if it changes.
 The **Homebrew cask lifecycle** check uses a disposable Apple silicon runner to
 verify the DMG through Homebrew, checks the installed app's signature and
-Gatekeeper assessment, and exercises install, upgrade, and uninstall with
-temporary library and profile data. The cask owns the app bundle only.
+Gatekeeper assessment, and exercises install and uninstall with temporary library
+and profile data. When the version changes, it also tests upgrading from the cask
+on the PR's base commit. The first cask uses the previous signed DMG as its
+upgrade baseline. The cask owns the app bundle only.
