@@ -1,6 +1,6 @@
 cask "overlook" do
-  version "0.87.1"
-  sha256 "43a719bd255ae3afbe7870f083ff8afbd4e9fda974520603855a2049de940caf"
+  version "0.87.2"
+  sha256 "76d5ca9e5bd2a92aa68edaada0c909e42a7d941f175652b9aa90fdb7385ea5ce"
 
   url "https://github.com/true-line/overlook/releases/download/v#{version}/Overlook-#{version}-arm64.dmg"
   name "Overlook"
